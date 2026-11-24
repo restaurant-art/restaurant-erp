@@ -13,6 +13,7 @@
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
     "@vladmandic/face-api": "^1.7.15",
+    "html2canvas": "^1.4.1",
     "lucide-react": "^0.468.0",
     "qrcode": "^1.5.4",
     "qz-tray": "^2.3.0",

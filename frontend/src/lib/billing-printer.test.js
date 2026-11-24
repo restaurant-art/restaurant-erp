@@ -53,6 +53,17 @@ test("billing reconnects after reload with its own paper and copies", () => {
   assert.deepEqual(billingPrintOptions(saved), { printerName: "Counter", paper: "58mm", copies: 2 });
 });
 
+test("Android bills carry paper-feed and cut preferences without changing desktop printing", () => {
+  const mobile = { ...billing, type: "Android / RawBT", copies: 8 };
+  assert.deepEqual(billingPrintOptions(mobile), { transport: "rawbt", printerName: "Counter", paper: "58mm", copies: 5, autoCut: true });
+  assert.equal(billingPrintOptions({ ...mobile, autoCut: false }).autoCut, false);
+  assert.equal(billingPrintOptions({ ...mobile, enabled: false }), null);
+  assert.equal(billingPrintOptions({ ...mobile, type: "Thermal LAN printer" }), null);
+  const saved = loadBillingPrinter(storage({ "vestora-billing-printer": JSON.stringify({ ...mobile, autoCut: false }) }));
+  assert.equal(saved.autoCut, false);
+  assert.equal(billingPrintOptions(saved).transport, "rawbt");
+});
+
 function extractFunction(name) {
   const start = source.indexOf(`  async function ${name}(`);
   assert.ok(start > 0);
@@ -75,6 +86,27 @@ for (const [name, selector] of [["printCompletedBill", ".completed-print-receipt
     await context[name]();
     assert.equal(calls.length, 1);
     assert.equal(fallbacks.length, 1);
+  });
+
+  test(`${name} prepares Android printing without dispatching a duplicate desktop or system job`, async () => {
+    const requests = [], notices = [];
+    const context = vm.createContext({
+      billingPrinter: { ...billing, type: "Android / RawBT" }, billingPrintOptions,
+      completedBill: { id: "test" }, selectedHistoryBill: { id: "old" },
+      isAndroidPrintingDevice: () => true, setRawBtPrintRequest: (request) => requests.push(request),
+      printReceiptWithQz: () => assert.fail("Mobile jobs must not use QZ"),
+      openSystemPrintDialog: () => assert.fail("No automatic second print route"),
+      notify: (notice) => notices.push(notice),
+    });
+    vm.runInContext(extractFunction(name), context);
+    await context[name]();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].autoCut, true);
+    assert.equal(requests[0].selector, name === "printCompletedBill" ? ".completed-print-receipt:not(.history-print-receipt)" : selector);
+    context.isAndroidPrintingDevice = () => false;
+    await context[name]();
+    assert.equal(requests.length, 1);
+    assert.match(notices[0], /Android phone or tablet/);
   });
 }
 
@@ -130,4 +162,27 @@ test("kitchen settings still test KOT tickets and have no customer bill toggle",
   assert.equal(printed[0].printerName, "Kitchen");
   assert.equal(printed[0].isTest, true);
   assert.ok(!label(tree).includes("Auto print customer bill"));
+});
+
+test("Android billing setup enables a cut-aware RawBT test and keeps the cutter preference", async () => {
+  let printer = { ...defaultBillingPrinter, type: "Android / RawBT", name: "Essae PR-55" };
+  const requests = [];
+  const context = vm.createContext({
+    React, useEffect: () => {}, useRef: (value) => ({ current: value }),
+    useState: (value) => [value, (next) => requests.push(next)], printerChoices: [],
+    billingPrintOptions, isAndroidPrintingDevice: () => true,
+  });
+  vm.runInContext(setupCode, context);
+  const render = () => context.PrinterConnectionSetup({ purpose: "billing", printer, setPrinter: (update) => { printer = update(printer); }, canManage: true, notify: () => {} });
+  const button = (text) => nodes(render()).find((node) => node.type === "button" && label(node) === text);
+  await button("Use RawBT").props.onClick();
+  assert.equal(printer.enabled, true);
+  assert.equal(printer.status, "Ready in RawBT");
+  await button("Test bill").props.onClick();
+  assert.equal(requests[0].selector, ".billing-test-receipt");
+  assert.equal(requests[0].autoCut, true);
+  const cutToggle = nodes(render()).find((node) => node.type === "input" && node.props.type === "checkbox");
+  cutToggle.props.onChange({ target: { checked: false } });
+  await button("Test bill").props.onClick();
+  assert.equal(requests[1].autoCut, false);
 });

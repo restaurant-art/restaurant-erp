@@ -3697,6 +3697,31 @@ h3 {
   pointer-events: none;
 }
 
+.rawbt-print-backdrop {
+  z-index: 2000;
+}
+
+.rawbt-print-modal {
+  width: min(460px, calc(100vw - 24px));
+}
+
+.rawbt-print-content {
+  padding: 8px 0 16px;
+  line-height: 1.5;
+}
+
+.rawbt-send-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #164d3f;
+  color: #fff;
+  text-align: center;
+  text-decoration: none;
+}
+
 .completed-receipt {
   min-height: 0;
   padding: 14px;
@@ -11976,9 +12001,9 @@ th {
 
   .sidebar {
     position: fixed;
-    inset: 118px auto 0 0;
+    inset: 0 auto 0 0;
     width: min(82vw, 280px);
-    height: calc(var(--app-sidebar-viewport-height, 100dvh) - 118px);
+    height: var(--app-sidebar-viewport-height, 100dvh);
     z-index: 4;
     display: block;
     padding: 18px 14px;

@@ -2,8 +2,11 @@
 // conditional writes. Failed uploads never replace the local working copy.
 export const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const id = (v) => object(v) && v.id != null ? `id:${v.id}` : typeof v === 'string' ? `text:${v}` : null;
-const keyed = (v) => Array.isArray(v) && v.every((item) => id(item) !== null) && new Set(v.map(id)).size === v.length;
+const id = (v, useLineId = false) => useLineId && object(v) && v.lineId != null && String(v.lineId).trim() ? `line:${v.lineId}` : object(v) && v.id != null ? `id:${v.id}` : typeof v === 'string' ? `text:${v}` : null;
+const keyed = (v, identify) => Array.isArray(v) && v.every((item) => identify(item) !== null) && new Set(v.map(identify)).size === v.length;
+// Audit records can reference the same lineId repeatedly while retaining
+// distinct event IDs. Only receipt/kitchen item arrays use line identity.
+const arrayIdentity = (path) => (value) => id(value, /\.(items|lineItems)$/.test(path));
 
 export function mergeShared(base, local, remote, path = 'Record') {
   if (equal(local, base)) return remote;
@@ -22,27 +25,29 @@ export function mergeShared(base, local, remote, path = 'Record') {
     }
     return result;
   }
-  if (keyed(base) && keyed(local) && keyed(remote)) {
-    const before = new Map(base.map((v) => [id(v), v]));
-    const mine = new Map(local.map((v) => [id(v), v]));
-    const theirs = new Map(remote.map((v) => [id(v), v]));
+  const identify = arrayIdentity(path);
+  if (keyed(base, identify) && keyed(local, identify) && keyed(remote, identify)) {
+    const before = new Map(base.map((v) => [identify(v), v]));
+    const mine = new Map(local.map((v) => [identify(v), v]));
+    const theirs = new Map(remote.map((v) => [identify(v), v]));
     // Preserve an intentional local reorder; otherwise adopt the remote order.
-    const order = equal(base.map(id), local.map(id)) ? [...theirs.keys(), ...mine.keys()] : [...mine.keys(), ...theirs.keys()];
+    const order = equal(base.map(identify), local.map(identify)) ? [...theirs.keys(), ...mine.keys()] : [...mine.keys(), ...theirs.keys()];
     return [...new Set(order)].map((key) => mergeShared(before.get(key), mine.get(key), theirs.get(key), `${path} ${mine.get(key)?.name || theirs.get(key)?.name || key}`)).filter((v) => v !== undefined);
   }
   if (equal(local, remote)) return local;
   throw new Error(`${path} changed on another computer. Your unsent changes are retained on this computer; review both copies before retrying.`);
 }
 
-export function recoverShared(local, remote) {
+export function recoverShared(local, remote, path = 'Record') {
   if (remote === undefined) return local;
-  if (keyed(local) && keyed(remote)) {
-    const ids = new Set(remote.map(id));
-    return [...remote, ...local.filter((v) => !ids.has(id(v)))];
+  const identify = arrayIdentity(path);
+  if (keyed(local, identify) && keyed(remote, identify)) {
+    const ids = new Set(remote.map(identify));
+    return [...remote, ...local.filter((v) => !ids.has(identify(v)))];
   }
   if (object(local) && object(remote)) {
     const result = { ...remote };
-    for (const key of Object.keys(local)) result[key] = recoverShared(local[key], remote[key]);
+    for (const key of Object.keys(local)) result[key] = recoverShared(local[key], remote[key], `${path}.${key}`);
     return result;
   }
   return remote;
@@ -88,7 +93,7 @@ export function createSharedSync({ storage, namespace, read, write, changed = ()
       const raw = storage.getItem(checkpoint(key));
       const base = raw === null ? undefined : JSON.parse(raw).value;
       if (raw === null && mine !== undefined && storage.getItem(`${checkpoint(key)}:backup`) === null) storage.setItem(`${checkpoint(key)}:backup`, JSON.stringify(mine));
-      const merged = raw === null ? recoverShared(mine, remote) : mergeShared(base, mine, remote, key);
+      const merged = raw === null ? recoverShared(mine, remote, key) : mergeShared(base, mine, remote, key);
       let saved = row;
       if (!equal(merged, remote)) {
         const operation = { id: crypto.randomUUID(), local: mine, value: merged ?? null, expected: row?.updated_at ?? null };

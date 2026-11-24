@@ -6,6 +6,8 @@ import { AttendanceLeaveList } from "./lib/attendance-leave-list.jsx";
 import { canRecordManualAttendance, MANUAL_ATTENDANCE_PERMISSION } from "./lib/attendance-permissions.js";
 import qz from "qz-tray";
 import { loadBillingPrinter, billingPrintOptions } from "./lib/billing-printer.js";
+import { isAndroidPrintingDevice, RawBtPrintDialog } from "./lib/rawbt-print-dialog.jsx";
+import { normalizeTableOrder, getTableLineKey, tableOrderTotals, createTableKotBatch, cancelTableLine, cancelTableBill, tableLineBatchLabel, tableOrderFingerprint } from "./lib/table-order-lines.js";
 import { buildBankAccountSummaries } from "./lib/finance-bank-balances.js";
 import { installNumberInputWheelGuard } from "./lib/number-input-wheel.js";
 import { getOfflineQzSigner, removeOfflineQzSigner, saveOfflineQzSigner, signOfflineQzRequest } from "./lib/qz-offline-signing.js";
@@ -100,6 +102,7 @@ import { buildCustomerRows, customerTypes, mergeCustomerEdits } from "./lib/crm-
 import "./lib/crm-customers.css";
 import { calculateInclusiveBill } from "./lib/pos-bill-totals.js";
 import "./lib/pos-bill-layout.css";
+import "./lib/table-order-mobile.css";
 import { ReportsWorkspace } from "./lib/reports-workspace.jsx";
 import { VestyAssistant } from "./lib/vesty-assistant.jsx";
 import { AIIntelligence } from "./lib/ai-intelligence.jsx";
@@ -1541,6 +1544,9 @@ function AuthenticatedApp() {
   const [kdsOrders, setKdsOrders] = useBusinessState("vestora-kds-orders", () => loadStoredArray("vestora-kds-orders"));
   const [tableOrders, setTableOrders] = useBusinessState("vestora-table-orders", () => loadStoredArray("vestora-table-orders"));
   const tableOrdersChannelRef = useRef(null);
+  const tableOrdersRef = useRef(tableOrders);
+  const publicOrderSavesRef = useRef(new Set());
+  tableOrdersRef.current = tableOrders;
   const [supplierOrders, setSupplierOrders] = useBusinessState("vestora-supplier-orders", () => loadStoredArray("vestora-supplier-orders"));
   const online = useOnlineStatus();
   const queuedOrders = JSON.parse(localStorage.getItem("vestora-offline-orders") || "[]").length;
@@ -2168,10 +2174,18 @@ function AuthenticatedApp() {
   useEffect(() => {
     if (!cloudConfigured || !currentUser || !cloudStateReady || !activeStore.id || activeStore.id === "GLOBAL") return undefined;
     let cancelled = false;
+    let refreshing = false;
     const refreshPublicOrders = async () => {
+      if (refreshing) return;
+      refreshing = true;
       try {
-        const rows = await cloudApiList("public-orders", `storeId=${encodeURIComponent(activeStore.id)}&open=1`);
+        const rows = await cloudApiList("public-orders", `storeId=${encodeURIComponent(activeStore.id)}`);
         if (cancelled || !Array.isArray(rows)) return;
+        const listedIds = new Set(rows.map((row) => String(row.id)));
+        const missingOpenBills = tableOrdersRef.current.filter((order) => order.source === "QR" && String(order.storeId) === String(activeStore.id) && !["Paid", "Cancelled"].includes(order.status) && !listedIds.has(String(order.id))).slice(0, 100);
+        const missingRows = await Promise.all(missingOpenBills.map((order) => cloudApiRequest(`public-orders/${encodeURIComponent(order.id)}`).catch(() => null)));
+        rows.push(...missingRows.filter(Boolean));
+        if (cancelled) return;
         const incoming = rows.map((row) => ({
           id: row.id,
           orderNumber: row.order_number || `QR-${String(row.id).slice(-6)}`,
@@ -2187,9 +2201,10 @@ function AuthenticatedApp() {
           customerName: row.customer_name || "Guest",
           customerNote: row.customer_note || "",
           source: "QR",
-          status: row.status === "KOT sent" ? "KOT sent" : row.status === "Ready for billing" ? "Ready for billing" : "QR order received",
+          status: ["Paid", "Cancelled", "KOT sent", "Ready for billing"].includes(row.status) ? row.status : "QR order received",
           createdAt: row.created_at,
           updatedAt: row.updated_at || row.created_at,
+          publicUpdatedAt: row.updated_at || row.created_at,
           items: Array.isArray(row.items) ? row.items : [],
           itemCount: Number(row.item_count || 0),
           subtotal: Number(row.subtotal || 0),
@@ -2197,14 +2212,21 @@ function AuthenticatedApp() {
         setTableOrders((current) => {
           const next = [...current];
           incoming.forEach((order) => {
+            if (publicOrderSavesRef.current.has(String(order.id))) return;
             const index = next.findIndex((entry) => String(entry.id) === String(order.id));
-            if (index < 0) next.unshift(order);
-            else next[index] = { ...next[index], ...order, kotId: next[index].kotId, kotIds: next[index].kotIds, kotQuantities: next[index].kotQuantities };
+            if (index < 0) next.unshift(normalizeTableOrder(order));
+            else if (Date.parse(order.publicUpdatedAt) >= (Date.parse(next[index].publicUpdatedAt || "") || 0)) {
+              const previous = next[index];
+              next[index] = normalizeTableOrder({ ...previous, ...order, revision: Number(previous.revision || 0) + (previous.publicUpdatedAt && previous.publicUpdatedAt !== order.publicUpdatedAt ? 1 : 0) });
+            }
           });
+          tableOrdersRef.current = next;
           return next;
         });
       } catch {
         // QR ordering remains available to customers; staff polling retries.
+      } finally {
+        refreshing = false;
       }
     };
     refreshPublicOrders();
@@ -2290,40 +2312,47 @@ function AuthenticatedApp() {
     }
   }
 
-  function persistPublicOrderStatus(order, status) {
-    if (order?.source !== "QR" || !order.id || !cloudConfigured || !currentUser) return;
-    cloudApiRequest(`public-orders/${encodeURIComponent(order.id)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status }),
-    }).catch(() => {});
-  }
-
-  function saveTableOrder(order) {
-    const savedOrder = { ...order, storeId: activeStore.id, storeName: activeStore.name, branch: activeStore.branch };
-    setTableOrders((current) => {
-      const exists = current.some((entry) => entry.id === savedOrder.id);
-      const nextOrders = exists ? current.map((entry) => entry.id === savedOrder.id ? savedOrder : entry) : [savedOrder, ...current];
-      localStorage.setItem("vestora-table-orders", JSON.stringify(nextOrders));
-      tableOrdersChannelRef.current?.postMessage(nextOrders);
-      return nextOrders;
-    });
-    persistPublicOrderStatus(savedOrder, savedOrder.status);
+  async function saveTableOrder(order) {
+    const previous = tableOrdersRef.current.find((entry) => String(entry.id) === String(order.id));
+    if (previous && ["Paid", "Cancelled"].includes(previous.status)) throw new Error("This bill is already closed. Reload the table before continuing.");
+    if (previous && Number(previous.revision || 0) !== Number(order.revision || 0)) throw new Error("This bill changed on another screen. Close and reopen it before saving.");
+    if (previous?.publicUpdatedAt && previous.publicUpdatedAt !== order.publicUpdatedAt) throw new Error("This QR bill changed on another screen. Close and reopen it before saving.");
+    if (previous && order.expectedFingerprint && tableOrderFingerprint(previous) !== order.expectedFingerprint) throw new Error("This bill changed on another screen. Close and reopen it before saving.");
+    const { expectedFingerprint, ...draft } = order;
+    let savedOrder = normalizeTableOrder({ ...draft, ...tableOrderTotals(order.items || []), storeId: activeStore.id, storeName: activeStore.name, branch: activeStore.branch, revision: Number(previous?.revision || 0) + 1, updatedAt: new Date().toISOString() });
+    if (savedOrder.source === "QR" && cloudConfigured && currentUser) {
+      const key = String(savedOrder.id);
+      if (publicOrderSavesRef.current.has(key)) throw new Error("This bill is still saving. Please wait.");
+      publicOrderSavesRef.current.add(key);
+      try {
+        const row = await cloudApiRequest(`public-orders/${encodeURIComponent(savedOrder.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: savedOrder.status === "QR order received" || savedOrder.status === "Taking order" ? "New" : savedOrder.status, items: savedOrder.items, guestCount: savedOrder.guestCount, customerNote: savedOrder.customerNote || "", expectedUpdatedAt: order.publicUpdatedAt || undefined }),
+        });
+        savedOrder = normalizeTableOrder({ ...savedOrder, items: row.items, itemCount: row.item_count, subtotal: Number(row.subtotal), publicUpdatedAt: row.updated_at });
+      } finally {
+        publicOrderSavesRef.current.delete(key);
+      }
+    }
+    const current = tableOrdersRef.current;
+    const exists = current.some((entry) => String(entry.id) === String(savedOrder.id));
+    const nextOrders = exists ? current.map((entry) => String(entry.id) === String(savedOrder.id) ? savedOrder : entry) : [savedOrder, ...current];
+    tableOrdersRef.current = nextOrders;
+    setTableOrders(nextOrders);
+    localStorage.setItem("vestora-table-orders", JSON.stringify(nextOrders));
+    tableOrdersChannelRef.current?.postMessage(nextOrders);
     return savedOrder;
   }
 
-  function sendTableKot(order) {
-    const previousQuantities = order.kotQuantities || {};
-    const kotItems = (order.items || []).map((item) => ({
-      ...item,
-      qty: Math.max(0, Number(item.qty || 0) - Number(previousQuantities[item.id] || 0)),
-    })).filter((item) => item.qty > 0);
-    if (!kotItems.length) {
+  async function sendTableKot(order) {
+    const kotId = `KOT-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+    const planned = createTableKotBatch(order, { id: kotId, sentAt: new Date().toISOString() });
+    if (!planned) {
       notify("Add an item or increase a quantity before printing an add-on KOT");
       return { ...order, kotNoChanges: true };
     }
-    const kotId = `KOT-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
-    const kotQuantities = Object.fromEntries((order.items || []).map((item) => [item.id, Number(item.qty || 0)]));
-    const sentOrder = saveTableOrder({ ...order, kotId, kotIds: [...(order.kotIds || []), kotId], kotQuantities, status: "KOT sent", kotSentAt: new Date().toISOString() });
+    const { kotItems, batch } = planned;
+    const sentOrder = await saveTableOrder({ ...planned.order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
     const ticket = {
       id: kotId,
       storeId: activeStore.id,
@@ -2334,6 +2363,10 @@ function AuthenticatedApp() {
       items: kotItems.map((item) => `${item.qty} ${item.name}${item.notes ? ` - ${item.notes}` : ""}`),
       createdAt: new Date().toISOString(),
       tableOrderId: sentOrder.id,
+      orderNumber: sentOrder.orderNumber,
+      isAddon: batch.kind === "add-on",
+      batchNumber: batch.number,
+      lineItems: kotItems,
     };
     setKdsOrders((current) => current.some((entry) => entry.id === kotId) ? current : [ticket, ...current]);
     notify(kotPrinter.enabled && kotPrinter.status === "Connected"
@@ -2342,20 +2375,26 @@ function AuthenticatedApp() {
     return { ...sentOrder, kotPrintItems: kotItems };
   }
 
-  function sendTableToReception(order) {
-    const receptionOrder = saveTableOrder({ ...order, status: "Ready for billing", receptionSentAt: new Date().toISOString() });
+  async function sendTableToReception(order) {
+    const receptionOrder = await saveTableOrder({ ...order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order), status: "Ready for billing", receptionSentAt: new Date().toISOString() });
     notify(`${order.tableName} sent to reception for billing`);
     return receptionOrder;
   }
 
-  function completeTableOrder(order, bill) {
-    saveTableOrder({ ...order, status: "Paid", billId: bill.id, paidAt: new Date().toISOString() });
-    const tableKey = `vestora-tables-${activeStore.id}`;
+  function reconcileTableAvailability(order) {
+    const tableKey = `vestora-tables-${order.storeId || activeStore.id}`;
     const savedTables = loadStoredArray(tableKey);
-    if (savedTables.length) {
-      localStorage.setItem(tableKey, JSON.stringify(savedTables.map((table) => table.id === order.tableId ? { ...table, status: "Available" } : table)));
-    }
-    notify(`${order.tableName} paid and marked available`);
+    const stillOpen = tableOrdersRef.current.some((entry) => String(entry.id) !== String(order.id) && String(entry.tableId) === String(order.tableId) && String(entry.storeId) === String(order.storeId || activeStore.id) && !["Paid", "Cancelled"].includes(entry.status));
+    const nextTables = savedTables.map((table) => String(table.id) === String(order.tableId) ? { ...table, status: stillOpen ? "Occupied" : "Available" } : table);
+    localStorage.setItem(tableKey, JSON.stringify(nextTables));
+    window.dispatchEvent(new CustomEvent("vestora-cloud-list-synced", { detail: { key: tableKey, value: nextTables } }));
+    if (cloudConfigured && currentUser) syncLocalStateKeyToCloud(tableKey).catch(() => {});
+  }
+
+  async function completeTableOrder(order, bill) {
+    await saveTableOrder({ ...order, expectedFingerprint: tableOrderFingerprint(order), status: "Paid", billId: bill.id, paidAt: new Date().toISOString() });
+    reconcileTableAvailability(order);
+    notify(`${order.orderNumber} / ${order.tableName} paid`);
   }
 
   function recordVoidItem(item, billingType) {
@@ -2386,7 +2425,11 @@ function AuthenticatedApp() {
       branch: activeStore.branch,
       shiftId: currentShift?.id || "",
       orderNumber: order.orderNumber,
+      tableOrderId: order.id,
       tableName: order.tableName,
+      lineId: item ? getTableLineKey(item) : "",
+      notes: item?.notes || "",
+      cancelledBy: currentUser?.name || "Staff",
       itemName: isOrder ? `${order.orderNumber} / Table ${order.tableName}` : item.name,
       category: isOrder ? "Table order" : item.category,
       qty: isOrder ? Number(order.itemCount || 0) : Number(item.qty || 0),
@@ -2400,27 +2443,43 @@ function AuthenticatedApp() {
     setVoidLedger((current) => [voidEntry, ...current]);
   }
 
-  function cancelTableOrder(order, reason) {
-    const cancelled = saveTableOrder({ ...order, status: "Cancelled", cancelReason: reason, cancelledAt: new Date().toISOString() });
-    recordTableCancellation({ order: cancelled, reason, type: "order" });
-    if (order.kotId) {
-      setKdsOrders((current) => [{ id: `KOT-CANCEL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, storeId: activeStore.id, table: order.tableName, waiter: order.waiterName, age: "Just now", status: "New", items: [`CANCEL ORDER ${order.orderNumber} - ${reason}`], createdAt: new Date().toISOString(), tableOrderId: order.id }, ...current]);
-    }
-    notify(`${order.tableName} order cancelled`);
+  async function cancelTableOrder(order, reason) {
+    const planned = cancelTableBill(order, { reason, cancelledAt: new Date().toISOString(), actor: currentUser?.name || "Staff" });
+    const cancelled = await saveTableOrder({ ...planned.order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
+    reconcileTableAvailability(cancelled);
+    recordTableCancellation({ order, reason, type: "order" });
+    setKdsOrders((current) => {
+      const updated = current.map((ticket) => ticket.tableOrderId === order.id && !ticket.isCancellation ? { ...ticket, status: "Completed", cancelled: true, cancellationNotice: `Full bill cancelled: ${reason}` } : ticket);
+      return planned.kitchenItems.length ? [{ id: `KOT-CANCEL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, storeId: activeStore.id, table: order.tableName, waiter: order.waiterName, age: "Just now", status: "New", isCancellation: true, orderNumber: order.orderNumber, items: [`CANCEL FULL BILL ${order.orderNumber}`, ...planned.kitchenItems.map((item) => `${item.qty} ${item.name}${item.notes ? ` — ${item.notes}` : ""}`), `Reason: ${reason}`], createdAt: new Date().toISOString(), tableOrderId: order.id }, ...updated] : updated;
+    });
+    notify(`${order.orderNumber} / ${order.tableName} cancelled`);
     return cancelled;
   }
 
-  function cancelTableOrderItem(order, item, reason, nextItems) {
-    const itemCount = nextItems.reduce((sum, entry) => sum + Number(entry.qty || 0), 0);
-    const subtotal = nextItems.reduce((sum, entry) => sum + Number(entry.price || 0) * Number(entry.qty || 0), 0);
-    const kotQuantities = { ...(order.kotQuantities || {}) };
-    delete kotQuantities[item.id];
-    const updated = saveTableOrder({ ...order, items: nextItems, itemCount, subtotal, kotQuantities, updatedAt: new Date().toISOString() });
-    recordTableCancellation({ order, item, reason, type: "item" });
-    if (order.kotId) {
-      setKdsOrders((current) => [{ id: `KOT-CANCEL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, storeId: activeStore.id, table: order.tableName, waiter: order.waiterName, age: "Just now", status: "New", items: [`CANCEL ${item.qty} ${item.name} - ${reason}`], createdAt: new Date().toISOString(), tableOrderId: order.id }, ...current]);
+  async function cancelTableOrderItem(order, item, reason, quantity = item.qty) {
+    const planned = cancelTableLine(order, getTableLineKey(item), { qty: Number(quantity), reason, cancelledAt: new Date().toISOString(), actor: currentUser?.name || "Staff" });
+    const updated = await saveTableOrder({ ...planned.order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
+    if (updated.status === "Cancelled") reconcileTableAvailability(updated);
+    recordTableCancellation({ order, item: planned.cancelledItem, reason, type: "item" });
+    if (planned.kitchenItem) {
+      const kitchenItem = planned.kitchenItem;
+      setKdsOrders((current) => {
+        let remaining = kitchenItem.qty;
+        const tickets = current.map((ticket) => {
+          if (ticket.tableOrderId !== order.id || ticket.isCancellation || remaining <= 0) return ticket;
+          if (!Array.isArray(ticket.lineItems)) return { ...ticket, cancellationNotice: `${kitchenItem.qty} ${item.name} cancelled: ${reason}` };
+          const lineItems = ticket.lineItems.map((line) => {
+            if (getTableLineKey(line) !== getTableLineKey(item) || remaining <= 0) return line;
+            const removed = Math.min(Number(line.qty || 0), remaining);
+            remaining -= removed;
+            return { ...line, qty: Number(line.qty || 0) - removed };
+          }).filter((line) => line.qty > 0);
+          return { ...ticket, lineItems, items: lineItems.map((line) => `${line.qty} ${line.name}${line.notes ? ` — ${line.notes}` : ""}`), status: lineItems.length ? ticket.status : "Completed", cancelled: lineItems.length ? ticket.cancelled : true, cancellationNotice: `${kitchenItem.qty} ${item.name} cancelled: ${reason}` };
+        });
+        return [{ id: `KOT-CANCEL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, storeId: activeStore.id, table: order.tableName, waiter: order.waiterName, age: "Just now", status: "New", isCancellation: true, orderNumber: order.orderNumber, items: [`CANCEL ${kitchenItem.qty} ${item.name}${item.notes ? ` — ${item.notes}` : ""}`, `Reason: ${reason}`], createdAt: new Date().toISOString(), tableOrderId: order.id }, ...tickets];
+      });
     }
-    notify(`${item.name} cancelled from ${order.tableName}`);
+    notify(`${planned.cancelledItem.qty} ${item.name} cancelled from ${order.orderNumber}`);
     return updated;
   }
 
@@ -2507,7 +2566,7 @@ function AuthenticatedApp() {
         return true;
       }} onExit={exitPOS} onLogout={handleLogout} onCreateCashier={() => openAdminView("create")} />
       : currentShift
-        ? <POS cart={cart} setCart={setCart} items={productItems} storeId={activeStore.id} foodStock={foodStock} onFoodStockChange={updateFoodStock} orderType={orderType} setOrderType={setOrderType} online={online} notify={notify} billTemplate={billTemplate} billingPrinter={billingPrinter} onSale={recordSale} onVoidItem={recordVoidItem} onExit={exitPOS} onLogout={handleLogout} currentShift={currentShift} onCloseShift={closeShift} shiftBills={scopedSalesLedger.filter((bill) => bill.shiftId === currentShift.id)} shiftRefunds={scopedRefundLedger.filter((refund) => refund.shiftId === currentShift.id)} refundLedger={scopedRefundLedger} onRefund={recordRefund} orderHistory={scopedSalesLedger} currentUser={posCashier} pendingTableOrders={scopedTableOrders.filter((order) => order.status === "Ready for billing")} onTableOrderPaid={completeTableOrder} />
+        ? <POS cart={cart} setCart={setCart} items={productItems} storeId={activeStore.id} foodStock={foodStock} onFoodStockChange={updateFoodStock} orderType={orderType} setOrderType={setOrderType} online={online} notify={notify} billTemplate={billTemplate} billingPrinter={billingPrinter} onSale={recordSale} onVoidItem={recordVoidItem} onExit={exitPOS} onLogout={handleLogout} currentShift={currentShift} onCloseShift={closeShift} shiftBills={scopedSalesLedger.filter((bill) => bill.shiftId === currentShift.id)} shiftRefunds={scopedRefundLedger.filter((refund) => refund.shiftId ===currentShift.id)} refundLedger={scopedRefundLedger} onRefund={recordRefund} orderHistory={scopedSalesLedger} currentUser={posCashier} pendingTableOrders={scopedTableOrders.filter((order) => order.status === "Ready for billing")} onTableOrderPaid={completeTableOrder} onTableOrderCancel={cancelTableOrder} onTableItemCancel={cancelTableOrderItem} />
         : <ShiftOpening online={online} onOpenShift={openShift} onExit={exitPOS} onLogout={handleLogout} cashier={posCashier} />,
     kds: <KDS notify={notify} orders={scopedKdsOrders} setOrders={setKdsOrders} kotPrinter={kotPrinter} />,
     tables: <Tables key={activeStore.id} storeId={activeStore.id} notify={notify} canManageAll={canManage} items={productItems} currentUser={currentUser} tableOrders={scopedTableOrders} onSaveOrder={saveTableOrder} onSendKot={sendTableKot} onSendReception={sendTableToReception} onCancelOrder={cancelTableOrder} onCancelItem={cancelTableOrderItem} kotPrinter={kotPrinter} cloudStateReady={cloudStateReady} />,
@@ -2833,15 +2892,15 @@ function CustomerTableOrdering() {
 
   function addItem(item) {
     setCart((current) => {
-      const existing = current.find((entry) => String(entry.id) === String(item.id));
+      const existing = current.find((entry) => String(entry.id) === String(item.id) && !entry.notes?.trim());
       return existing
-        ? current.map((entry) => String(entry.id) === String(item.id) ? { ...entry, qty: entry.qty + 1 } : entry)
-        : [...current, { ...item, qty: 1 }];
+        ? current.map((entry) => entry.lineId === existing.lineId ? { ...entry, qty: entry.qty + 1 } : entry)
+        : [...current, { ...item, lineId: crypto.randomUUID(), qty: 1, notes: "" }];
     });
   }
 
   function changeQty(itemId, delta) {
-    setCart((current) => current.map((item) => String(item.id) === String(itemId) ? { ...item, qty: Math.max(0, item.qty + delta) } : item).filter((item) => item.qty > 0));
+    setCart((current) => current.map((item) => item.lineId === itemId ? { ...item, qty: Math.max(0, item.qty + delta) } : item).filter((item) => item.qty > 0));
   }
 
   async function submitOrder(event) {
@@ -2854,7 +2913,7 @@ function CustomerTableOrdering() {
       const result = await cloudJson("/api/public-order/orders/", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ storeId, tableId: selectedTableId, guestCount: 1, customerName: customerName.trim() || "Guest", customerNote: customerNote.trim(), items: cart.map(({ id, name, price, qty, notes }) => ({ id, name, price, qty, notes: notes || "" })) }),
+        body: JSON.stringify({ storeId, tableId: selectedTableId, guestCount: 1, customerName: customerName.trim() || "Guest", customerNote: customerNote.trim(), items: cart.map(({ id, lineId, name, price, qty, notes }) => ({ id, lineId, name, price, qty, notes: notes?.trim() || "" })) }),
       });
       setOrderNumber(result?.orderNumber || "");
       setCart([]);
@@ -2872,9 +2931,9 @@ function CustomerTableOrdering() {
       <div className="customer-order-screen">
       <div className="customer-order-card customer-order-header"><span className="customer-order-kicker">UVPRO MENU · NO LOGIN REQUIRED</span><h1>{table?.name || "Choose your items"}</h1><p>{table ? "View this store's available items, choose what you want, and send your order." : "View this store's available items, choose what you want, then select your table to send the order."}</p></div>
       {error && <div className="customer-order-error">{error}</div>}
-      {!error && <form className="customer-order-layout" onSubmit={submitOrder}>
+      {!!catalog.length && <form className="customer-order-layout" onSubmit={submitOrder}>
         <div className="customer-menu-grid">{catalog.map((item) => <button type="button" className="customer-menu-item" key={item.id} onClick={() => addItem(item)}><span>{item.category}</span><strong>{item.name}</strong><em>{formatMoney(item.price)}</em><small>＋ Add</small></button>)}</div>
-        <aside className="customer-cart-card"><h2>Your order</h2>{!table && <label>Select your table<select value={selectedTableId} onChange={(event) => setSelectedTableId(event.target.value)}><option value="">Choose table</option>{tables.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.floor}</option>)}</select></label>}<div className="customer-cart-lines">{cart.length ? cart.map((item) => <div className="customer-cart-line" key={item.id}><div><strong>{item.name}</strong><small>{formatMoney(item.price)} each</small></div><span><button type="button" onClick={() => changeQty(item.id, -1)}>-</button><b>{item.qty}</b><button type="button" onClick={() => changeQty(item.id, 1)}>+</button></span></div>) : <p>Add items from the menu.</p>}</div><div className="customer-order-total"><span>Subtotal</span><strong>{formatMoney(subtotal)}</strong></div><label>Your name (optional)<input value={customerName} onChange={(event) => setCustomerName(event.target.value)} placeholder="Guest" maxLength={60} /></label><label>Note for the restaurant<textarea value={customerNote} onChange={(event) => setCustomerNote(event.target.value)} placeholder="Less spicy, allergies, etc." maxLength={240} /></label><button className="customer-submit-order" type="submit" disabled={submitting || !cart.length || !selectedTableId}>{submitting ? "Sending order..." : "Send order to kitchen"}</button></aside>
+        <aside className="customer-cart-card"><h2>Your order</h2>{!table && <label>Select your table<select value={selectedTableId} onChange={(event) => setSelectedTableId(event.target.value)}><option value="">Choose table</option>{tables.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.floor}</option>)}</select></label>}<div className="customer-cart-lines">{cart.length ? cart.map((item) => <div className="customer-cart-line" key={item.lineId}><div><strong>{item.name}</strong><small>{formatMoney(item.price)} each</small></div><span><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQty(item.lineId, -1)}>-</button><b>{item.qty}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQty(item.lineId, 1)}>+</button></span><label className="customer-item-note">Note for {item.name}<textarea aria-label={`Note for ${item.name}`} value={item.notes || ""} onChange={(event) => setCart((current) => current.map((line) => line.lineId === item.lineId ? { ...line, notes: event.target.value } : line))} placeholder="e.g. Less sugar, no ice" maxLength={240} /></label></div>) : <p>Add items from the menu.</p>}</div><div className="customer-order-total"><span>Subtotal</span><strong>{formatMoney(subtotal)}</strong></div><label>Your name (optional)<input value={customerName} onChange={(event) => setCustomerName(event.target.value)} placeholder="Guest" maxLength={60} /></label><label>Note for the restaurant<textarea value={customerNote} onChange={(event) => setCustomerNote(event.target.value)} placeholder="General instructions for this order" maxLength={240} /></label><button className="customer-submit-order" type="submit" disabled={submitting || !cart.length || !selectedTableId}>{submitting ? "Sending order..." : "Send order to kitchen"}</button></aside>
       </form>}
     </div>
   );
@@ -4360,7 +4419,7 @@ function BillReceiptMeta({ billTemplate, rows }) {
   );
 }
 
-function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange, orderType, setOrderType, online, notify, billTemplate, billingPrinter, onSale, onVoidItem, onExit, onLogout, currentShift, onCloseShift, shiftBills, shiftRefunds = [], refundLedger = [], onRefund, orderHistory, currentUser, pendingTableOrders = [], onTableOrderPaid }) {
+function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange, orderType, setOrderType, online, notify, billTemplate, billingPrinter, onSale, onVoidItem, onExit, onLogout, currentShift, onCloseShift, shiftBills, shiftRefunds = [], refundLedger = [], onRefund, orderHistory, currentUser, pendingTableOrders = [], onTableOrderPaid, onTableOrderCancel, onTableItemCancel }) {
   const [offerNow,refreshOfferNow] = usePromotionTime();
   const [inventoryProducts] = useBusinessState(`vestora-inventory-${storeId}`, () => loadStoredArray(`vestora-inventory-${storeId}`));
   const [pricingMode, setPricingMode] = useState(() => cart[0]?.pricingMode === "Wholesale" ? "Wholesale" : "Retail");
@@ -4392,9 +4451,12 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
   const [selectedReceptionOrderId, setSelectedReceptionOrderId] = useState("");
   const [expandedReceptionOrderId, setExpandedReceptionOrderId] = useState("");
   const [sourceTableOrder, setSourceTableOrder] = useState(null);
+  const [tableActionBusy, setTableActionBusy] = useState(false);
+  const tableActionBusyRef = useRef(false);
   const [showSplitPayment, setShowSplitPayment] = useState(false);
   const [splitAmounts, setSplitAmounts] = useState({ Cash: "", UPI: "", Card: "", Wallet: "", Credit: "" });
   const [completedBill, setCompletedBill] = useState(null);
+  const [rawBtPrintRequest, setRawBtPrintRequest] = useState(null);
   const [historyScope, setHistoryScope] = useState("Today");
   const [historySearch, setHistorySearch] = useState("");
   const [selectedHistoryId, setSelectedHistoryId] = useState("");
@@ -4506,6 +4568,7 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
 
 
   function getCartItemKey(item) {
+    if (item.lineId) return `line:${item.lineId}`;
     return `${String(item.id ?? "item")}::${String(item.name ?? "").trim().toLowerCase()}`;
   }
 
@@ -4518,6 +4581,7 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
   }
 
   function add(item) {
+    if (sourceTableOrder) { notify("Add items from Tables so the kitchen receives a linked add-on ticket."); return; }
     item = withBillingPrice(item, pricingMode);
     const cartItemKey = getCartItemKey(item);
     const trackedStock = foodStockRecordFor(foodStock, item);
@@ -4581,6 +4645,11 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
   }
 
   function changeQty(cartItemKey, delta) {
+    if (sourceTableOrder) {
+      if (delta < 0) removeItem(cartItemKey, 1);
+      else notify("Add items from Tables so the kitchen receives a linked add-on ticket.");
+      return;
+    }
     const cartItem = cart.find((item) => getCartItemKey(item) === cartItemKey);
     const trackedStock = cartItem ? foodStockRecordFor(foodStock, cartItem) : null;
     if (delta > 0 && trackedStock && Number(cartItem.qty || 0) + delta > Number(trackedStock.available || 0)) {
@@ -4590,14 +4659,59 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
     setCart((current) => current.map((item) => getCartItemKey(item) === cartItemKey ? { ...item, qty: Math.max(item.qty + delta, 1) } : item));
   }
 
-  function removeItem(cartItemKey) {
+  async function removeItem(cartItemKey, quantity) {
     const removed = cart.find((item) => getCartItemKey(item) === cartItemKey);
+    if (sourceTableOrder && removed) {
+      if (tableActionBusyRef.current) return;
+      const reason = window.prompt(`Reason for cancelling ${quantity || removed.qty} × ${removed.name} from bill ${sourceTableOrder.orderNumber} (at least 5 characters)`);
+      if (reason === null) return;
+      if (reason.trim().length < 5) return notify("Enter a cancellation reason of at least 5 characters");
+      tableActionBusyRef.current = true;
+      setTableActionBusy(true);
+      try {
+        const updated = await onTableItemCancel(sourceTableOrder, removed, reason.trim(), quantity || removed.qty);
+        if (updated.status === "Cancelled") clearCancelledTableBill();
+        else loadReceptionOrder(updated);
+      } catch (error) { notify(error?.message || "Could not cancel this item. Reopen the latest table bill."); }
+      finally { tableActionBusyRef.current = false; setTableActionBusy(false); }
+      return;
+    }
     if (removed) onVoidItem(removed, orderType);
     setCart((current) => current.filter((item) => getCartItemKey(item) !== cartItemKey));
     notify(removed ? `${removed.name} voided` : "Item removed");
   }
 
-  function completeCheckout(selectedPayment, splitPayments = []) {
+  function clearCancelledTableBill() {
+    setCart([]);
+    setSourceTableOrder(null);
+    setCustomerName("");
+    setCustomerMobile("");
+    setDiscount(0);
+    setOrderNumber(`ORD-${Date.now().toString().slice(-6)}`);
+    setOrderCreatedAt(new Date());
+  }
+
+  async function cancelLoadedTableBill() {
+    if (!sourceTableOrder || tableActionBusyRef.current) return;
+    const reason = window.prompt(`Reason for cancelling full bill ${sourceTableOrder.orderNumber} / ${sourceTableOrder.tableName} (at least 5 characters)`);
+    if (reason === null) return;
+    if (reason.trim().length < 5) return notify("Enter a cancellation reason of at least 5 characters");
+    tableActionBusyRef.current = true;
+    setTableActionBusy(true);
+    try { await onTableOrderCancel(sourceTableOrder, reason.trim()); clearCancelledTableBill(); }
+    catch (error) { notify(error?.message || "Could not cancel this bill. Reopen the latest table bill."); }
+    finally { tableActionBusyRef.current = false; setTableActionBusy(false); }
+  }
+
+  async function completeCheckout(selectedPayment, splitPayments = []) {
+    if (tableActionBusyRef.current) return false;
+    if (sourceTableOrder) {
+      const latest = pendingTableOrders.find((order) => String(order.id) === String(sourceTableOrder.id));
+      if (!latest || Number(latest.revision || 0) !== Number(sourceTableOrder.revision || 0) || latest.publicUpdatedAt !== sourceTableOrder.publicUpdatedAt || JSON.stringify(latest.items) !== JSON.stringify(sourceTableOrder.items)) {
+        notify("This table bill changed or was cancelled. Reload it from Reception before taking payment.");
+        return false;
+      }
+    }
     const latestOffer = selectAutomaticOffer(posOffers, cart, calculatePosOffer, { customerMobile, orderHistory, orderType });
     if (latestOffer.appliedOffer?.id !== appliedOffer?.id || Math.abs(latestOffer.amount - offerDiscount) > 0.005) {
       refreshOfferNow();
@@ -4633,7 +4747,14 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
         return false;
       }
     }
-    const bill = { id: `BILL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, orderNumber, cashier: currentUser?.name || "POS User", customerName: customerName.trim(), customerMobile, orderType, pricingMode, tableOrderId: sourceTableOrder?.id || "", tableName: sourceTableOrder?.tableName || "", waiter: sourceTableOrder?.waiterName || "", guestCount: Number(sourceTableOrder?.guestCount || 0), items: cart, subtotal, taxInclusive: true, taxableSubtotal, cgst, sgst, tax, discount: totalDiscount, appliedOffer, total, payment: selectedPayment, paymentStatus: ["Cash", "Credit"].includes(selectedPayment) ? "Recorded" : "Manually confirmed", splitPayments, itemCount: cart.reduce((sum, item) => sum + item.qty, 0), syncStatus: online ? "Synced" : "Pending sync", completedAt: new Date().toISOString() };
+    const bill = { id: `BILL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, orderNumber, cashier: currentUser?.name || "POS User", customerName: customerName.trim(), customerMobile, orderType, pricingMode, tableOrderId: sourceTableOrder?.id || "", tableName: sourceTableOrder?.tableName || "", waiter: sourceTableOrder?.waiterName || "", guestCount: Number(sourceTableOrder?.guestCount || 0), customerNote: sourceTableOrder?.customerNote || "", orderBatches: sourceTableOrder?.kotBatches || [], tableCancellations: sourceTableOrder?.cancellations || [], items: cart.map((item) => sourceTableOrder ? { ...item, orderBatchLabel: tableLineBatchLabel(sourceTableOrder, item) } : item), subtotal, taxInclusive: true, taxableSubtotal, cgst, sgst, tax, discount: totalDiscount, appliedOffer, total, payment: selectedPayment, paymentStatus: ["Cash", "Credit"].includes(selectedPayment) ? "Recorded" : "Manually confirmed", splitPayments, itemCount: cart.reduce((sum, item) => sum + item.qty, 0), syncStatus: online ? "Synced" : "Pending sync", completedAt: new Date().toISOString() };
+    if (sourceTableOrder) {
+      tableActionBusyRef.current = true;
+      setTableActionBusy(true);
+      try { await onTableOrderPaid?.(sourceTableOrder, bill); }
+      catch (error) { notify(error?.message || "The table bill could not be closed. Please reload it before retrying payment."); return false; }
+      finally { tableActionBusyRef.current = false; setTableActionBusy(false); }
+    }
     if (!online) {
       const queued = JSON.parse(localStorage.getItem("vestora-offline-orders") || "[]");
       localStorage.setItem("vestora-offline-orders", JSON.stringify([...queued, bill]));
@@ -4654,7 +4775,6 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
         };
       }));
     }
-    if (sourceTableOrder) onTableOrderPaid?.(sourceTableOrder, bill);
     setCompletedBill(bill);
     setPricingMode("Retail");
     setShowSplitPayment(false);
@@ -4698,6 +4818,12 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
 
   async function printCompletedBill() {
     if (!completedBill) return;
+    const mobileOptions = billingPrintOptions(billingPrinter);
+    if (mobileOptions?.transport === "rawbt") {
+      if (!isAndroidPrintingDevice()) return notify("Android / RawBT printing needs an Android phone or tablet");
+      setRawBtPrintRequest({ ...mobileOptions, selector: ".completed-print-receipt:not(.history-print-receipt)", bodyClass: "printing-completed-bill" });
+      return;
+    }
     if (billingPrintOptions(billingPrinter)) {
       try {
         await printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".completed-print-receipt" });
@@ -4712,6 +4838,12 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
 
   async function reprintHistoryBill() {
     if (!selectedHistoryBill) return;
+    const mobileOptions = billingPrintOptions(billingPrinter);
+    if (mobileOptions?.transport === "rawbt") {
+      if (!isAndroidPrintingDevice()) return notify("Android / RawBT printing needs an Android phone or tablet");
+      setRawBtPrintRequest({ ...mobileOptions, selector: ".history-print-receipt", bodyClass: "printing-history-bill" });
+      return;
+    }
     if (billingPrintOptions(billingPrinter)) {
       try {
         await printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".history-print-receipt" });
@@ -4954,11 +5086,11 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
               const lineOfferDiscount = Number(offerCalculation.lineDiscounts?.[index] || 0);
               return (
               <div className={recentlyAddedKey === cartItemKey ? "bill-line editable recently-added" : "bill-line editable"} key={cartItemKey} data-cart-item-key={cartItemKey}>
-                <span>{item.qty} x {item.name}</span>
+                <span>{item.qty} x {item.name}{item.notes && <small className="bill-line-note">Note: {item.notes}</small>}{sourceTableOrder && tableLineBatchLabel(sourceTableOrder, item).startsWith("Add-on") && <small className="bill-line-note">{tableLineBatchLabel(sourceTableOrder, item)} · {sourceTableOrder.orderNumber}</small>}</span>
                 <div className="qty-tools">
-                  <button onClick={() => changeQty(cartItemKey, -1)} title="Decrease"><Minus size={14} /></button>
-                  <button onClick={() => changeQty(cartItemKey, 1)} title="Increase"><Plus size={14} /></button>
-                  <button onClick={() => removeItem(cartItemKey)} title="Remove"><Trash2 size={14} /></button>
+                  <button disabled={tableActionBusy} onClick={() => changeQty(cartItemKey, -1)} title="Decrease"><Minus size={14} /></button>
+                  <button disabled={tableActionBusy} onClick={() => changeQty(cartItemKey, 1)} title="Increase"><Plus size={14} /></button>
+                  <button disabled={tableActionBusy} onClick={() => removeItem(cartItemKey)} title="Cancel item"><Trash2 size={14} /></button>
                   {lineOfferDiscount > 0 ? <strong className="bill-line-offer-price"><small>{formatMoney(originalLineTotal)}</small>{formatMoney(originalLineTotal - lineOfferDiscount)}</strong> : <strong>{formatMoney(originalLineTotal)}</strong>}
                 </div>
               </div>
@@ -4995,7 +5127,8 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
           }}><Percent size={17} /> {discount > 0 ? "Remove discount" : "Discount"}</button>
           <button className={showRefund ? "refund-action active-secondary-action" : "refund-action"} onClick={openRefund}><ReceiptText size={17} /> Refund</button>
           <button className={showOrderHistory ? "history-action active-secondary-action" : "history-action"} onClick={openOrderHistory}><History size={17} /> Order history</button>
-          <button className="primary" disabled={!cart.length} onClick={checkout}>Complete sale {formatPreciseMoney(total)}</button>
+          {sourceTableOrder && <button className="cancel-order-action" disabled={tableActionBusy} onClick={cancelLoadedTableBill}>Cancel full bill</button>}
+          <button className="primary" disabled={!cart.length || tableActionBusy} onClick={checkout}>{tableActionBusy ? "Saving table bill…" : `Complete sale ${formatPreciseMoney(total)}`}</button>
         </div>
       </div>
       {showRefund && (
@@ -5057,7 +5190,7 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
             </div>
             <div className="shift-actions">
               <button type="button" onClick={() => setShowSplitPayment(false)}>Cancel</button>
-              <button className="primary-table-action" type="submit" disabled={!splitPaymentValid}>Complete payment</button>
+              <button className="primary-table-action" type="submit" disabled={!splitPaymentValid || tableActionBusy}>Complete payment</button>
             </div>
           </form>
         </div>
@@ -5080,11 +5213,12 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
                     <input type="checkbox" checked={isSelected} onChange={() => setSelectedReceptionOrderId(isSelected ? "" : order.id)} aria-label={`Select ${order.tableName} bill`} />
                     <span />
                   </label>
-                  <div className="reception-order-summary"><strong>{order.tableName}</strong><span>{order.waiterName} / {order.guestCount || 1} {Number(order.guestCount || 1) === 1 ? "seat" : "seats"} / {(order.items || []).reduce((sum, item) => sum + Number(item.qty || 0), 0)} items</span></div>
+                  <div className="reception-order-summary"><strong>{order.tableName} · {order.orderNumber}</strong><span>{order.waiterName} / {order.guestCount || 1} {Number(order.guestCount || 1) === 1 ? "seat" : "seats"} / {(order.items || []).reduce((sum, item) => sum + Number(item.qty || 0), 0)} items · {Math.max(0, Number(order.kotBatchNumber || order.kotIds?.length || 1) - 1)} add-on sends</span></div>
                   <strong className="reception-order-total">{formatMoney(orderTotal)}</strong>
                   <button className="reception-review-button" type="button" onClick={() => setExpandedReceptionOrderId(isExpanded ? "" : order.id)} aria-expanded={isExpanded}><Eye size={16} /> {isExpanded ? "Hide" : "Check bill"}</button>
                   {isExpanded && <div className="reception-order-items">
-                    {(order.items || []).map((item) => <div key={`${order.id}-${item.id || item.name}`}><span>{Number(item.qty || 1)} x {item.name}</span><strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 1))}</strong></div>)}
+                    {(order.items || []).map((item) => <div key={`${order.id}-${getTableLineKey(item)}`}><span>{Number(item.qty || 1)} x {item.name}<small className="bill-line-note">{tableLineBatchLabel(order, item)}{item.notes ? ` · ${item.notes}` : ""}</small></span><strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 1))}</strong></div>)}
+                    {order.customerNote && <p>Order note: {order.customerNote}</p>}
                   </div>}
                 </div>;
               })}
@@ -5121,7 +5255,7 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
               <div className="bill-type-row"><span>Price type</span><strong>{completedBill.pricingMode || "Retail"}</strong></div>
               <div className="bill-order-details"><span><small>Order number</small><strong>{completedBill.orderNumber}</strong></span><span><small>Payment</small><strong>{completedBill.payment}</strong></span>{completedBill.customerName && <span><small>Customer name</small><strong>{completedBill.customerName}</strong></span>}{completedBill.customerMobile && <span><small>Customer mobile</small><strong>{completedBill.customerMobile}</strong></span>}</div>
               {completedBill.payment === "Split" && <div className="completed-split-lines">{completedBill.splitPayments.map((entry) => <span key={entry.method}>{entry.method}<strong>{formatMoney(entry.amount)}</strong></span>)}</div>}
-              <div className="bill-items">{completedBill.items.map((item) => <div className="bill-line" key={getCartItemKey(item)}><span>{item.qty} x {item.name}</span><strong>{formatMoney(item.qty * item.price)}</strong></div>)}</div>
+              <div className="bill-items">{completedBill.items.map((item) => <div className="bill-line" key={getCartItemKey(item)}><span>{item.qty} x {item.name}{item.notes && <small className="bill-line-note">Note: {item.notes}</small>}{item.orderBatchLabel?.startsWith("Add-on") && <small className="bill-line-note">{item.orderBatchLabel}</small>}</span><strong>{formatMoney(item.qty * item.price)}</strong></div>)}</div>
               <div className="totals"><span>Subtotal <strong>{formatMoney(completedBill.subtotal)}</strong></span><span>Discount <strong>{formatMoney(completedBill.discount)}</strong></span>{billTemplate.showTaxBreakup !== false && <span>CGST{completedBill.taxInclusive ? " included" : ""} <strong>{formatPreciseMoney(Number(completedBill.cgst ?? Math.round(Number(completedBill.tax || 0) / 2)))}</strong></span>}{billTemplate.showTaxBreakup !== false && <span>SGST{completedBill.taxInclusive ? " included" : ""} <strong>{formatPreciseMoney(Number(completedBill.sgst ?? Number(completedBill.tax || 0) - Math.round(Number(completedBill.tax || 0) / 2)))}</strong></span>}{billTemplate.showItemCount && <span>Items <strong>{completedBill.itemCount}</strong></span>}<b>Grand total <strong>{formatPreciseMoney(completedBill.total)}</strong></b><BillReceiptFooter billTemplate={billTemplate} /></div>
             </div>
             <div className="shift-actions completed-bill-actions"><button type="button" onClick={() => setCompletedBill(null)}>Done</button><button className="primary-table-action" type="button" onClick={printCompletedBill}><Printer size={17} /> Print bill</button></div>
@@ -5177,7 +5311,7 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
                 </div>
                 <div className="order-history-items">
                   <div className="order-history-items-head"><span>Products ({selectedHistoryBill.itemCount || (selectedHistoryBill.items || []).reduce((sum, item) => sum + Number(item.qty || 0), 0)})</span><span>Amount</span></div>
-                  {(selectedHistoryBill.items || []).map((item) => <div key={getCartItemKey(item)}><span><strong>{item.qty} x {item.name}</strong><small>{formatMoney(Number(item.price || 0))} each</small></span><strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 0))}</strong></div>)}
+                  {(selectedHistoryBill.items || []).map((item) => <div key={getCartItemKey(item)}><span><strong>{item.qty} x {item.name}</strong><small>{formatMoney(Number(item.price || 0))} each{item.orderBatchLabel?.startsWith("Add-on") ? ` · ${item.orderBatchLabel}` : ""}</small>{item.notes && <small>Note: {item.notes}</small>}</span><strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 0))}</strong></div>)}
                 </div>
                 <div className="order-history-totals">
                   <span>Subtotal<strong>{formatMoney(Number(selectedHistoryBill.subtotal || 0))}</strong></span>
@@ -5200,7 +5334,7 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
                     {selectedHistoryBill.guestCount > 0 && <span><small>Guests</small><strong>{selectedHistoryBill.guestCount}</strong></span>}
                   </div>
                   {selectedHistoryBill.payment === "Split" && <div className="completed-split-lines">{(selectedHistoryBill.splitPayments || []).map((entry) => <span key={entry.method}>{entry.method}<strong>{formatMoney(Number(entry.amount || 0))}</strong></span>)}</div>}
-                  <div className="bill-items">{(selectedHistoryBill.items || []).map((item) => <div className="bill-line" key={getCartItemKey(item)}><span>{item.qty} x {item.name}</span><strong>{formatMoney(Number(item.qty || 0) * Number(item.price || 0))}</strong></div>)}</div>
+                  <div className="bill-items">{(selectedHistoryBill.items || []).map((item) => <div className="bill-line" key={getCartItemKey(item)}><span>{item.qty} x {item.name}{item.notes && <small className="bill-line-note">Note: {item.notes}</small>}{item.orderBatchLabel?.startsWith("Add-on") && <small className="bill-line-note">{item.orderBatchLabel}</small>}</span><strong>{formatMoney(Number(item.qty || 0) * Number(item.price || 0))}</strong></div>)}</div>
                   <div className="totals"><span>Subtotal <strong>{formatMoney(Number(selectedHistoryBill.subtotal || 0))}</strong></span><span>Discount <strong>{formatMoney(Number(selectedHistoryBill.discount || 0))}</strong></span>{billTemplate.showTaxBreakup !== false && <span>CGST{selectedHistoryBill.taxInclusive ? " included" : ""} <strong>{formatPreciseMoney(selectedHistoryCgst)}</strong></span>}{billTemplate.showTaxBreakup !== false && <span>SGST{selectedHistoryBill.taxInclusive ? " included" : ""} <strong>{formatPreciseMoney(selectedHistorySgst)}</strong></span>}{billTemplate.showItemCount && <span>Items <strong>{selectedHistoryBill.itemCount || (selectedHistoryBill.items || []).reduce((sum, item) => sum + Number(item.qty || 0), 0)}</strong></span>}<b>Grand total <strong>{formatPreciseMoney(Number(selectedHistoryBill.total || 0))}</strong></b><BillReceiptFooter billTemplate={billTemplate} /></div>
                 </div>
               </div>
@@ -5208,6 +5342,11 @@ function POS({ cart, setCart, items, storeId, foodStock = [], onFoodStockChange,
           </section>
         </div>
       )}
+      {rawBtPrintRequest && <RawBtPrintDialog request={rawBtPrintRequest} notify={notify} onClose={() => setRawBtPrintRequest(null)} onSystemPrint={() => {
+        const bodyClass = rawBtPrintRequest.bodyClass;
+        setRawBtPrintRequest(null);
+        openSystemPrintDialog(bodyClass, "Opening system print; cutting follows your Android printer service settings");
+      }} />}
       {showCloseShift && (
         <div className="shift-modal-backdrop" role="presentation">
           <form className="shift-modal" onSubmit={confirmCloseShift}>
@@ -5244,7 +5383,7 @@ function KDS({ notify, orders, setOrders, kotPrinter }) {
   function advance(id) {
     setOrders((current) => current.map((order) => {
       if (order.id !== id) return order;
-      const next = columns[Math.min(columns.indexOf(order.status) + 1, columns.length - 1)];
+      const next = order.isCancellation ? "Completed" : columns[Math.min(columns.indexOf(order.status) + 1, columns.length - 1)];
       notify(`${order.id} moved to ${next}`);
       return { ...order, status: next };
     }));
@@ -5265,9 +5404,11 @@ function KDS({ notify, orders, setOrders, kotPrinter }) {
             {orders.filter((order) => order.status === column).map((order) => (
               <div className="ticket" key={order.id}>
                 <div className="ticket-head"><strong>{order.id}</strong><span>{order.table}<small>{order.age}</small></span></div>
+                {order.orderNumber && <span className="table-order-kot-label">Bill {order.orderNumber} · {order.isCancellation ? "CANCELLATION" : order.cancelled ? "CANCELLED" : order.isAddon ? `ADD-ON ${Math.max(1, Number(order.batchNumber || 2) - 1)}` : "ORIGINAL ORDER"}</span>}
+                {order.cancellationNotice && <p className="table-order-notice">{order.cancellationNotice}</p>}
                 <div className="ticket-lines">{order.items.map((line) => <p key={line}>{line}</p>)}</div>
                 <div className="ticket-actions">
-                  <button disabled={column === "Completed"} onClick={() => advance(order.id)}>{column === "Ready" ? "Complete" : column === "Completed" ? "Done" : "Advance"}</button>
+                  <button disabled={column === "Completed"} onClick={() => advance(order.id)}>{column === "Completed" ? "Done" : order.isCancellation ? "Acknowledge cancellation" : column === "Ready" ? "Complete" : "Advance"}</button>
                 </div>
               </div>
             ))}
@@ -5304,9 +5445,14 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   const [activeOrderSuggestionIndex, setActiveOrderSuggestionIndex] = useState(0);
   const [orderCategory, setOrderCategory] = useState("All");
   const [workingOrder, setWorkingOrder] = useState(null);
+  const [selectedTableBillId, setSelectedTableBillId] = useState("");
+  const [orderNote, setOrderNote] = useState("");
+  const [orderBusy, setOrderBusy] = useState(false);
+  const orderBusyRef = useRef(false);
   const [printSlip, setPrintSlip] = useState(null);
   const [cancelRequest, setCancelRequest] = useState(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [cancelQuantity, setCancelQuantity] = useState(1);
   const [qrTable, setQrTable] = useState(null);
   const [qrImage, setQrImage] = useState("");
   const [qrLoading, setQrLoading] = useState(false);
@@ -5317,7 +5463,8 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   const orderCategories = ["All", ...Array.from(new Set(catalogItems.map((item) => item.category).filter(Boolean)))];
   const filteredOrderItems = filterPosCatalog(catalogItems, [], "", orderCategory);
   const orderSearchSuggestions = orderQuery.trim() ? filterPosCatalog([], searchableOrderItems, orderQuery).slice(0, 20) : [];
-  const activeTableOrder = selectedTable ? tableOrders.find((order) => order.tableId === selectedTable.id && order.status !== "Paid" && order.status !== "Cancelled") : null;
+  const openTableBills = selectedTable ? tableOrders.filter((order) => String(order.tableId) === String(selectedTable.id) && !["Paid", "Cancelled"].includes(order.status)) : [];
+  const activeTableOrder = openTableBills.find((order) => String(order.id) === String(selectedTableBillId)) || openTableBills[0] || null;
   const addonTableOrder = activeTableOrder
     && ["Taking order", "KOT sent", "QR order received"].includes(activeTableOrder.status)
     && Array.isArray(activeTableOrder.items)
@@ -5325,9 +5472,14 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
     ? activeTableOrder
     : null;
   const canStartTableOrder = selectedTable?.status === "Available" && !activeTableOrder;
-  const canTakeTableOrder = Boolean(canStartTableOrder || addonTableOrder);
+  const canTakeTableOrder = Boolean(canStartTableOrder || activeTableOrder);
+  const workingSavedOrder = tableOrders.find((order) => String(order.id) === String(workingOrder?.id));
+  const orderIsStale = Boolean(workingSavedOrder && (Number(workingSavedOrder.revision || 0) !== Number(workingOrder?.revision || 0) || workingSavedOrder.publicUpdatedAt !== workingOrder?.publicUpdatedAt || tableOrderFingerprint(workingSavedOrder) !== tableOrderFingerprint(workingOrder) || ["Paid", "Cancelled"].includes(workingSavedOrder.status)));
+  const orderIsBilling = workingOrder?.status === "Ready for billing";
+  const canEditOrder = !orderBusy && !orderIsStale && !orderIsBilling;
   const orderSubtotal = orderItems.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
   const orderItemCount = orderItems.reduce((sum, item) => sum + Number(item.qty || 0), 0);
+  const pendingKitchenCount = orderItems.reduce((sum, item) => sum + Math.max(0, Number(item.qty || 0) - Number(workingOrder?.kotQuantities?.[getTableLineKey(item)] || 0)), 0);
 
   useEffect(() => {
     if (orderSearchOpen) document.getElementById(`table-product-option-${activeOrderSuggestionIndex}`)?.scrollIntoView({ block: "nearest" });
@@ -5421,8 +5573,9 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   }
 
   function selectTable(table) {
-    const existingOrder = tableOrders.find((order) => order.tableId === table.id && order.status !== "Paid" && order.status !== "Cancelled");
+    const existingOrder = tableOrders.find((order) => String(order.tableId) === String(table.id) && order.status !== "Paid" && order.status !== "Cancelled");
     setSelected(table.id);
+    setSelectedTableBillId(existingOrder?.id || "");
     setGuestCount(Math.min(Number(table.seats || 1), Math.max(1, Number(existingOrder?.guestCount || 1))));
     setShowWaiterOrder(false);
     notify(`${table.name} selected`);
@@ -5469,13 +5622,13 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
       notify("Select a table first");
       return;
     }
-    if (!canStartTableOrder && !addonTableOrder) {
+    if (!canStartTableOrder && !activeTableOrder) {
       notify(activeTableOrder ? "Add-ons are closed for this table order" : "Select an Available table to start an order");
       return;
     }
-    const existing = addonTableOrder || {
+    const existing = normalizeTableOrder(activeTableOrder || {
       id: `TABLE-ORDER-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
-      orderNumber: `ORD-${Date.now().toString().slice(-6)}`,
+      orderNumber: `ORD-${Date.now().toString().slice(-6)}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
       tableId: selectedTable.id,
       tableName: selectedTable.name,
       floor: selectedTable.floor,
@@ -5485,9 +5638,16 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
       status: "Taking order",
       createdAt: new Date().toISOString(),
       items: [],
-    };
+    });
+    openTableBill(existing);
+  }
+
+  function openTableBill(existing) {
+    existing = normalizeTableOrder(existing);
+    setSelectedTableBillId(existing.id);
     setGuestCount(Math.min(Number(selectedTable.seats || 1), Math.max(1, Number(existing.guestCount || guestCount || 1))));
     setWorkingOrder(existing);
+    setOrderNote(existing.customerNote || "");
     setOrderItems((existing.items || []).map((item) => ({ ...item, qty: Number(item.qty || 1) })));
     setOrderQuery("");
     setOrderSearchOpen(false);
@@ -5497,10 +5657,12 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   }
 
   function addOrderItem(item) {
+    if (!canEditOrder) return;
     setOrderItems((current) => {
-      const existing = current.find((entry) => String(entry.id) === String(item.id));
-      if (existing) return current.map((entry) => String(entry.id) === String(item.id) ? { ...entry, qty: Number(entry.qty || 0) + 1 } : entry);
-      return [...current, { ...item, qty: 1, notes: "" }];
+      const notes = String(item.notes || "").slice(0, 240);
+      const existing = current.find((entry) => String(entry.id) === String(item.id) && (entry.notes || "") === notes && !Number(workingOrder?.kotQuantities?.[getTableLineKey(entry)] || 0));
+      if (existing) return current.map((entry) => getTableLineKey(entry) === getTableLineKey(existing) ? { ...entry, qty: Number(entry.qty || 0) + 1 } : entry);
+      return [...current, { ...item, lineId: crypto.randomUUID(), qty: 1, notes }];
     });
     notify(`${item.name} added to ${selectedTable?.name}`);
   }
@@ -5529,65 +5691,76 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   }
 
   function changeOrderQty(itemId, delta) {
-    setOrderItems((current) => current.map((item) => String(item.id) === String(itemId) ? { ...item, qty: Math.max(1, Number(item.qty || 1) + delta) } : item));
+    if (!canEditOrder) return;
+    const item = orderItems.find((entry) => getTableLineKey(entry) === String(itemId));
+    if (!item) return;
+    if (delta > 0 && Number(workingOrder?.kotQuantities?.[getTableLineKey(item)] || 0)) return addOrderItem(item);
+    if (delta < 0 && workingOrder?.items?.some((entry) => getTableLineKey(entry) === getTableLineKey(item))) {
+      setCancelReason("");
+      setCancelQuantity(1);
+      setCancelRequest({ type: "item", item });
+      return;
+    }
+    setOrderItems((current) => current.map((entry) => getTableLineKey(entry) === String(itemId) ? { ...entry, qty: Number(entry.qty || 1) + delta } : entry).filter((entry) => entry.qty > 0));
   }
 
   function removeOrderItem(itemId) {
-    const item = orderItems.find((entry) => String(entry.id) === String(itemId));
-    const isSavedOrder = workingOrder && tableOrders.some((order) => order.id === workingOrder.id && ["Taking order", "KOT sent"].includes(order.status));
+    if (orderBusy || orderIsStale) return;
+    const item = orderItems.find((entry) => getTableLineKey(entry) === String(itemId));
+    const isSavedOrder = workingOrder?.items?.some((entry) => getTableLineKey(entry) === String(itemId));
     if (!item) return;
     if (!isSavedOrder) {
-      setOrderItems((current) => current.filter((entry) => String(entry.id) !== String(itemId)));
-      return;
-    }
-    if (orderItems.length === 1) {
-      notify("Use Cancel order to cancel the final item");
+      setOrderItems((current) => current.filter((entry) => getTableLineKey(entry) !== String(itemId)));
       return;
     }
     setCancelReason("");
+    setCancelQuantity(item.qty);
     setCancelRequest({ type: "item", item });
   }
 
   function requestCancelOrder() {
-    if (!addonTableOrder) return;
+    if (!workingSavedOrder || orderBusy || orderIsStale) return;
     setCancelReason("");
     setCancelRequest({ type: "order" });
   }
 
-  function confirmCancellation(event) {
+  async function confirmCancellation(event) {
     event.preventDefault();
     const reason = cancelReason.trim();
     if (reason.length < 5) {
       notify("Enter a cancellation reason of at least 5 characters");
       return;
     }
-    if (cancelRequest.type === "item") {
-      const nextItems = orderItems.filter((item) => String(item.id) !== String(cancelRequest.item.id));
-      const updated = onCancelItem(buildTableOrder(), cancelRequest.item, reason, nextItems);
-      setOrderItems(nextItems);
+    await performOrderAction(async () => {
+      const updated = cancelRequest.type === "item"
+        ? await onCancelItem(buildTableOrder(), cancelRequest.item, reason, Number(cancelQuantity))
+        : await onCancelOrder(buildTableOrder(), reason);
+      setOrderItems(updated.items || []);
       setWorkingOrder(updated);
-    } else {
-      const cancelled = onCancelOrder(buildTableOrder("Cancelled"), reason);
-      setWorkingOrder(cancelled);
-      setTableStatus(selectedTable.id, "Available");
-      setShowWaiterOrder(false);
-      setSelected(null);
-      setGuestCount(1);
-    }
-    setCancelRequest(null);
-    setCancelReason("");
+      if (updated.status === "Cancelled") {
+        const otherBills = openTableBills.filter((order) => order.id !== updated.id);
+        setTableStatus(selectedTable.id, otherBills.length ? "Occupied" : "Available");
+        setSelectedTableBillId("");
+        setShowWaiterOrder(false);
+        setGuestCount(1);
+      }
+      setCancelRequest(null);
+      setCancelReason("");
+    });
   }
 
   function buildTableOrder(status = workingOrder?.status || "Taking order") {
     return {
       ...workingOrder,
+      expectedFingerprint: tableOrderFingerprint(workingOrder),
       tableId: selectedTable.id,
       tableName: selectedTable.name,
       floor: selectedTable.floor,
       waiterId: workingOrder?.waiterId || currentUser?.id || "",
       waiterName: workingOrder?.waiterName || currentUser?.name || "Waiter",
       guestCount,
-      items: orderItems,
+      customerNote: orderNote.trim(),
+      items: normalizeTableOrder({ ...workingOrder, items: orderItems }).items,
       itemCount: orderItemCount,
       subtotal: orderSubtotal,
       status,
@@ -5595,17 +5768,32 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
     };
   }
 
-  function saveOrderDraft() {
+  async function commitOrderDraft() {
     if (!orderItems.length) {
       notify("Add at least one item");
       return null;
     }
     const order = buildTableOrder();
-    const saved = onSaveOrder(order);
+    const saved = await onSaveOrder(order);
     setWorkingOrder(saved);
+    setOrderItems(saved.items);
     setTableStatus(selectedTable.id, "Occupied");
     notify(`${selectedTable.name} order saved`);
     return saved;
+  }
+
+  async function performOrderAction(action) {
+    if (orderBusyRef.current) return null;
+    if (orderIsStale) { notify("This bill changed. Close and reopen it before continuing."); return null; }
+    orderBusyRef.current = true;
+    setOrderBusy(true);
+    try { return await action(); }
+    catch (error) { notify(error?.message || "Could not save this table order. Please retry."); return null; }
+    finally { orderBusyRef.current = false; setOrderBusy(false); }
+  }
+
+  async function saveOrderDraft() {
+    return performOrderAction(commitOrderDraft);
   }
 
   function printTableSlip(type, order) {
@@ -5619,28 +5807,34 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
     window.setTimeout(() => window.print(), 100);
   }
 
-  function printAndSendKot() {
-    const order = saveOrderDraft();
-    if (!order) return;
-    const sent = onSendKot(order);
-    if (sent.kotNoChanges) return;
-    setWorkingOrder(sent);
-    setTableStatus(selectedTable.id, "Occupied");
-    printTableSlip("kot", sent);
+  async function printAndSendKot() {
+    return performOrderAction(async () => {
+      const order = await commitOrderDraft();
+      if (!order) return;
+      const sent = await onSendKot(order);
+      if (sent.kotNoChanges) return;
+      setWorkingOrder(sent);
+      setOrderItems(sent.items);
+      setTableStatus(selectedTable.id, "Occupied");
+      printTableSlip("kot", sent);
+    });
   }
 
-  function finishDining() {
+  async function finishDining() {
     if (!orderItems.length) {
       notify("Add and save the table order first");
       return;
     }
-    const order = buildTableOrder(workingOrder?.kotId ? "KOT sent" : "Taking order");
-    const saved = onSaveOrder(order);
-    const receptionOrder = onSendReception(saved);
-    setWorkingOrder(receptionOrder);
-    setTableStatus(selectedTable.id, "Billing pending");
-    printTableSlip("reception", receptionOrder);
-    setShowWaiterOrder(false);
+    if (pendingKitchenCount > 0) { notify("Send the pending items to the kitchen before requesting the final bill."); return; }
+    return performOrderAction(async () => {
+      const order = buildTableOrder(workingOrder?.kotId ? "KOT sent" : "Taking order");
+      const saved = await onSaveOrder(order);
+      const receptionOrder = await onSendReception(saved);
+      setWorkingOrder(receptionOrder);
+      setTableStatus(selectedTable.id, "Billing pending");
+      printTableSlip("reception", receptionOrder);
+      setShowWaiterOrder(false);
+    });
   }
 
   function startAddTable() {
@@ -5755,7 +5949,7 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
               title={selectedTable && !canTakeTableOrder ? (activeTableOrder ? "Add-ons close after dining is completed" : "Select an Available table to start an order") : undefined}
               onClick={startWaiterOrder}
             >
-              <ClipboardList size={16} /> {activeTableOrder?.source === "QR" && activeTableOrder.status === "QR order received" ? "Review QR order" : addonTableOrder ? "Add on" : "Take order"}
+              <ClipboardList size={16} /> {activeTableOrder?.status === "Ready for billing" ? "Review / cancel bill" : activeTableOrder?.source === "QR" && activeTableOrder.status === "QR order received" ? "Review QR order" : addonTableOrder ? "Add on / Review bill" : "Take order"}
             </button>
           </div>
           <div className="floor-table-actions">
@@ -5822,7 +6016,7 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
               <strong>{table.name}</strong>
               <span>{table.status}</span>
               <small>{table.seats} seats</small>
-              {tableOrders.some((order) => order.tableId === table.id && order.status !== "Paid" && order.status !== "Cancelled") && <em>Order active</em>}
+              {tableOrders.some((order) => String(order.tableId) === String(table.id) && order.status !== "Paid" && order.status !== "Cancelled") && <em>{tableOrders.filter((order) => String(order.tableId) === String(table.id) && !["Paid", "Cancelled"].includes(order.status)).length} open bill(s)</em>}
             </button>
             {reorderMode && (
               <div className="table-reorder-controls" aria-label={`Reorder ${table.name}`}>
@@ -5839,36 +6033,47 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
         <div className="shift-modal-backdrop waiter-order-backdrop" role="presentation">
           <section className="waiter-order-modal" role="dialog" aria-modal="true" aria-label={`Order for ${selectedTable.name}`}>
             <div className="waiter-order-head">
-              <div><p>Waiter ordering · {selectedTable.floor} floor</p><h2>{selectedTable.name} order</h2><span>{guestCount} seats · {workingOrder?.waiterName || currentUser?.name || "Waiter"}</span></div>
-              <button type="button" onClick={() => setShowWaiterOrder(false)}>Close</button>
+              <div><p>Waiter ordering · {selectedTable.floor} floor</p><h2>{selectedTable.name} order</h2><span>{guestCount} seats · {workingOrder?.waiterName || currentUser?.name || "Waiter"}<br />Bill / Order {workingOrder?.orderNumber}</span></div>
+              <button type="button" disabled={orderBusy} onClick={() => setShowWaiterOrder(false)}>Close</button>
             </div>
             <div className="waiter-order-body">
               <div className="waiter-menu-panel">
                 <div className="pos-search-autocomplete" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOrderSearchOpen(false); }}>
                   <label className="search"><Search size={17} /><input value={orderQuery} role="combobox" aria-label="Search inventory products for table order" aria-expanded={orderSearchOpen && Boolean(orderQuery.trim())} aria-controls="table-product-suggestions" aria-autocomplete="list" aria-activedescendant={orderSearchOpen && orderSearchSuggestions[activeOrderSuggestionIndex] ? `table-product-option-${activeOrderSuggestionIndex}` : undefined} onFocus={() => setOrderSearchOpen(Boolean(orderQuery.trim()))} onChange={(event) => { setOrderQuery(event.target.value); setOrderSearchOpen(true); setActiveOrderSuggestionIndex(0); }} onKeyDown={handleOrderSearchKeyDown} placeholder="Search inventory product, SKU or barcode" /></label>
                   {orderSearchOpen && orderQuery.trim() && <div className="pos-search-suggestions" id="table-product-suggestions" role="listbox" aria-label="Matching inventory products">
-                    {orderSearchSuggestions.map((item, index) => <button type="button" role="option" id={`table-product-option-${index}`} aria-selected={index === activeOrderSuggestionIndex} className={index === activeOrderSuggestionIndex ? "active" : ""} key={item.id} onMouseEnter={() => setActiveOrderSuggestionIndex(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => selectOrderSearchItem(item)}>
+                    {orderSearchSuggestions.map((item, index) => <button type="button" disabled={!canEditOrder} role="option" id={`table-product-option-${index}`} aria-selected={index === activeOrderSuggestionIndex} className={index === activeOrderSuggestionIndex ? "active" : ""} key={item.id} onMouseEnter={() => setActiveOrderSuggestionIndex(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => selectOrderSearchItem(item)}>
                       <span className="pos-search-suggestion-copy"><strong>{item.name}</strong><small>{[item.sku ? `SKU ${item.sku}` : "", item.barcode, item.category].filter(Boolean).join(" · ")}</small></span><strong className="pos-search-suggestion-price">{formatMoney(item.price)}</strong>
                     </button>)}
                     {!orderSearchSuggestions.length && <p className="pos-search-no-results">No matching inventory products found.</p>}
                   </div>}
                 </div>
                 <div className="waiter-category-row">{orderCategories.map((name) => <button type="button" key={name} className={orderCategory === name ? "selected" : ""} onClick={() => setOrderCategory(name)}>{name}</button>)}</div>
-                <div className="waiter-menu-grid">{filteredOrderItems.map((item) => <button type="button" key={item.id} onClick={() => addOrderItem(item)}><img src={getMenuItemPhoto(item)} alt="" /><span><small>{item.category}</small><strong>{item.name}</strong><em>{formatMoney(item.price)}</em></span><Plus size={17} /></button>)}</div>
+                <div className="waiter-menu-grid">{filteredOrderItems.map((item) => <button type="button" disabled={!canEditOrder} key={item.id} onClick={() => addOrderItem(item)}><img src={getMenuItemPhoto(item)} alt="" /><span><small>{item.category}</small><strong>{item.name}</strong><em>{formatMoney(item.price)}</em></span><Plus size={17} /></button>)}</div>
                 {!filteredOrderItems.length && <p role="status">No menu items in this category. Search above to add inventory products.</p>}
               </div>
               <div className="waiter-cart-panel">
                 <div className="waiter-cart-head"><div><span>Table order</span><strong>{orderItemCount} items</strong></div><span className={`table-order-status ${String(workingOrder?.status || "taking-order").toLowerCase().replaceAll(" ", "-")}`}>{workingOrder?.status || "Taking order"}</span></div>
+                <div className="table-order-bill-ref"><div><small>Bill / order reference</small><strong>{workingOrder?.orderNumber}</strong><span>{selectedTable.name} · {orderIsBilling ? "Ready for payment" : (workingOrder?.kotIds || []).length ? `Next kitchen send: Add-on ${Math.max(1, Number(workingOrder?.kotBatchNumber || workingOrder?.kotIds?.length || 1))}` : "Original order"}</span></div></div>
+                {openTableBills.length > 1 && <label className="table-order-bill-picker">Open bill for this table<select disabled={orderBusy} value={workingOrder?.id || ""} onChange={(event) => { const bill = openTableBills.find((entry) => String(entry.id) === event.target.value); if (bill) openTableBill(bill); }}>{openTableBills.map((bill) => <option key={bill.id} value={bill.id}>{bill.orderNumber} · {bill.customerName || bill.waiterName || "Guest"} · {bill.status}</option>)}</select></label>}
+                {orderIsStale && <p className="table-order-notice" role="alert">This bill changed on another screen or was closed. Close and reopen it to load the latest items.</p>}
+                {orderIsBilling && <p className="table-order-notice">Waiting for payment. You can cancel items or the full bill here; reception will receive the updated total.</p>}
                 <div className="waiter-cart-lines">
                   {!orderItems.length && <div className="waiter-cart-empty"><ClipboardList size={28} /><strong>No items selected</strong><span>Choose items from the menu.</span></div>}
-                  {orderItems.map((item) => <div className="waiter-cart-line" key={item.id}><div><strong>{item.name}</strong><small>{formatMoney(item.price)} each</small></div><div className="waiter-qty"><button type="button" onClick={() => changeOrderQty(item.id, -1)}><Minus size={14} /></button><strong>{item.qty}</strong><button type="button" onClick={() => changeOrderQty(item.id, 1)}><Plus size={14} /></button><button className="remove" type="button" onClick={() => removeOrderItem(item.id)}><Trash2 size={14} /></button></div><strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 0))}</strong></div>)}
+                  {orderItems.map((item) => {
+                    const lineKey = getTableLineKey(item);
+                    const sentQty = Number(workingOrder?.kotQuantities?.[lineKey] || 0);
+                    return <div className="waiter-cart-line" key={lineKey}><div><strong>{item.name}</strong><small>{formatMoney(item.price)} each</small><span className="table-order-line-badge">{tableLineBatchLabel({ ...workingOrder, items: orderItems }, item)}</span><small className="table-order-sent-hint">{sentQty} sent · {Math.max(0, Number(item.qty) - sentQty)} not sent</small></div><div className="waiter-qty"><button type="button" aria-label={`Reduce ${item.name}`} disabled={!canEditOrder} onClick={() => changeOrderQty(lineKey, -1)}><Minus size={14} /></button><strong>{item.qty}</strong><button type="button" aria-label={`Add ${item.name}`} disabled={!canEditOrder} onClick={() => changeOrderQty(lineKey, 1)}><Plus size={14} /></button><button className="remove" type="button" aria-label={`Cancel ${item.name}`} disabled={orderBusy || orderIsStale} onClick={() => removeOrderItem(lineKey)}><Trash2 size={14} /></button></div><strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 0))}</strong><label className="table-order-item-note">Note for {item.name}<textarea aria-label={`Note for ${item.name}`} value={item.notes || ""} readOnly={sentQty > 0 || !canEditOrder} maxLength={240} onChange={(event) => setOrderItems((current) => current.map((line) => getTableLineKey(line) === lineKey ? { ...line, notes: event.target.value } : line))} placeholder="e.g. Less sugar, no ice" />{sentQty > 0 && <small>Already sent to kitchen. Cancel and add a replacement to change these instructions.</small>}</label></div>;
+                  })}
                 </div>
+                <label className="table-order-item-note">Note for this bill<textarea value={orderNote} readOnly={!canEditOrder} maxLength={240} onChange={(event) => setOrderNote(event.target.value)} placeholder="General instructions for this table" /></label>
+                {!!workingOrder?.kotBatches?.length && <details className="table-order-batches"><summary>Kitchen sends · {workingOrder.kotBatches.length}</summary><ol>{workingOrder.kotBatches.map((batch) => <li key={batch.id}><strong>{batch.kind === "add-on" ? `Add-on ${batch.number - 1}` : "Original order"} · {workingOrder.orderNumber}</strong><span>{batch.items.map((item) => `${item.qty} × ${item.name}${item.notes ? ` (${item.notes})` : ""}`).join(", ")}</span><button type="button" disabled={orderBusy} onClick={() => printTableSlip("kot", { ...workingOrder, kotId: batch.id, kotPrintItems: batch.items, kotIsAddon: batch.kind === "add-on", kotBatchNumber: batch.number })}>Reprint kitchen ticket</button></li>)}</ol></details>}
+                {!!workingOrder?.cancellations?.length && <details className="table-order-cancelled-lines"><summary>Cancellation history · {workingOrder.cancellations.length}</summary><ol>{workingOrder.cancellations.map((entry, index) => <li key={`${entry.createdAt}-${index}`}><strong>{entry.type === "order" ? "Full bill" : `${entry.qty} × ${entry.name}`}</strong><span>{entry.reason} · {entry.actor || "Staff"}</span></li>)}</ol></details>}
                 <div className="waiter-order-total"><span>Estimated subtotal</span><strong>{formatMoney(orderSubtotal)}</strong></div>
                 <div className="waiter-order-actions">
-                  {addonTableOrder && <button className="cancel-order-action" type="button" onClick={requestCancelOrder}><Trash2 size={16} /> Cancel order</button>}
-                  <button className="save-order-action" type="button" onClick={saveOrderDraft} disabled={!orderItems.length}>{addonTableOrder ? "Save add-on" : "Save order"}</button>
-                  <button className="kot-action" type="button" onClick={printAndSendKot} disabled={!orderItems.length}><Printer size={17} /> {addonTableOrder ? "Print add-on KOT" : "Print KOT"}</button>
-                  <button className="reception-action" type="button" onClick={finishDining} disabled={!orderItems.length}><ReceiptText size={17} /> Dining complete · Send reception</button>
+                  {workingSavedOrder && <button className="cancel-order-action" type="button" disabled={orderBusy || orderIsStale} onClick={requestCancelOrder}><Trash2 size={16} /> Cancel full bill</button>}
+                  <button className="save-order-action" type="button" onClick={saveOrderDraft} disabled={!orderItems.length || !canEditOrder}>{orderBusy ? "Saving…" : (workingOrder?.kotIds || []).length ? "Save add-on" : "Save order"}</button>
+                  <button className="kot-action" type="button" onClick={printAndSendKot} disabled={!pendingKitchenCount || !canEditOrder}><Printer size={17} /> {(workingOrder?.kotIds || []).length ? "Send add-on KOT" : "Send KOT"}</button>
+                  <button className="reception-action" type="button" onClick={finishDining} disabled={!orderItems.length || !canEditOrder || pendingKitchenCount > 0}><ReceiptText size={17} /> Dining complete · Send reception</button>
                 </div>
               </div>
             </div>
@@ -5900,9 +6105,10 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
         <div className="shift-modal-backdrop order-cancel-backdrop" role="presentation">
           <form className="shift-modal order-cancel-modal" onSubmit={confirmCancellation}>
             <div className="shift-modal-head">
-              <div><small>Table {selectedTable?.name}</small><h2>{cancelRequest.type === "order" ? "Cancel order" : "Cancel item"}</h2></div>
-              <button type="button" onClick={() => setCancelRequest(null)}>Close</button>
+              <div><small>{selectedTable?.name} · Bill {workingOrder?.orderNumber}</small><h2>{cancelRequest.type === "order" ? "Cancel full bill" : "Cancel item"}</h2></div>
+              <button type="button" disabled={orderBusy} onClick={() => setCancelRequest(null)}>Close</button>
             </div>
+            {cancelRequest.type === "item" && <label className="order-cancel-reason">Quantity to cancel<input type="number" min="1" max={cancelRequest.item.qty} step="1" value={cancelQuantity} onChange={(event) => setCancelQuantity(event.target.value)} required /></label>}
             <div className="order-cancel-summary">
               <span>{cancelRequest.type === "order" ? workingOrder?.orderNumber : cancelRequest.item.name}</span>
               <strong>{cancelRequest.type === "order" ? formatMoney(orderSubtotal) : `${cancelRequest.item.qty} x ${formatMoney(cancelRequest.item.price)}`}</strong>
@@ -5911,17 +6117,18 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
               <textarea autoFocus value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder="Enter the reason for this cancellation" minLength={5} maxLength={180} />
             </label>
             <div className="shift-modal-actions">
-              <button type="button" onClick={() => setCancelRequest(null)}>Keep order</button>
-              <button className="danger-confirm-action" type="submit">{cancelRequest.type === "order" ? "Cancel full order" : "Cancel item"}</button>
+              <button type="button" disabled={orderBusy} onClick={() => setCancelRequest(null)}>Keep order</button>
+              <button className="danger-confirm-action" type="submit" disabled={orderBusy}>{orderBusy ? "Cancelling…" : cancelRequest.type === "order" ? "Cancel full bill" : "Cancel item"}</button>
             </div>
           </form>
         </div>
       )}
       {printSlip && (
         <div className="waiter-print-slip">
-          <div className="kot-ticket-head"><strong>{printSlip.type === "kot" ? "KITCHEN ORDER TICKET" : "RECEPTION BILL REQUEST"}</strong><span>{printSlip.order.kotId || printSlip.order.orderNumber}</span></div>
-          <div className="kot-meta"><span>Table <strong>{printSlip.order.tableName}</strong></span><span>Seats <strong>{printSlip.order.guestCount || 1}</strong></span><span>Waiter <strong>{printSlip.order.waiterName}</strong></span><span>Time <strong>{new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</strong></span></div>
-          <div className="kot-lines">{(printSlip.type === "kot" ? (printSlip.order.kotPrintItems || printSlip.order.items) : printSlip.order.items).map((item) => <p key={item.id}>{item.qty} x {item.name}</p>)}</div>
+          <div className="kot-ticket-head"><strong>{printSlip.type === "kot" ? printSlip.order.kotIsAddon ? `ADD-ON ${Math.max(1, Number(printSlip.order.kotBatchNumber || 2) - 1)} · KITCHEN ORDER TICKET` : "ORIGINAL KITCHEN ORDER TICKET" : "RECEPTION BILL REQUEST"}</strong><span>{printSlip.order.kotId || printSlip.order.orderNumber}</span></div>
+          <div className="kot-meta"><span>Bill / Order <strong>{printSlip.order.orderNumber}</strong></span><span>Table <strong>{printSlip.order.tableName}</strong></span><span>Seats <strong>{printSlip.order.guestCount || 1}</strong></span><span>Waiter <strong>{printSlip.order.waiterName}</strong></span><span>Time <strong>{new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</strong></span></div>
+          {printSlip.order.customerNote && <p><strong>Order note:</strong> {printSlip.order.customerNote}</p>}
+          <div className="kot-lines">{(printSlip.type === "kot" ? (printSlip.order.kotPrintItems || printSlip.order.items) : printSlip.order.items).map((item) => <p key={getTableLineKey(item)}>{item.qty} x {item.name}{item.notes && <><br /><small>Note: {item.notes}</small></>}</p>)}</div>
           {printSlip.type === "reception" && <div className="reception-slip-total"><span>Subtotal</span><strong>{formatMoney(printSlip.order.subtotal)}</strong><small>PAYMENT PENDING · OPEN IN POS RECEPTION QUEUE</small></div>}
           <small>UVPRO · {printSlip.type === "kot" ? (kotPrinter?.name || "KOT printer") : "RECEPTION"}</small>
         </div>
@@ -10845,13 +11052,13 @@ async function printKotWithQz({ printerName, paper, copies = 1, order, isTest = 
   await configureQzSecurity();
   if (!qz.websocket.isActive()) await qz.websocket.connect();
   const ticketId = isTest ? "TEST-KOT" : order?.kotId || order?.orderNumber || "KOT";
-  const title = isTest ? "QZ TRAY TEST PRINT" : "KITCHEN ORDER TICKET";
+  const title = isTest ? "QZ TRAY TEST PRINT" : order?.kotIsAddon ? `ADD-ON ${Math.max(1, Number(order.kotBatchNumber || 2) - 1)} · KITCHEN ORDER TICKET` : "KITCHEN ORDER TICKET";
   const lines = isTest
     ? [{ qty: 1, name: "Printer test" }, { qty: 1, name: "KOT connection" }]
     : order?.kotPrintItems || order?.items || [];
   const itemsHtml = lines.map((item) => `<p><b>${escapePrintHtml(item.qty || 1)} ×</b> ${escapePrintHtml(item.name)}${item.notes ? `<br><small>${escapePrintHtml(item.notes)}</small>` : ""}</p>`).join("");
   const width = paper === "58mm" ? "52mm" : "72mm";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:0}*{box-sizing:border-box}body{font-family:Arial,sans-serif;width:${width};margin:0;padding:3mm;color:#000;font-size:12pt}header{text-align:center;border-bottom:1px dashed #000;padding-bottom:2mm;margin-bottom:2mm}h2{font-size:14pt;margin:0 0 2mm}header strong{font-size:12pt}.meta{font-size:10pt;margin:1mm 0 3mm}.items p{margin:2mm 0;word-break:break-word}footer{border-top:1px dashed #000;margin-top:3mm;padding-top:2mm;text-align:center;font-size:9pt}</style></head><body><header><h2>${title}</h2><strong>${escapePrintHtml(ticketId)}</strong></header><div class="meta">${isTest ? "UVPRO KOT printer test" : `Table: ${escapePrintHtml(order?.tableName || "—")}<br>Waiter: ${escapePrintHtml(order?.waiterName || "—")}<br>${escapePrintHtml(new Date().toLocaleString("en-IN"))}`}</div><main class="items">${itemsHtml}</main><footer>UVPRO · ${escapePrintHtml(printerName)}</footer></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:0}*{box-sizing:border-box}body{font-family:Arial,sans-serif;width:${width};margin:0;padding:3mm;color:#000;font-size:12pt}header{text-align:center;border-bottom:1px dashed #000;padding-bottom:2mm;margin-bottom:2mm}h2{font-size:14pt;margin:0 0 2mm}header strong{font-size:12pt}.meta{font-size:10pt;margin:1mm 0 3mm}.items p{margin:2mm 0;word-break:break-word}footer{border-top:1px dashed #000;margin-top:3mm;padding-top:2mm;text-align:center;font-size:9pt}</style></head><body><header><h2>${title}</h2><strong>${escapePrintHtml(ticketId)}</strong></header><div class="meta">${isTest ? "UVPRO KOT printer test" : `Bill / Order: ${escapePrintHtml(order?.orderNumber || "—")}<br>Table: ${escapePrintHtml(order?.tableName || "—")}<br>Waiter: ${escapePrintHtml(order?.waiterName || "—")}<br>${escapePrintHtml(new Date().toLocaleString("en-IN"))}${order?.customerNote ? `<br>Order note: ${escapePrintHtml(order.customerNote)}` : ""}`}</div><main class="items">${itemsHtml}</main><footer>UVPRO · ${escapePrintHtml(printerName)}</footer></body></html>`;
   const config = qz.configs.create(printerName, { copies: Math.max(1, Math.min(5, Number(copies) || 1)), margins: 0 });
   return qz.print(config, [{ type: "pixel", format: "html", flavor: "plain", data: html }]);
 }
@@ -11951,9 +12158,11 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
 function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpose = "kot" }) {
   const isBilling = purpose === "billing";
   const printerLabel = isBilling ? "Billing" : "KOT";
+  const usesRawBt = isBilling && printer.type === "Android / RawBT";
   const [qzPrinters, setQzPrinters] = useState([]);
   const [qzBusy, setQzBusy] = useState(false);
   const [offlineSignerReady, setOfflineSignerReady] = useState(false);
+  const [rawBtPrintRequest, setRawBtPrintRequest] = useState(null);
   const offlineSigningFileRef = useRef(null);
 
   useEffect(() => {
@@ -11988,7 +12197,12 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
   }
 
   function update(field, value) {
-    setPrinter((current) => ({ ...current, [field]: value, ...(["name", "type", "ip", "port"].includes(field) ? { enabled: false, status: "Disconnected" } : {}) }));
+    setPrinter((current) => ({
+      ...current,
+      [field]: value,
+      ...(["name", "type", "ip", "port"].includes(field) ? { enabled: false, status: "Disconnected" } : {}),
+      ...(field === "type" && value === "Android / RawBT" ? { name: current.name?.trim() || "RawBT receipt printer", autoCut: true } : {}),
+    }));
   }
 
   function canConnectPrinter(printer) {
@@ -12020,6 +12234,13 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
   async function connectPrinter() {
     if (!canManage) {
       notify("Admin permission required");
+      return;
+    }
+    if (usesRawBt) {
+      if (!isAndroidPrintingDevice()) return notify("Android / RawBT printing needs an Android phone or tablet");
+      if (!printer.name?.trim()) return notify("Enter a billing printer name");
+      setPrinter((current) => ({ ...current, enabled: true, status: "Ready in RawBT" }));
+      notify("RawBT selected. Use Test bill to check your default RawBT printer.", 9000);
       return;
     }
     if (printer.type === "QZ Tray") {
@@ -12061,6 +12282,13 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
 
   async function testPrinter() {
     if (!canManage) return;
+    if (usesRawBt) {
+      if (!isAndroidPrintingDevice()) return notify("Android / RawBT printing needs an Android phone or tablet");
+      const options = billingPrintOptions(printer);
+      if (!options) return notify("Select Use RawBT before testing the bill");
+      setRawBtPrintRequest({ ...options, selector: ".billing-test-receipt" });
+      return;
+    }
     if (printer.type !== "QZ Tray") {
       notify(`Opening a system print test for ${printer.name}`);
       window.setTimeout(() => window.print(), 100);
@@ -12088,20 +12316,24 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
   return (
     <div className="kot-printer-editor">
       <div className="printer-status-card">
-        <span className={printer.enabled && printer.status === "Connected" ? "pill online" : "pill offline"}>{printer.status}</span>
+        <span className={printer.enabled && ["Connected", "Ready in RawBT"].includes(printer.status) ? "pill online" : "pill offline"}>{printer.status}</span>
         <strong>{printer.name}</strong>
         <em>{printer.type} / {printer.paper}</em>
       </div>
       <div className="kot-printer-fields">
         <label>Printer name<input list={`uvpro-${purpose}-printer-choices`} value={printer.name} onChange={(event) => update("name", event.target.value)} disabled={!canManage} placeholder="Select or enter printer name" /><datalist id={`uvpro-${purpose}-printer-choices`}>{printerChoices.map((printer) => <option key={printer} value={printer} />)}</datalist></label>
-        <label>Connection type<select value={printer.type} onChange={(event) => update("type", event.target.value)} disabled={!canManage}><option>Thermal LAN printer</option><option>USB thermal printer</option><option>Bluetooth printer</option><option>Windows default printer</option><option>QZ Tray</option></select></label>
+        <label>Connection type<select value={printer.type} onChange={(event) => update("type", event.target.value)} disabled={!canManage}><option>Thermal LAN printer</option><option>USB thermal printer</option><option>Bluetooth printer</option><option>Windows default printer</option><option>QZ Tray</option>{isBilling && <option>Android / RawBT</option>}</select></label>
         {printer.type === "QZ Tray" ? (
           <label>Installed printer<select value={printer.name} onChange={(event) => update("name", event.target.value)} disabled={!canManage}><option value="">Choose a printer</option>{qzPrinters.map((printer) => <option key={printer} value={printer}>{printer}</option>)}{!qzPrinters.includes(printer.name) && printer.name && <option value={printer.name}>{printer.name}</option>}</select></label>
-        ) : <label>IP address<input value={printer.ip} onChange={(event) => update("ip", event.target.value)} disabled={!canManage} /></label>}
-        {printer.type !== "QZ Tray" && <label>Port<input value={printer.port} onChange={(event) => update("port", event.target.value)} disabled={!canManage} /></label>}
+        ) : !usesRawBt && <label>IP address<input value={printer.ip} onChange={(event) => update("ip", event.target.value)} disabled={!canManage} /></label>}
+        {printer.type !== "QZ Tray" && !usesRawBt && <label>Port<input value={printer.port} onChange={(event) => update("port", event.target.value)} disabled={!canManage} /></label>}
         <label>Paper size<select value={printer.paper} onChange={(event) => update("paper", event.target.value)} disabled={!canManage}><option>80mm</option><option>58mm</option></select></label>
         <label>Copies<input type="number" min="1" max="5" value={printer.copies} onChange={(event) => update("copies", Number(event.target.value || 1))} disabled={!canManage} /></label>
       </div>
+      {usesRawBt && <>
+        <p className="settings-description">Uses the default printer saved in the RawBT Android app. Configure your printer IP and port in RawBT, then test a bill here. RawBT's free-version notice follows its licence settings.</p>
+        <label className="kot-toggle"><input type="checkbox" checked={printer.autoCut !== false} onChange={(event) => update("autoCut", event.target.checked)} disabled={!canManage} /> Feed paper and partially cut after each bill</label>
+      </>}
       {printer.type === "QZ Tray" && <>
         <div className="settings-printer-status">
           <div><strong>QZ Tray must be installed and running on this computer.</strong><small>Find printers installed on this computer. Billing and KOT can use the same printer or different printers.</small></div>
@@ -12115,10 +12347,14 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
       </>}
       {isBilling ? <p className="settings-description">Customer bills print only when you click Print bill after payment, or Reprint bill in order history.</p> : <label className="kot-toggle"><input type="checkbox" checked={printer.autoPrint} onChange={(event) => update("autoPrint", event.target.checked)} disabled={!canManage} /> Auto send KOT to kitchen queue when order is created</label>}
       <div className="editor-row">
-        <button onClick={connectPrinter} disabled={!canManage || qzBusy}>{qzBusy ? "Connecting…" : "Connect printer"}</button>
+        <button onClick={connectPrinter} disabled={!canManage || qzBusy}>{qzBusy ? "Connecting…" : usesRawBt ? "Use RawBT" : "Connect printer"}</button>
         <button onClick={testPrinter} disabled={!canManage || qzBusy}>Test {isBilling ? "bill" : "KOT"}</button>
         <button onClick={disconnectPrinter} disabled={!canManage || qzBusy}>Disconnect</button>
       </div>
+      {rawBtPrintRequest && <RawBtPrintDialog request={rawBtPrintRequest} notify={notify} onClose={() => setRawBtPrintRequest(null)} onSystemPrint={() => {
+        setRawBtPrintRequest(null);
+        window.setTimeout(() => window.print(), 100);
+      }} />}
       <div className={`print-kot test-kot ${isBilling ? "billing-test-receipt" : ""}`}>
         <div className="kot-ticket-head"><strong>{isBilling ? "CUSTOMER BILL — TEST" : "KITCHEN ORDER TICKET"}</strong><span>{isBilling ? "TEST-BILL" : "TEST-KOT"}</span></div>
         <div className="kot-meta"><span>Type <strong>Test</strong></span><span>Printer <strong>{printer.name}</strong></span></div>

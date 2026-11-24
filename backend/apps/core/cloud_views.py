@@ -1,7 +1,6 @@
 import hashlib
 import json
 import uuid
-from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
@@ -14,6 +13,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Branch, PublicOrder, SharedAppState, SyncOperation
 from .attendance_permissions import can_record_manual_attendance, changes_manual_attendance
+from .public_order_items import order_integer, order_note, validated_order_items
 
 
 User = get_user_model()
@@ -444,6 +444,43 @@ def _public_order_dict(order):
     }
 
 
+def _public_order_catalog(store_id, *, include_inventory=False):
+    menu = _state_value(f"vestora-menu-items-{store_id}", []) or []
+    menu = [item for item in menu if isinstance(item, dict)]
+    if not include_inventory:
+        return menu
+    products = _state_value(f"vestora-inventory-{store_id}", []) or []
+    menu_by_name = {str(item.get("name", "")).strip().lower(): item for item in menu if item.get("status") != "Inactive"}
+    catalog = list(menu)
+    for product in products:
+        if not isinstance(product, dict) or product.get("parentProductId") or product.get("status") == "Inactive":
+            continue
+        match = menu_by_name.get(str(product.get("name", "")).strip().lower(), {})
+        # Product Master purchase cost/price is never the selling price.
+        price = product.get("sellingPrice")
+        if price is None:
+            price = match.get("price")
+        if price is None:
+            price = product.get("mrp", 0)
+        catalog.append({
+            **match, **product, "price": price,
+            "tax": product.get("gstRate", match.get("tax", 0)),
+            "status": product.get("status") or match.get("status") or "Active",
+            "productMasterItem": True,
+        })
+    return catalog
+
+
+def _public_guest_count(store_id, table_id, value):
+    tables = _state_value(f"vestora-tables-{store_id}", []) or []
+    table = next((entry for entry in tables if isinstance(entry, dict) and str(entry.get("id")) == str(table_id)), {})
+    try:
+        seats = max(1, int(table.get("seats") or 1))
+    except (TypeError, ValueError):
+        seats = 1
+    return order_integer(value, "Guest count", maximum=seats)
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def public_menu(request):
@@ -468,40 +505,31 @@ def public_menu(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def public_order_create(request):
+    if not isinstance(request.data, dict):
+        return _json_error("Expected an order object")
     store_id = request.query_params.get("storeId", "") or str(request.data.get("storeId", ""))
     table_id = request.query_params.get("tableId", "") or str(request.data.get("tableId", ""))
     if not store_id:
         return _json_error("Store is required")
-    items = _state_value(f"vestora-menu-items-{store_id}", []) or []
+    items = _public_order_catalog(store_id)
     tables = _state_value(f"vestora-tables-{store_id}", []) or []
     table = next((entry for entry in tables if str(entry.get("id")) == table_id and entry.get("status") != "Cleaning"), None)
     if not table:
         return _json_error("This table is not available for ordering", 404)
-    requested = request.data.get("items")
-    if not isinstance(requested, list) or not requested:
-        return _json_error("Choose at least one item")
-    catalog = {str(item.get("id")): item for item in items}
-    validated = []
-    for entry in requested:
-        source = catalog.get(str(entry.get("id")))
-        if not source or source.get("status", "Active") != "Active":
-            continue
-        qty = max(1, min(50, int(entry.get("qty") or 1)))
-        validated.append({
-            "id": source.get("id"), "name": source.get("name"),
-            "price": float(source.get("price") or 0), "qty": qty,
-            "notes": str(entry.get("notes", ""))[:240],
-        })
-    if not validated:
-        return _json_error("The selected items are no longer available")
-    order_number = f"QR-{str(int(timezone.now().timestamp() * 1000))[-8:]}"
-    subtotal = sum(Decimal(str(item["price"])) * item["qty"] for item in validated)
+    try:
+        validated, subtotal = validated_order_items(request.data.get("items"), items)
+        customer_note = order_note(request.data.get("customerNote", ""), "Order note")
+        guest_count = _public_guest_count(store_id, table_id, request.data.get("guestCount", 1))
+    except ValueError as error:
+        return _json_error(str(error))
+    # Timestamp-only numbers collide when guests submit concurrently.
+    order_number = f"QR-{str(int(timezone.now().timestamp() * 1000))[-8:]}-{uuid.uuid4().hex[:6].upper()}"
     order = PublicOrder.objects.create(
         order_number=order_number, store_id=store_id, table_id=str(table.get("id")),
         table_name=str(table.get("name", "")), floor=str(table.get("floor", "Main")),
         customer_name=(str(request.data.get("customerName", "Guest")).strip() or "Guest")[:60],
-        customer_note=str(request.data.get("customerNote", "")).strip()[:240],
-        guest_count=max(1, min(int(table.get("seats") or 1), int(request.data.get("guestCount") or 1))),
+        customer_note=customer_note,
+        guest_count=guest_count,
         items=validated, item_count=sum(item["qty"] for item in validated), subtotal=subtotal,
     )
     return Response({"orderNumber": order.order_number, "status": order.status}, status=201)
@@ -512,17 +540,49 @@ def public_order_create(request):
 def public_orders(request, order_id=None):
     access = _access(request)
     if order_id:
-        order = PublicOrder.objects.filter(pk=order_id).first()
-        if not order:
-            return _json_error("Record not found", 404)
-        if not _can_store(access, order.store_id):
-            return _json_error("Store access denied", 403)
-        if request.method == "PATCH":
-            if set(request.data.keys()) - {"status"}:
-                return _json_error("Only order status may be updated")
-            order.status = str(request.data.get("status", order.status))
-            order.save(update_fields=["status", "updated_at"])
-        return Response(_public_order_dict(order))
+        with transaction.atomic():
+            query = PublicOrder.objects.select_for_update() if request.method == "PATCH" else PublicOrder.objects
+            order = query.filter(pk=order_id).first()
+            if not order:
+                return _json_error("Record not found", 404)
+            if not _can_store(access, order.store_id):
+                return _json_error("Store access denied", 403)
+            if request.method == "PATCH":
+                if not isinstance(request.data, dict):
+                    return _json_error("Expected an order object")
+                allowed = {"status", "items", "customerNote", "guestCount", "expectedUpdatedAt"}
+                if set(request.data.keys()) - allowed:
+                    return _json_error("Only order status, items, notes and guest count may be updated")
+                if "expectedUpdatedAt" in request.data and request.data["expectedUpdatedAt"] != order.updated_at.isoformat():
+                    return _json_error("This table bill changed on another device. Refresh it before saving.", 409)
+                status = request.data.get("status", order.status)
+                if not isinstance(status, str) or status not in {"New", "QR order received", "Taking order", "KOT sent", "Ready for billing", "Paid", "Cancelled"}:
+                    return _json_error("Invalid table order status")
+                if order.status in {"Paid", "Cancelled"}:
+                    if status != order.status or set(request.data.keys()) - {"status", "expectedUpdatedAt"}:
+                        return _json_error("A paid or cancelled bill cannot be changed", 409)
+                    return Response(_public_order_dict(order))
+                update_fields = ["status", "updated_at"]
+                try:
+                    if "items" in request.data or status == "Cancelled":
+                        requested = [] if status == "Cancelled" else request.data["items"]
+                        order.items, order.subtotal = validated_order_items(
+                            requested, _public_order_catalog(order.store_id, include_inventory=True),
+                            existing_items=order.items, allow_empty=status == "Cancelled",
+                        )
+                        order.item_count = sum(item["qty"] for item in order.items)
+                        update_fields.extend(["items", "subtotal", "item_count"])
+                    if "customerNote" in request.data:
+                        order.customer_note = order_note(request.data["customerNote"], "Order note")
+                        update_fields.append("customer_note")
+                    if "guestCount" in request.data:
+                        order.guest_count = _public_guest_count(order.store_id, order.table_id, request.data["guestCount"])
+                        update_fields.append("guest_count")
+                except ValueError as error:
+                    return _json_error(str(error))
+                order.status = status
+                order.save(update_fields=update_fields)
+            return Response(_public_order_dict(order))
     if request.method != "GET":
         return _json_error("Method not supported", 405)
     queryset = PublicOrder.objects.all()
@@ -531,7 +591,7 @@ def public_orders(request, order_id=None):
     if request.query_params.get("storeId"):
         queryset = queryset.filter(store_id=request.query_params["storeId"])
     if request.query_params.get("open") == "1":
-        queryset = queryset.filter(status__in=("New", "KOT sent", "Ready for billing"))
+        queryset = queryset.filter(status__in=("New", "QR order received", "Taking order", "KOT sent", "Ready for billing"))
     return Response([_public_order_dict(order) for order in queryset[:100]])
 
 

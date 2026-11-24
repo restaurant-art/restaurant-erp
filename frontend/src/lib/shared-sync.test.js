@@ -42,6 +42,56 @@ test("settings and nested menu categories merge independent changes", async () =
   await Promise.all([a.sync(key), b.sync(key)]); await a.sync(key);
   assert.deepEqual(a.value(key), { Categories: [{ id: "veg" }], tax: { rate: 10, enabled: true } });
 });
+
+test("two devices preserve different notes for separate lines of the same table product", async () => {
+  const key = "vestora-table-orders", cloud = server(), a = device(cloud), b = device(cloud);
+  const order = {
+    id: "table-order-one",
+    items: [
+      { id: "tea", lineId: "tea-normal", notes: "", qty: 1 },
+      { id: "tea", lineId: "tea-less-sugar", notes: "Less sugar", qty: 1 },
+    ],
+  };
+  a.edit(key, [order]); await a.sync(key); await b.sync(key);
+  a.edit(key, [{ ...order, items: order.items.map((line) => line.lineId === "tea-normal" ? { ...line, notes: "No milk" } : line) }]);
+  b.edit(key, [{ ...order, items: order.items.map((line) => line.lineId === "tea-less-sugar" ? { ...line, notes: "Less sugar, no ice" } : line) }]);
+  await Promise.all([a.sync(key), b.sync(key)]);
+  await a.sync(key); await b.sync(key);
+  const expected = [{ ...order, items: [
+    { id: "tea", lineId: "tea-normal", notes: "No milk", qty: 1 },
+    { id: "tea", lineId: "tea-less-sugar", notes: "Less sugar, no ice", qty: 1 },
+  ] }];
+  assert.deepEqual(a.value(key), expected);
+  assert.deepEqual(b.value(key), expected);
+  const reloaded = device(cloud);
+  await reloaded.sync(key);
+  assert.deepEqual(reloaded.value(key), expected);
+});
+
+test("conflicting instructions on the same table line remain a conflict", () => {
+  const line = { id: "tea", lineId: "tea-one", notes: "Less sugar" };
+  assert.throws(() => mergeShared(
+    [line], [{ ...line, notes: "No sugar" }], [{ ...line, notes: "Extra sugar" }], "vestora-table-orders Order one.items",
+  ), /changed on another computer/);
+});
+
+test("records without table line IDs still merge by their ordinary IDs", () => {
+  const base = [{ id: "one", name: "Tea", price: 10 }, { id: "two", name: "Coffee", price: 20 }];
+  assert.deepEqual(mergeShared(
+    base,
+    [{ ...base[0], name: "Black tea" }, base[1]],
+    [base[0], { ...base[1], price: 25 }],
+  ), [{ id: "one", name: "Black tea", price: 10 }, { id: "two", name: "Coffee", price: 25 }]);
+});
+
+test("separate cancellation audit records can reference the same or empty line ID", () => {
+  for (const lineId of ["tea-line", ""]) {
+    const first = { id: "VOID-one", lineId, reason: "First cancellation" };
+    const second = { id: "VOID-two", lineId, reason: "Second cancellation" };
+    const third = { id: "VOID-three", lineId, reason: "Third cancellation" };
+    assert.deepEqual(mergeShared([first], [first, second], [first, third], "vestora-void-ledger"), [first, second, third]);
+  }
+});
 test("new records from simultaneous sessions both survive, including a reload", async () => {
   const key = "vestora-recipes-A", cloud = server(), a = device(cloud), b = device(cloud);
   a.edit(key, []); await a.sync(key); await b.sync(key);

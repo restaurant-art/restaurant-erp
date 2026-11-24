@@ -7,6 +7,7 @@ export const defaultBillingPrinter = {
   paper: "80mm",
   copies: 1,
   autoPrint: false,
+  autoCut: true,
   status: "Disconnected",
 };
 
@@ -37,7 +38,17 @@ export function loadBillingPrinter(storage, paper = "80mm") {
 }
 
 export function billingPrintOptions(printer) {
-  if (!printer?.enabled || printer.type !== "QZ Tray" || !printer.name?.trim()) return null;
+  if (!printer?.enabled || !printer.name?.trim()) return null;
+  if (printer.type === "Android / RawBT") {
+    return {
+      transport: "rawbt",
+      printerName: printer.name,
+      paper: printer.paper === "58mm" ? "58mm" : "80mm",
+      copies: Math.max(1, Math.min(5, Math.floor(Number(printer.copies) || 1))),
+      autoCut: printer.autoCut !== false,
+    };
+  }
+  if (printer.type !== "QZ Tray") return null;
   return {
     printerName: printer.name,
     paper: printer.paper === "58mm" ? "58mm" : "80mm",
