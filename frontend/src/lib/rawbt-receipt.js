@@ -1,4 +1,5 @@
 import html2canvas from "html2canvas";
+import { receiptFontSize } from "./receipt-printing.js";
 import { receiptWidthDots, buildRasterReceiptJob, buildRawBtIntent } from "./escpos-raster.js";
 
 const resourceTimeoutMs = 8000;
@@ -57,9 +58,11 @@ async function inlineImage(image, original, documentRef, dots) {
 
   // html2canvas does not implement object-fit. Give header logos their actual
   // fitted dimensions so wide or tall uploads retain their aspect ratio.
-  if (image.closest(".bill-title")) {
-    const boxWidth = Math.min(136, image.parentElement.getBoundingClientRect().width);
-    const fit = Math.min(boxWidth / image.naturalWidth, 136 / image.naturalHeight);
+  if (image.closest(".bill-title, .receipt-header")) {
+    const box = image.getBoundingClientRect();
+    const boxWidth = image.closest(".receipt-header") ? box.width : Math.min(136, image.parentElement.getBoundingClientRect().width);
+    const boxHeight = image.closest(".receipt-header") ? box.height : 136;
+    const fit = Math.min(boxWidth / image.naturalWidth, boxHeight / image.naturalHeight);
     applyStyles(image, { width: `${image.naturalWidth * fit}px`, height: `${image.naturalHeight * fit}px`, objectFit: "fill" });
   }
 
@@ -100,7 +103,7 @@ function prepareClone(clone, cssWidth, paper) {
     transform: "none", width: `${cssWidth}px`, minWidth: "0", maxWidth: "none", height: "auto",
     minHeight: "0", maxHeight: "none", overflow: "visible", margin: "0", padding: "3mm",
     boxSizing: "border-box", border: "0", borderRadius: "0", fontFamily: "Arial, sans-serif",
-    fontSize: paper === "58mm" ? "10px" : "11px", lineHeight: "1.28", fontVariantNumeric: "tabular-nums",
+    fontSize: clone.classList.contains("receipt-document") ? `${receiptFontSize(clone.dataset.receiptFontSize)}px` : paper === "58mm" ? "10px" : "11px", lineHeight: "1.28", fontVariantNumeric: "tabular-nums",
     pointerEvents: "none",
   });
   clone.querySelectorAll(".bill-items, .scrollable").forEach((element) => applyStyles(element, {

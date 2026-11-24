@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { transformWithEsbuild } from "vite";
 import * as lines from "./table-order-lines.js";
+import * as production from "./production-transport.js";
+import { filterSellableMenuItems } from "./product-availability.js";
 
 const source = readFileSync(new URL("../main.jsx", import.meta.url), "utf8");
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -24,7 +26,8 @@ function appHarness(orders = [], initialKitchen = [], overrides = {}) {
   const writes = new Map();
   const notices = [];
   const context = vm.createContext({
-    ...lines,
+    ...lines, ...production,
+    confirmKitchenOrder: async () => null, serveKitchenOrder: async () => null, cancelKitchenOrder: async () => null,
     tableOrdersRef: { current: orders.map(lines.normalizeTableOrder) },
     publicOrderSavesRef: { current: new Set() },
     tableOrdersChannelRef: { current: { postMessage: () => {} } },
@@ -47,7 +50,7 @@ function appHarness(orders = [], initialKitchen = [], overrides = {}) {
     ...overrides,
   });
   const appScope = source.slice(source.indexOf("function AuthenticatedApp("), source.indexOf("function CustomerTableOrdering("));
-  ["saveTableOrder", "sendTableKot", "reconcileTableAvailability", "recordTableCancellation", "cancelTableOrder", "cancelTableOrderItem"].forEach((name) => vm.runInContext(functionSource(appScope, name), context));
+  ["assertTableOrderCurrent", "saveTableOrder", "sendTableKot", "reconcileTableAvailability", "recordTableCancellation", "cancelTableOrder", "cancelTableOrderItem"].forEach((name) => vm.runInContext(functionSource(appScope, name), context));
   const pollStart = appScope.indexOf("const refreshPublicOrders = async () => {");
   const pollEnd = appScope.indexOf("\n    refreshPublicOrders();", pollStart);
   assert.ok(pollStart >= 0 && pollEnd > pollStart, "The actual QR poll is available for regression testing");
@@ -90,12 +93,13 @@ function componentHarness(componentSource, code, name, { initial = {}, seeds = {
   };
   const components = Object.fromEntries([...componentSource.matchAll(/<([A-Z][A-Za-z0-9]*)/g)].map((match) => [match[1], () => null]));
   const context = vm.createContext({
-    ...components, ...lines, React, useState,
+    ...components, ...lines, filterSellableMenuItems, React, useState,
     useRef: (value) => useState(() => ({ current: value }))[0],
     useEffect: () => {},
     useBusinessState: (key, initialize) => useState(() => Object.hasOwn(seeds, key) ? seeds[key] : initialize()),
     loadStoredArray: (key) => seeds[key] || [], floorOptions: ["Main"], tableStatuses: ["Available", "Occupied"],
     buildProductSearchCatalog: () => [], filterPosCatalog: (catalog) => catalog,
+    itemPluLabel: (item) => item.plu || "", formatPosSearchPrice: (value) => `Rs ${Number(value).toFixed(2)}`,
     formatMoney: (value) => `Rs ${Number(value).toFixed(2)}`, getMenuItemPhoto: () => "",
     crypto: { randomUUID: () => `line-${++uuid}` },
     URLSearchParams,
@@ -325,7 +329,7 @@ test("Reception rejects stale table checkouts before payment confirmation or fin
   for (const pending of [[], [{ ...original, revision: 3 }], [{ ...original, publicUpdatedAt: "2026-11-23T09:01:00.000Z" }], [{ ...original, items: [tea({ qty: 1 })] }]]) {
     const notices = [];
     const context = vm.createContext({
-      tableActionBusyRef: { current: false }, sourceTableOrder: original, pendingTableOrders: pending,
+      checkoutBusy: { current: false }, tableActionBusyRef: { current: false }, sourceTableOrder: original, pendingTableOrders: pending,
       notify: (message) => notices.push(message),
       selectAutomaticOffer: () => assert.fail("Stale bills must stop before preparing payment"),
       onSale: () => assert.fail("A stale bill must not create a sale"),
@@ -335,6 +339,19 @@ test("Reception rejects stale table checkouts before payment confirmation or fin
     assert.equal(await context.completeCheckout("UPI"), false);
     assert.match(notices[0], /changed or was cancelled.*Reload.*Reception/);
   }
+});
+
+test("stale table actions stop before reserving, consuming or cancelling kitchen stock", async () => {
+  const stale = bill([tea()], { revision: 2, expectedFingerprint: "old" });
+  const current = bill([tea()], { revision: 3 });
+  const app = appHarness([current], [], {
+    confirmKitchenOrder: () => assert.fail("Stale KOT must not reserve stock"),
+    cancelKitchenOrder: () => assert.fail("Stale cancellation must not change stock"),
+  });
+  await assert.rejects(app.context.sendTableKot(stale), /changed on another screen/);
+  await assert.rejects(app.context.cancelTableOrder(stale, "Customer request"), /changed on another screen/);
+  await assert.rejects(app.context.cancelTableOrderItem(stale, tea(), "Customer request", 1), /changed on another screen/);
+  assert.equal(app.writes.size, 0);
 });
 
 test("public customer ordering submits separate stable lines for the same product with different notes", async () => {

@@ -78,11 +78,11 @@ function requireUnpaid(order, allowBilling = true) {
   }
 }
 
-function cancellationDetails({ reason, cancelledAt, actor = "" } = {}) {
+function cancellationDetails({ reason, cancelledAt, actor = "", physicallyUsed = false } = {}) {
   const cleanReason = String(reason || "").trim();
   if (cleanReason.length < 5 || cleanReason.length > 180) throw new RangeError("Cancellation reason must contain 5 to 180 characters");
   if (typeof cancelledAt !== "string" || !cancelledAt.trim()) throw new TypeError("Cancellation time is required");
-  return { reason: cleanReason, actor: String(actor || ""), createdAt: cancelledAt };
+  return { reason: cleanReason, actor: String(actor || ""), createdAt: cancelledAt, physicallyUsed: Boolean(physicallyUsed) };
 }
 
 function cancellationId(order, details, lineId, requestedId) {
@@ -143,7 +143,7 @@ export function cancelTableLine(order, lineId, options = {}) {
   const credits = Object.entries(normalized.kotQuantities).filter(([entryKey]) => entryKey !== key);
   if (remainingSentQty > 0 && remainingQty > 0) credits.push([key, remainingSentQty]);
   const cancelledItem = { ...item, qty };
-  const audit = { id: cancellationId(normalized, details, key, options.cancellationId), type: "item", orderNumber: normalized.orderNumber || "", lineId: key, productId: item.id, name: item.name, notes: item.notes, qty, sentQty: cancelledSentQty, amount: amount(positive(item.price) * qty), ...details };
+  const audit = { id: cancellationId(normalized, details, key, options.cancellationId), type: "item", orderNumber: normalized.orderNumber || "", lineId: key, productId: item.id, name: item.name, stockLineKey: item.stockLineKey || item.cartItemKey, notes: item.notes, qty, sentQty: cancelledSentQty, amount: amount(positive(item.price) * qty), ...details };
   return {
     order: {
       ...normalized,
@@ -166,7 +166,7 @@ export function cancelTableBill(order, options = {}) {
   const cancelledItems = normalized.items.map((item) => ({ ...item }));
   const totals = tableOrderTotals(cancelledItems);
   const kitchenItems = cancelledItems.map((item) => ({ ...item, qty: normalized.kotQuantities[item.lineId] || 0 })).filter((item) => item.qty > 0);
-  const audit = { id: cancellationId(normalized, details, "", options.cancellationId), type: "order", orderNumber: normalized.orderNumber || "", qty: totals.itemCount, amount: totals.subtotal, items: cancelledItems.map((item) => ({ ...item })), ...details };
+  const audit = { id: cancellationId(normalized, details, "", options.cancellationId), type: "order", orderNumber: normalized.orderNumber || "", qty: totals.itemCount, amount: totals.subtotal, items: cancelledItems.map((item) => ({ ...item })), kitchenItems, ...details };
   return {
     order: {
       ...normalized,
