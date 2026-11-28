@@ -38,6 +38,10 @@ class Command(BaseCommand):
                 }
                 user, was_created = user_model.objects.get_or_create(email__iexact=email, defaults={"email": email, **defaults})
                 for field, value in defaults.items():
+                    # Never let a legacy auth export demote an existing
+                    # platform administrator to a store role.
+                    if field == "user_type" and (user.is_superuser or user.user_type == "super_admin"):
+                        continue
                     setattr(user, field, value)
                 digest = str(row.get("encrypted_password") or "")
                 if digest.startswith(("$2a$", "$2b$", "$2y$")):

@@ -25,8 +25,19 @@ export function isEligiblePosCashier(user, customRoles, storeId) {
   ));
 }
 
-export function findOpenStoreShift(shifts) {
-  return (Array.isArray(shifts) ? shifts : []).find((shift) => !shift?.closedAt) || null;
+export const POS_SHIFT_AUTO_EXPIRE_MS = 12 * 60 * 60 * 1000;
+
+export function isPosShiftExpired(shift, now = Date.now()) {
+  if (!shift || shift.closedAt) return false;
+  const openedAt = Date.parse(shift.openedAt || "");
+  const nowMs = now instanceof Date ? now.getTime() : Number(now);
+  return Number.isFinite(openedAt) && Number.isFinite(nowMs) && nowMs - openedAt >= POS_SHIFT_AUTO_EXPIRE_MS;
+}
+
+export function findOpenStoreShift(shifts, now = Date.now()) {
+  return (Array.isArray(shifts) ? shifts : [])
+    .filter((shift) => shift && !shift.closedAt && !isPosShiftExpired(shift, now))
+    .sort((first, second) => (Date.parse(second.openedAt) || 0) - (Date.parse(first.openedAt) || 0))[0] || null;
 }
 
 export function canCashierUseOpenShift(cashier, openShift) {

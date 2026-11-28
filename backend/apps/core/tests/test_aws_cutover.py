@@ -5,7 +5,6 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest import skipUnless
 from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
@@ -13,26 +12,82 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase, override_settings
-from django.db import connection
 
 from apps.core.consumers import RestaurantEventsConsumer
 from config.db.credentials import read_database_credentials
+from config.db.secrets_connection import RotatingCredentialsMixin
+
+
+class DriverOperationalError(Exception):
+    def __init__(self, sqlstate=None):
+        super().__init__("Synthetic driver error")
+        self.sqlstate = sqlstate
+
+
+class DriverConnection:
+    Database = SimpleNamespace(OperationalError=DriverOperationalError)
+
+    def get_new_connection(self, params):
+        raise AssertionError("The driver boundary must be mocked in unit tests")
+
+
+class RotationConnection(RotatingCredentialsMixin, DriverConnection):
+    pass
 
 
 class SecretConnectionTests(SimpleTestCase):
-    @skipUnless(connection.vendor == "postgresql", "PostgreSQL driver test runs in the PostgreSQL CI job")
     @override_settings(DB_SECRET_ARN="arn:aws:secretsmanager:ap-south-1:123456789012:secret:database")
     def test_new_connections_read_new_password_without_restart(self):
-        from config.db.secrets_postgresql.base import DatabaseWrapper, PostgreSQLWrapper
-        wrapper = DatabaseWrapper({"ENGINE": "config.db.secrets_postgresql", "NAME": "uvpro"})
-        with patch("config.db.secrets_postgresql.base.read_database_credentials", side_effect=[
+        wrapper = RotationConnection()
+        params = {"host": "database", "user": "stale-user", "password": "stale-password", "sslmode": "require"}
+        with patch("config.db.secrets_connection.read_database_credentials", side_effect=[
             {"username": "uvpro_app", "password": "before-rotation"},
             {"username": "uvpro_app", "password": "after-rotation"},
-        ]), patch.object(PostgreSQLWrapper, "get_new_connection") as connect:
-            wrapper.get_new_connection({"host": "database"})
-            wrapper.get_new_connection({"host": "database"})
+        ]) as credentials, patch.object(DriverConnection, "get_new_connection") as connect:
+            self.assertIs(wrapper.get_new_connection(params), connect.return_value)
+            self.assertIs(wrapper.get_new_connection(params), connect.return_value)
+        self.assertEqual(credentials.call_count, 2)
+        self.assertTrue(all(call.args == ("arn:aws:secretsmanager:ap-south-1:123456789012:secret:database",)
+                            for call in credentials.call_args_list))
         self.assertEqual(connect.call_args_list[0].args[0]["password"], "before-rotation")
         self.assertEqual(connect.call_args_list[1].args[0]["password"], "after-rotation")
+        self.assertEqual(connect.call_args_list[1].args[0]["user"], "uvpro_app")
+        self.assertEqual(connect.call_args_list[1].args[0]["sslmode"], "require")
+        self.assertEqual(params["password"], "stale-password")
+
+    @override_settings(DB_SECRET_ARN="synthetic-database-secret")
+    def test_authentication_failure_retries_once_with_fresh_credentials(self):
+        connected = object()
+        with patch("config.db.secrets_connection.read_database_credentials", side_effect=[
+            {"username": "uvpro_app", "password": "before-rotation"},
+            {"username": "uvpro_app", "password": "after-rotation"},
+        ]), patch.object(DriverConnection, "get_new_connection", side_effect=[DriverOperationalError("28P01"), connected]) as connect:
+            self.assertIs(RotationConnection().get_new_connection({"host": "database"}), connected)
+        self.assertEqual([call.args[0]["password"] for call in connect.call_args_list], ["before-rotation", "after-rotation"])
+
+    @override_settings(DB_SECRET_ARN="synthetic-database-secret")
+    def test_repeated_authentication_failure_is_not_retried_indefinitely(self):
+        failure = DriverOperationalError("28P01")
+        with patch("config.db.secrets_connection.read_database_credentials", return_value={"username": "app", "password": "synthetic"}) as credentials, \
+                patch.object(DriverConnection, "get_new_connection", side_effect=failure) as connect:
+            with self.assertRaises(DriverOperationalError) as raised:
+                RotationConnection().get_new_connection({"host": "database"})
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(connect.call_count, 2)
+        self.assertEqual(credentials.call_count, 2)
+
+    @override_settings(DB_SECRET_ARN="synthetic-database-secret")
+    def test_network_and_other_database_failures_are_not_retried(self):
+        for sqlstate in (None, "08006", "42501"):
+            with self.subTest(sqlstate=sqlstate):
+                failure = DriverOperationalError(sqlstate)
+                with patch("config.db.secrets_connection.read_database_credentials", return_value={"username": "app", "password": "synthetic"}) as credentials, \
+                        patch.object(DriverConnection, "get_new_connection", side_effect=failure) as connect:
+                    with self.assertRaises(DriverOperationalError) as raised:
+                        RotationConnection().get_new_connection({"host": "database"})
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(connect.call_count, 1)
+                self.assertEqual(credentials.call_count, 1)
 
     def test_secret_read_uses_current_version(self):
         with patch("config.db.credentials.boto3.client") as factory:

@@ -7,6 +7,9 @@ export const defaultBillingPrinter = {
   paper: "80mm",
   copies: 1,
   autoPrint: false,
+  autoPrintRefund: false,
+  autoCut: true,
+  autoPrintUpi: false,
   status: "Disconnected",
 };
 
@@ -21,7 +24,7 @@ function parsePrinter(value) {
 
 export function loadBillingPrinter(storage, paper = "80mm") {
   const saved = parsePrinter(storage.getItem("vestora-billing-printer"));
-  if (saved) return { ...defaultBillingPrinter, ...saved, autoPrint: false, status: "Disconnected" };
+  if (saved) return { ...defaultBillingPrinter, ...saved, autoPrint: false, autoPrintRefund: saved.autoPrintRefund === true, autoPrintUpi: saved.autoPrintUpi === true, status: "Disconnected" };
   // Bills previously used the KOT connection. Copy it once, retaining the
   // previous billing paper size and single copy, then persist independently.
   const legacy = parsePrinter(storage.getItem("vestora-kot-printer"));
@@ -37,7 +40,17 @@ export function loadBillingPrinter(storage, paper = "80mm") {
 }
 
 export function billingPrintOptions(printer) {
-  if (!printer?.enabled || printer.type !== "QZ Tray" || !printer.name?.trim()) return null;
+  if (!printer?.enabled || !printer.name?.trim()) return null;
+  if (printer.type === "Android / RawBT") {
+    return {
+      transport: "rawbt",
+      printerName: printer.name,
+      paper: printer.paper === "58mm" ? "58mm" : "80mm",
+      copies: Math.max(1, Math.min(5, Math.floor(Number(printer.copies) || 1))),
+      autoCut: printer.autoCut !== false,
+    };
+  }
+  if (printer.type !== "QZ Tray") return null;
   return {
     printerName: printer.name,
     paper: printer.paper === "58mm" ? "58mm" : "80mm",

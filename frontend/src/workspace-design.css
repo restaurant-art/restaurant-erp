@@ -31,7 +31,9 @@
   h1, h2, h3 { letter-spacing: -0.025em; }
   .app { grid-template-columns: 248px minmax(0, 1fr); background: var(--theme-bg); }
   .app.sidebar-collapsed { grid-template-columns: 76px minmax(0, 1fr); }
-  .app > main { background: var(--theme-bg); }
+  /* Clip horizontal overflow without creating a separate scroll container:
+     the sticky header and Menu button must follow the page when it scrolls. */
+  .app > main { background: var(--theme-bg); overflow-x: clip; overflow-y: visible; }
   .app .sidebar {
     padding: 20px 14px 12px;
     display: flex;
@@ -41,6 +43,9 @@
     scrollbar-width: thin;
   }
   .app .sidebar.collapsed { width: 76px; padding-inline: 10px; }
+  .app .sidebar:not(.collapsed) { width: 248px; }
+  .app .sidebar .brand div, .app .sidebar .nav span, .app .sidebar .sidebar-chevron { display: block; }
+  .app .sidebar .sidebar-subnav { display: grid; }
   .sidebar .brand { flex-shrink: 0; margin: 0 8px 24px; gap: 11px; }
   .sidebar .brand img { width: 38px; height: 38px; border-radius: 10px; }
   .sidebar .brand strong { font-size: 24px; letter-spacing: -0.05em; }
@@ -88,6 +93,13 @@
   .topbar h1 { font-size: 19px; line-height: 1.35; font-weight: 650; }
   .topbar p { font-size: 11px; margin-bottom: 4px; }
   .topbar .icon-btn { width: 34px; height: 34px; flex-shrink: 0; border-color: transparent; background: transparent; color: var(--theme-muted); }
+  .topbar .workspace-menu-toggle {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    flex-shrink: 0; min-height: 44px; padding: 0 12px; border-radius: 8px;
+    border: 1px solid var(--design-border); background: var(--theme-surface);
+    color: var(--theme-text); font-size: 12px; font-weight: 650;
+  }
+  .topbar .workspace-menu-toggle:hover { background: color-mix(in srgb, var(--theme-primary) 9%, var(--theme-surface)); }
   .topbar-actions { gap: 6px; }
   .topbar .pill { min-height: 30px; font-size: 11px; }
   .topbar .online { background: transparent; }
@@ -182,8 +194,13 @@
   .pos-page .item-card:hover { background: color-mix(in srgb, var(--theme-primary) 5%, var(--theme-surface)); border-color: var(--theme-primary); }
   .pos-page .bill-panel { border-radius: 12px; box-shadow: var(--design-shadow); }
   .shift-modal, .order-history-modal, .cashier-login-card { border-radius: 16px; box-shadow: 0 24px 80px rgb(16 35 31 / 20%); }
-  .workspace-login { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(400px, 0.85fr); padding: 0; gap: 0; background: #fbfcf9; }
-  .login-story { align-self: stretch; justify-self: stretch; width: 100%; display: flex; flex-direction: column; min-height: 100vh; padding: clamp(32px, 5vw, 80px); background: #122e25; color: #f4f7ef; position: relative; overflow: hidden; }
+  .workspace-login {
+    display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(400px, 0.85fr);
+    min-height: calc(100vh / var(--app-display-scale, 1));
+    min-height: calc(100dvh / var(--app-display-scale, 1));
+    padding: 0; gap: 0; background: #fbfcf9;
+  }
+  .login-story { align-self: stretch; justify-self: stretch; width: 100%; display: flex; flex-direction: column; min-height: inherit; padding: clamp(32px, 5vw, 80px); background: #122e25; color: #f4f7ef; position: relative; overflow: hidden; }
   .login-story::after { content: ""; position: absolute; width: 500px; height: 500px; border: 1px solid rgb(214 237 201 / 10%); border-radius: 50%; right: -260px; top: 14%; pointer-events: none; }
   .login-story-brand { display: flex; align-items: center; gap: 12px; }
   .login-story-brand img { width: 40px; height: 40px; border-radius: 10px; }
@@ -234,8 +251,10 @@
   .login-workflow small { display: none; }
 }
 @media screen and (max-width: 760px) {
+  html, body, #root { overflow-x: clip; overflow-y: visible; }
   .app, .app.sidebar-collapsed, .app.sidebar-expanded { grid-template-columns: minmax(0, 1fr); }
-  .app .sidebar { position: fixed; inset: 0 auto 0 0; height: 100dvh; width: 248px; z-index: 60; padding-top: 18px; }
+  /* Keep the drawer full-height when the operator changes the display scale. */
+  .app .sidebar { position: fixed; inset: 0 auto 0 0; height: var(--app-sidebar-viewport-height, 100dvh); width: 248px; z-index: 60; padding-top: 18px; }
   .sidebar-mobile-close { display: grid; place-items: center; margin-left: auto; padding: 4px; color: inherit; background: transparent; border: 0; }
   .app .sidebar.collapsed { width: 248px; transform: translateX(-100%); }
   .app .sidebar-backdrop { z-index: 55; }

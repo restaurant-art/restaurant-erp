@@ -1,0 +1,83 @@
+/* Shared by the designer, completed/history receipts, and standalone QZ HTML.
+   Block, float and table layout keep the output compatible with QZ's WebKit. */
+.receipt-document.print-bill,
+.receipt-document.billing-test-receipt {
+  box-sizing: border-box;
+  width: 72mm;
+  max-width: 100%;
+  min-height: 0;
+  height: auto;
+  padding: 2mm;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #000;
+  box-shadow: none;
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+}
+.receipt-document *, .receipt-document *::before, .receipt-document *::after { box-sizing: border-box; }
+.receipt-document .receipt-header { margin: 0 0 2mm; padding: 0 0 2mm; border-bottom: 1px dashed #000; }
+.receipt-document .receipt-header::after,
+.receipt-document .receipt-meta::after { content: ""; display: table; clear: both; }
+.receipt-document .receipt-header img { float: left; width: 40px; height: 40px; object-fit: contain; margin: 0 10px 4px 0; }
+.receipt-document .receipt-brand { overflow: hidden; }
+.receipt-document .receipt-brand > * { display: block; margin: 0; white-space: normal; color: #000; }
+.receipt-document .receipt-brand > em { font-size: .85em; font-style: normal; font-weight: 700; margin-bottom: 2px; }
+.receipt-document .receipt-brand > strong { font-size: 1.15em; line-height: 1.25; }
+.receipt-document .receipt-brand > small { font-size: .9em; font-weight: 700; }
+.receipt-document .receipt-brand > span { font-size: .9em; line-height: 1.35; }
+.receipt-document .receipt-header.centered { text-align: center; }
+.receipt-document .receipt-header.centered img { float: none; display: block; margin: 0 auto 6px; }
+.receipt-document .receipt-type,
+.receipt-document .receipt-item,
+.receipt-document .receipt-total-row { display: table; table-layout: fixed; width: 100%; }
+.receipt-document .receipt-type { padding: 1mm 0; border-bottom: 1px dotted #000; }
+.receipt-document .receipt-type > *,
+.receipt-document .receipt-item > *,
+.receipt-document .receipt-total-row > * { display: table-cell; vertical-align: top; }
+.receipt-document .receipt-type > span { width: 48%; font-size: .85em; font-weight: 700; text-transform: uppercase; }
+.receipt-document .receipt-type > strong { text-align: right; padding-left: 5px; }
+.receipt-document .receipt-meta { margin: 0; padding: 1mm 0; border-bottom: 1px dashed #000; }
+.receipt-document .receipt-meta > span { float: left; width: 50%; padding: 1mm 2mm 1mm 0; }
+.receipt-document .receipt-meta small { display: block; font-size: .75em; text-transform: uppercase; line-height: 1.2; }
+.receipt-document .receipt-meta strong { display: block; font-size: .9em; white-space: normal; overflow: visible; }
+.receipt-document .receipt-items { min-height: 0; max-height: none; margin: 0; padding: 0; overflow: visible; }
+.receipt-document .receipt-item { padding: 2mm 0; border-bottom: 1px dashed #000; break-inside: avoid; page-break-inside: avoid; }
+.receipt-document .receipt-product { width: 64%; padding-right: 2mm; }
+.receipt-document .receipt-product > span { display: block; }
+.receipt-document .receipt-product > small { display: block; margin-top: 2px; font-size: .85em; line-height: 1.25; }
+.receipt-document .receipt-item-amount { width: 36%; text-align: right; }
+.receipt-document .receipt-item-amount > * { display: block; }
+.receipt-document .receipt-item-amount del { font-size: .85em; }
+.receipt-document .receipt-totals { margin: 2mm 0 0; padding: 0; }
+.receipt-document .receipt-total-row { padding: .7mm 0; }
+.receipt-document .receipt-total-row > span { width: 64%; padding-right: 2mm; }
+.receipt-document .receipt-total-row > strong { width: 36%; text-align: right; font-weight: 700; }
+.receipt-document .receipt-grand-total { margin-top: 1mm; padding-top: 2mm; border-top: 1px solid #000; font-size: 1.15em; font-weight: 700; }
+.receipt-document .receipt-split { margin: 1mm 0; font-size: .9em; }
+.receipt-document .receipt-footer { margin-top: 2mm; text-align: center; }
+.receipt-document .receipt-footer .bill-terms,
+.receipt-document .receipt-footer .bill-footer-message { display: block !important; width: 100%; margin: 2mm 0 0; color: #000 !important; line-height: 1.3; white-space: normal; }
+.receipt-document .receipt-footer .bill-terms { font-size: .85em; }
+.receipt-document .receipt-footer .bill-footer-message { font-size: .95em; font-weight: 700; }
+.receipt-document .receipt-footer .bill-tear-line { height: 0; margin-top: 3mm; border-top: 1px dashed #000; }
+.receipt-document .receipt-footer .bill-qr-box { display: block; border: 1px dashed #000; border-radius: 0; padding: 2mm; text-align: center; }
+.receipt-document .receipt-footer .bill-qr-box > span { display: block !important; width: auto; height: auto; color: #000; background: none; border: 0; }
+.receipt-document .receipt-footer .bill-qr-box > strong { display: block; font-size: .85em; }
+.receipt-document .training-receipt-mark { display: block; border: 2px solid #000; padding: 1mm; margin-bottom: 2mm; font-size: .85em; }
+.receipt-document.receipt-layout-compact .receipt-header { margin-bottom: 1mm; padding-bottom: 1mm; }
+.receipt-document.receipt-layout-compact .receipt-item { padding: 1mm 0; }
+.receipt-document.receipt-layout-compact .receipt-meta > span { padding-top: .5mm; padding-bottom: .5mm; }
+.receipt-document.receipt-layout-branded .receipt-header { border: 1px solid #000; padding: 2mm; }
+.bill-editor-preview .receipt-document.print-bill { margin: 0 auto; width: 72mm; max-width: 100%; }
+.bill-editor-preview .receipt-document.bill-paper-size-58 { width: 54mm; }
+.bill-editor-preview .receipt-preview-note { margin: 0 0 12px; color: #536b5d; font-size: 12px; line-height: 1.5; }
+@media print {
+  .receipt-document.print-bill { padding: 2mm !important; font-family: Arial, sans-serif !important; font-size: var(--bill-font-size, 13px) !important; line-height: 1.3 !important; }
+}

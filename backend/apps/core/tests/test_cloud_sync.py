@@ -138,6 +138,23 @@ class TenantBranchCloudAccessTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
+    def test_sales_targets_belong_to_the_branch_and_require_an_admin_to_edit(self):
+        key = "vestora-business-targets-STORE-INDIRANAGAR"
+        values = {"months": {"2026-11": 18000}, "financialYears": {}}
+        payload = {"key": key, "value": values, "expectedUpdatedAt": None, "mutationId": str(uuid.uuid4())}
+        saved = self.client.put("/api/cloud/state/", payload, format="json")
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get("/api/cloud/state/", {"key": key}).json()[0]["state_value"], values)
+        sibling = "vestora-business-targets-STORE-WHITEFIELD"
+        self.assertEqual(self.client.get("/api/cloud/state/", {"key": sibling}).status_code, 403)
+
+        self.user.user_type = "cashier"
+        self.user.save(update_fields=["user_type"])
+        self.assertEqual(self.client.get("/api/cloud/state/", {"key": key}).status_code, 200)
+        edit = {**payload, "value": {"months": {}, "financialYears": {}},
+                "expectedUpdatedAt": saved.json()["updated_at"], "mutationId": str(uuid.uuid4())}
+        self.assertEqual(self.client.put("/api/cloud/state/", edit, format="json").status_code, 403)
+
     def test_restaurant_user_can_sync_their_assigned_branch_without_opening_sibling_stores(self):
         profile = self.client.get("/api/cloud/profile/")
         self.assertEqual(profile.status_code, 200)
