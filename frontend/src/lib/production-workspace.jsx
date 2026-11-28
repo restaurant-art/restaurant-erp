@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, FileDown } from "lucide-react";
-import { loadKitchen, kitchenCommand, setupKitchen, loadKitchenReport, loadBatchProfit, reliableKitchenCommand, pendingKitchenCommand, resumeKitchenCommand } from "./production-api.js";
+import { loadKitchen, kitchenCommand, loadKitchenReport, loadBatchProfit, reliableKitchenCommand, pendingKitchenCommand, resumeKitchenCommand } from "./production-api.js";
+import { KitchenStart } from "./kitchen-start.jsx";
 import { ProductionReportsHub } from "./production-reports-hub.jsx";
 import "./production-workspace.css";
 import { isProductEnabled } from "./product-availability.js";
@@ -17,6 +18,7 @@ const fmt = (value, digits = 3) => Number(value || 0).toLocaleString("en-IN", { 
 const rupees = (value) => `₹${fmt(value, 2)}`;
 const blankRow = () => ({ item: "", quantity: "", unit: "", weight: "1" });
 const tabs = ["Setup", "Recipes", "Servings", "Production", "Batches", "Stock", "Service", "Usage", "Stock count", "Reports"];
+const tabLabels = { Recipes: "Recipe setup", Servings: "Serving setup", Production: "Production & output", Batches: "Production history" };
 const navMap = { Planning: "Production", "Food Stock": "Stock", Wastage: "Usage", Closing: "Stock count" };
 
 export function useKitchen(storeId, enabled = true) {
@@ -180,7 +182,7 @@ export function InventoryStockCount(props) {
 }
 
 export function ProductionWorkspace({ storeId, notify = () => {}, activeView = "Production", onViewChange,
-  activeReport = "Production reports", onReportChange, availableReports = [], countContext = "production", salesLedger = [] }) {
+  activeReport = "Production reports", onReportChange, availableReports = [], countContext = "production", salesLedger = [], onOpenKitchen }) {
   const { data, error, reload } = useKitchen(storeId);
   const [tab, setTab] = useState(navMap[activeView] || activeView);
   const [busy, setBusy] = useState(false);
@@ -220,15 +222,15 @@ export function ProductionWorkspace({ storeId, notify = () => {}, activeView = "
     setMessage("");
   };
   if (!data) return <section className="screen kitchen-workspace"><h2>Production & prepared stock</h2><p role="status">{error || "Loading the kitchen ledger…"}</p><button onClick={() => reload().catch(() => {})}>Retry</button></section>;
-  if (!data.configured) return <section className="screen kitchen-workspace"><Card title="Set up the production ledger" subtitle="Choose the existing branch for this store. Setup preserves legacy data and starts with an opening reconciliation."><SetupBranch data={data} storeId={storeId} reload={reload} /></Card></section>;
+  if (!data.configured) return <KitchenStart data={data} storeId={storeId} reload={reload} onOpenKitchen={onOpenKitchen} />;
   const can = (action) => data.capabilities.includes(countCommand(action));
   const selectedReport = availableReports.includes(activeReport) ? activeReport : null;
   return <section className="screen kitchen-workspace" aria-busy={busy}>
-    <header className="kp-heading"><div><span className="kp-eyebrow">{inventoryCount ? "INVENTORY" : "KITCHEN OPERATIONS"} · {data.branch}</span><h2>{inventoryCount ? "Inventory items" : "Production & prepared stock"}</h2><p>{inventoryCount ? "View Product Master items, edit stock quantities, or take a full stock count." : "Actual batch yields. Independent serving portions. One stock ledger."}</p></div><button className="kp-quiet" onClick={() => { reload().catch(() => {}); if (tab === "Reports") setReportRefresh((revision) => revision + 1); }}>Refresh</button></header>
+    <header className="kp-heading"><div><span className="kp-eyebrow">{inventoryCount ? "INVENTORY" : "KITCHEN OPERATIONS"} · {data.branch}</span><h2>{inventoryCount ? "Stock Taking" : "Production & prepared stock"}</h2><p>{inventoryCount ? "Count physical stock, review differences, and record approved stock adjustments." : "Actual batch yields. Independent serving portions. One stock ledger."}</p></div><div className="kp-heading-actions">{!inventoryCount && can("draft_batch") && <button type="button" onClick={() => go("Production")}>Create production</button>}<button className="kp-quiet" onClick={() => { reload().catch(() => {}); if (tab === "Reports") setReportRefresh((revision) => revision + 1); }}>Refresh</button></div></header>
     {!data.enabled && <div className="kp-banner">Opening reconciliation is in progress. Production posting and serving will start after activation. <button onClick={() => go("Setup")}>Review setup</button></div>}
     {error && <p className="kp-error" role="alert">{error}</p>}
     {pendingKitchenCommand(storeId, logicalKey) && <div className="kp-banner">A stock request needs acknowledgement. Recover the saved request before starting another action. <button disabled={busy} onClick={async () => { setBusy(true); try { await resumeKitchenCommand(storeId, logicalKey); await reload(); setMessage("Saved request recovered. Review the updated ledger before posting anything else."); } catch (e) { setMessage(e.message); } finally { setBusy(false); } }}>Recover saved request</button></div>}
-    {!inventoryCount && <nav className="kp-tabs" aria-label="Production workspace">{tabs.map((name) => <button key={name} className={name === tab ? "active" : ""} onClick={() => go(name)}>{name}</button>)}</nav>}
+    {!inventoryCount && <nav className="kp-tabs" aria-label="Production workspace">{tabs.map((name) => <button key={name} aria-pressed={name === tab} className={name === tab ? "active" : ""} onClick={() => go(name)}>{tabLabels[name] || name}</button>)}</nav>}
     {message && <p className="kp-message" role="status">{message}</p>}
     <fieldset className="kp-work" disabled={busy}>
       {tab === "Production" && <BatchEntry data={data} run={run} can={can} onSaved={() => go("Batches")} onRecipes={() => go("Recipes")} clearPreview={() => setPreview(null)} />}
@@ -255,14 +257,6 @@ export function ProductionWorkspace({ storeId, notify = () => {}, activeView = "
     </fieldset>
     <Effects preview={preview} />
   </section>;
-}
-
-function SetupBranch({ data, storeId, reload }) {
-  const [branch, setBranch] = useState(""); const [error, setError] = useState("");
-  return <form className="kp-form" onSubmit={async (e) => { e.preventDefault(); try { await setupKitchen(storeId, branch); await reload(); } catch (err) { setError(err.message); } }}>
-    <Field label="Branch"><Select value={branch} onChange={setBranch} options={data.branches.map((b) => ({ ...b, name: `${b.restaurant__name} / ${b.name}` }))} required /></Field>
-    <button type="submit">Create branch ledger</button>{error && <p role="alert">{error}</p>}
-  </form>;
 }
 
 function OutputItemForm({ run }) {

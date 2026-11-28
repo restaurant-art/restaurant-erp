@@ -132,9 +132,17 @@ export function categorySalesRows(periodBills, periodRefunds, allBills, category
     const bill = billIndex.get(String(refund.billId)) || billIndex.get(String(refund.orderNumber));
     if (bill && !isCompletedBill(bill)) continue;
     const lines = bill ? linesFor(bill) : [{ category: uncategorized, tax: 0, sales: 0 }];
-    const salesWeights = lines.map((line) => line.sales);
-    const taxWeights = lines.map((line) => line.tax);
-    const totalWeights = lines.map((line) => line.sales + line.tax);
+    const selectedWeights = lines.map(() => 0);
+    if (bill && Array.isArray(refund.items)) for (const item of refund.items) {
+      const index = Number(item.lineIndex);
+      if (Number.isInteger(index) && index >= 0 && index < lines.length) selectedWeights[index] += cents(item.amount);
+    }
+    const itemized = selectedWeights.some(Boolean);
+    const salesWeights = itemized ? selectedWeights.map((weight, index) => weight * lines[index].sales / (lines[index].sales + lines[index].tax || 1))
+      : lines.map((line) => line.sales);
+    const taxWeights = itemized ? selectedWeights.map((weight, index) => weight * lines[index].tax / (lines[index].sales + lines[index].tax || 1))
+      : lines.map((line) => line.tax);
+    const totalWeights = itemized ? selectedWeights : lines.map((line) => line.sales + line.tax);
     const refundedTax = Math.min(amount, savedCents(refund.taxAmount ?? refund.tax) ?? (sum(totalWeights) ?
       Math.round(amount * sum(taxWeights) / (savedCents(bill?.total) || sum(totalWeights))) : 0));
     const netParts = apportion(amount - refundedTax, salesWeights, totalWeights);

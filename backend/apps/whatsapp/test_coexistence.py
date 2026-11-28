@@ -276,6 +276,25 @@ class CoexistenceTests(APITestCase):
         graph.assert_not_called()
         self.assertFalse(coexistence.ready(self.connection))
 
+    def test_activity_is_empty_before_onboarding(self):
+        self.onboarding.delete()
+        response = self.client.get("/api/cloud/whatsapp/COEX/activity/contacts/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"contacts": [], "nextCursor": None})
+
+    @override_settings(META_WHATSAPP_COEXISTENCE_ENABLED=False)
+    def test_activity_is_empty_when_coexistence_is_disabled(self):
+        response = self.client.get("/api/cloud/whatsapp/COEX/activity/contacts/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"contacts": [], "nextCursor": None})
+
+    def test_activity_is_empty_when_old_onboarding_has_a_different_scope(self):
+        self.onboarding.waba_id = "999"
+        self.onboarding.save(update_fields=["waba_id"])
+        response = self.client.get("/api/cloud/whatsapp/COEX/activity/contacts/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"contacts": [], "nextCursor": None})
+
     def test_activity_gets_are_admin_and_store_scoped(self):
         self.post_change("smb_message_echoes",self.echo_value()); self.process()
         contact=BusinessAppContact.objects.get(user_id="US.synthetic123")

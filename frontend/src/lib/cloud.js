@@ -149,7 +149,7 @@ export async function cloudJson(path, options = {}) {
   const response = await cloudRequestJson(path, options);
   const body = await bounded(response.json().catch(() => null), "The store server response timed out. Retry; local records are retained.");
   if (!response.ok) {
-    const detail = body?.error || body?.message || `Store API request failed (${response.status})`;
+    const detail = body?.error || body?.detail || body?.message || `Store API request failed (${response.status})`;
     const endpoint = String(path).split("?")[0].replace(/\/+$/, "").split("/").pop();
     const message = `${detail} [${endpoint}: ${response.status}]`;
     const error = new Error(message);
@@ -197,7 +197,112 @@ export function setGrnOtpApproval(storeId, action, approvalToken) {
   const key = `vestora-grn-register-${storeId}`;
   actionOtpApprovals.set(key, { ...(actionOtpApprovals.get(key) || {}), [action]: approvalToken });
 }
+export async function saveOtpAccessControls(storeId, controls) {
+  const key = `vestora-security-controls-${storeId}`;
+  // Finish any older edit for this key before taking the server revision.
+  // Keep the visible switch unchanged until the server accepts the new policy.
+  await syncLocalStateKeyToCloud(key);
+  const rows = await cloudJson(`/api/cloud/state/?key=${encodeURIComponent(key)}`);
+  const row = rows.find((entry) => entry.state_key === key);
+  const value = { ...(row?.state_value && typeof row.state_value === "object" ? row.state_value : {}), ...controls };
+  const saved = await cloudJson("/api/cloud/state/", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, value: sanitize(value), expectedUpdatedAt: row?.updated_at ?? null,
+      mutationId: crypto.randomUUID() }),
+  });
+  await syncLocalStateKeyToCloud(key, { row: saved });
+  return saved.state_value;
+}
+export async function saveKdsSettings(storeId, enabled) {
+  const key = `vestora-kds-settings-${storeId}`;
+  await syncLocalStateKeyToCloud(key);
+  const rows = await cloudJson(`/api/cloud/state/?key=${encodeURIComponent(key)}`);
+  const row = rows.find((entry) => entry.state_key === key);
+  const value = { ...(row?.state_value && typeof row.state_value === "object" ? row.state_value : {}), enabled: Boolean(enabled) };
+  const saved = await cloudJson("/api/cloud/state/", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, value, expectedUpdatedAt: row?.updated_at ?? null, mutationId: crypto.randomUUID() }),
+  });
+  await syncLocalStateKeyToCloud(key, { row: saved });
+  return saved.state_value;
+}
+export async function saveApprovedTableOrder(order, approvalToken) {
+  const key = "vestora-table-orders";
+  // Flush unrelated pending edits first, then replace only this bill in the
+  // current server snapshot. Nothing is removed from local storage before ACK.
+  await syncLocalStateKeyToCloud(key);
+  const rows = await cloudJson(`/api/cloud/state/?key=${key}`);
+  const row = rows.find((entry) => entry.state_key === key);
+  if (!row || !Array.isArray(row.state_value)) throw new Error("Reload this table bill before trying again.");
+  const value = row.state_value.map((entry) => String(entry.id) === String(order.id) ? order : entry);
+  if (!value.some((entry) => String(entry.id) === String(order.id))) throw new Error("This bill is no longer available. Reload Tables.");
+  const saved = await cloudJson("/api/cloud/state/", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, value: sanitize(value), expectedUpdatedAt: row.updated_at, mutationId: crypto.randomUUID(),
+      ...(order.source !== "QR" ? { approvalTokens: { pos_item_delete: approvalToken } } : {}) }),
+  });
+  await syncLocalStateKeyToCloud(key, { row: saved });
+  return saved.state_value;
+}
+export async function saveActivePosDraft(key, owner, active, approvalToken) {
+  if (approvalToken) {
+    if (!synchronizer || window.vestoraCloudStateReady !== true || !allowedKey(key))
+      throw new Error("Waiting for verified store sign-in. Changes have not reached the cloud.");
+    // A rejected autosave has no approval token. It must not run again before
+    // the newly approved edit, or the cashier can never use the fresh code.
+    await synchronizer.settle(key);
+  } else {
+    await syncLocalStateKeyToCloud(key);
+  }
+  const rows = await cloudJson(`/api/cloud/state/?key=${encodeURIComponent(key)}`);
+  const row = rows.find((entry) => entry.state_key === key);
+  const current = row?.state_value || {};
+  if (typeof current !== "object" || Array.isArray(current)) throw new Error("Reload the saved POS drafts before changing this bill.");
+  const value = { ...current, [owner]: { ...(current[owner] || {}), active } };
+  const saved = await cloudJson("/api/cloud/state/", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, value: sanitize(value), expectedUpdatedAt: row?.updated_at ?? null, mutationId: crypto.randomUUID(),
+      ...(approvalToken ? { approvalTokens: { pos_item_delete: approvalToken } } : {}) }),
+  });
+  if (approvalToken) {
+    const next = synchronizer.acceptExternalWrite(key, saved, owner);
+    const rejected = failures.get(key);
+    failures.delete(key); pending.delete(key);
+    if (rejected && failures.get("connection") === rejected) failures.delete("connection");
+    report();
+    if (JSON.stringify(next) !== JSON.stringify(saved.state_value))
+      syncLocalStateKeyToCloud(key, { row: saved }).catch(() => {});
+  } else {
+    await syncLocalStateKeyToCloud(key, { row: saved });
+  }
+  return saved.state_value;
+}
+const isBillApprovalError = (message) => /WhatsApp approval (?:missing|required|expired)/i.test(message || "");
+export async function restoreRejectedPosDrafts() {
+  if (!synchronizer || window.vestoraCloudStateReady !== true)
+    throw new Error("Waiting for verified store sign-in. Retry when online.");
+  const previous = refreshJob;
+  if (previous) await previous.catch(() => {});
+  const sync = synchronizer;
+  const keys = [...failures].filter(([key, message]) => /^vestora-pos-drafts-[A-Za-z0-9_-]+$/.test(key)
+    && allowedKey(key) && isBillApprovalError(message)).map(([key]) => key);
+  for (const key of keys) {
+    await sync.settle(key);
+    const rows = await cloudJson(`/api/cloud/state/?key=${encodeURIComponent(key)}`);
+    if (sync !== synchronizer) throw new Error("Sign-in changed. Retry after reopening POS.");
+    const row = rows.find((entry) => entry.state_key === key) || null;
+    const value = sync.restoreRejectedDraft(key, row);
+    const rejected = failures.get(key);
+    failures.delete(key); pending.delete(key);
+    if (rejected && failures.get("connection") === rejected) failures.delete("connection");
+    report();
+    window.dispatchEvent(new CustomEvent("vestora-pos-draft-restored", { detail: { key, value } }));
+  }
+  return keys.length;
+}
 const storeAccessMessage = "Your store assignment no longer permits this data. Your local changes are retained; ask an administrator to restore access or sign in with the assigned store account.";
+const isStoreAccessError = (error) => error?.status === 403
+  && /store access denied|cannot change records from another store|cannot change an account assigned to another store/i.test(error.message || "");
 let status = { state: "connecting", message: "Connecting to store data…" };
 export const getCloudSyncStatus = () => status;
 export const subscribeBusinessState = (listener) => { subscribers.add(listener); return () => subscribers.delete(listener); };
@@ -353,7 +458,7 @@ export async function syncLocalStateToCloud() {
           if (syncContext !== context) continue;
         }
         if (syncContext === context) {
-          failures.set("connection", error.status === 403 ? storeAccessMessage : error.message);
+          failures.set("connection", isStoreAccessError(error) ? storeAccessMessage : error.message);
           report();
         }
         throw error;
@@ -361,6 +466,14 @@ export async function syncLocalStateToCloud() {
     }
   })().finally(() => { refreshJob = null; });
   return refreshJob;
+}
+export async function retryCloudSyncAfterPolicyChange() {
+  // A policy change can finish while the earlier bill upload is still failing.
+  // Waiting for that run before starting another ensures the new server policy
+  // is used to retry the retained bill draft.
+  const previous = refreshJob;
+  if (previous) await previous.catch(() => {});
+  return syncLocalStateToCloud();
 }
 export async function fetchSharedSuperAdminStores() {
   const rows = await cloudJson("/api/cloud/state/?key=vestora-stores");
@@ -388,7 +501,8 @@ export async function hydrateLocalStateFromCloud() {
   if (accessErrors.length) {
     await cloudProfile();
     if (sync !== synchronizer) return hydrateLocalStateFromCloud();
-    failures.set("connection", storeAccessMessage);
+    const firstError = accessErrors[0];
+    failures.set("connection", isStoreAccessError(firstError) ? storeAccessMessage : firstError.message);
   }
   report();
   return true;

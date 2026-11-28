@@ -1,0 +1,113 @@
+.shift-modal-backdrop.order-cancel-backdrop {
+  z-index: 130;
+  height: var(--app-sidebar-viewport-height, 100dvh);
+  box-sizing: border-box;
+  padding: 24px;
+  background: rgb(12 28 23 / 48%);
+  backdrop-filter: blur(4px);
+}
+
+.shift-modal.order-cancel-modal {
+  --cancel-ink: #182d25;
+  --cancel-muted: #64776e;
+  --cancel-border: #e1e8e3;
+  --cancel-surface: #fff;
+  --cancel-soft: #f5f8f6;
+  --cancel-red: #ae4033;
+  --cancel-red-soft: #fbefec;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: min(500px, 100%);
+  max-height: calc(var(--app-sidebar-viewport-height, 100dvh) - 48px);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--cancel-border);
+  border-radius: 20px;
+  background: var(--cancel-surface);
+  color: var(--cancel-ink);
+  box-shadow: 0 24px 80px rgb(9 24 18 / 24%);
+  text-align: left;
+}
+
+.order-cancel-modal .order-cancel-header {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 13px;
+  padding: 24px 24px 20px;
+}
+.order-cancel-modal .order-cancel-icon { display: grid; place-items: center; flex: 0 0 46px; height: 46px; border-radius: 14px; background: var(--cancel-red-soft); color: var(--cancel-red); }
+.order-cancel-modal .order-cancel-heading { flex: 1; min-width: 0; }
+.order-cancel-modal .order-cancel-eyebrow { display: block; margin-bottom: 4px; color: var(--cancel-muted); font-size: 11px; font-weight: 700; line-height: 1.35; letter-spacing: .08em; text-transform: uppercase; overflow-wrap: anywhere; }
+.order-cancel-modal h2 { margin: 0; color: var(--cancel-ink); font-size: 23px; font-weight: 700; line-height: 1.25; letter-spacing: -.035em; }
+.order-cancel-modal .order-cancel-close { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 1px solid var(--cancel-border); border-radius: 11px; background: var(--cancel-surface); color: var(--cancel-muted); cursor: pointer; }
+.order-cancel-modal .order-cancel-close:hover { background: var(--cancel-soft); color: var(--cancel-ink); }
+
+.order-cancel-modal .order-cancel-body { display: grid; gap: 22px; min-height: 0; padding: 0 24px 24px; overflow-y: auto; overscroll-behavior: contain; }
+.order-cancel-modal .order-cancel-summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px; border: 1px solid var(--cancel-border); border-radius: 12px; background: var(--cancel-soft); }
+.order-cancel-modal .order-cancel-reference { min-width: 0; overflow-wrap: anywhere; }
+.order-cancel-modal .order-cancel-reference > span,
+.order-cancel-modal .order-cancel-amount > span { display: block; margin-bottom: 6px; color: var(--cancel-muted); font-size: 11px; font-weight: 500; line-height: 1.4; }
+.order-cancel-modal .order-cancel-reference > strong { display: block; color: var(--cancel-ink); font-size: 14px; font-weight: 650; line-height: 1.5; }
+.order-cancel-modal .order-cancel-reference > small { display: block; margin-top: 3px; color: var(--cancel-muted); font-size: 12px; line-height: 1.4; }
+.order-cancel-modal .order-cancel-amount { flex: 0 0 auto; max-width: 55%; text-align: right; overflow-wrap: anywhere; }
+.order-cancel-modal .order-cancel-amount > strong { display: block; color: var(--cancel-ink); font-size: 23px; font-weight: 750; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
+
+.order-cancel-modal .order-cancel-field { display: grid; gap: 10px; min-width: 0; }
+.order-cancel-modal .order-cancel-field > label { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--cancel-ink); font-size: 13px; font-weight: 650; }
+.order-cancel-modal .order-cancel-field > label > span { color: var(--cancel-muted); font-size: 11px; font-weight: 400; }
+.order-cancel-modal .order-cancel-suggestions { display: flex; flex-wrap: wrap; gap: 7px; }
+.order-cancel-modal .order-cancel-suggestions > button { min-height: 32px; padding: 7px 10px; border: 1px solid var(--cancel-border); border-radius: 7px; background: var(--cancel-surface); color: var(--cancel-muted); font: inherit; font-size: 11px; font-weight: 500; line-height: 1.3; cursor: pointer; }
+.order-cancel-modal .order-cancel-suggestions > button:hover,
+.order-cancel-modal .order-cancel-suggestions > button[aria-pressed="true"] { border-color: #92b5a4; background: #edf5f0; color: #1f5c43; }
+.order-cancel-modal .order-cancel-field > textarea { box-sizing: border-box; width: 100%; min-width: 0; min-height: 100px; max-height: 220px; margin: 0; padding: 12px 13px; border: 1px solid #cbd7cf; border-radius: 10px; background: var(--cancel-surface); color: var(--cancel-ink); font: inherit; font-size: 13px; font-weight: 400; line-height: 1.6; resize: vertical; }
+.order-cancel-modal .order-cancel-field > textarea::placeholder { color: #8a9990; }
+.order-cancel-modal .order-cancel-field-help { display: flex; justify-content: space-between; gap: 12px; margin-top: -3px; color: var(--cancel-muted); font-size: 11px; line-height: 1.4; }
+
+.order-cancel-modal .order-cancel-quantity { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0; }
+.order-cancel-modal .order-cancel-quantity strong { display: block; color: var(--cancel-ink); font-size: 13px; font-weight: 650; }
+.order-cancel-modal .order-cancel-quantity small { display: block; margin-top: 4px; color: var(--cancel-muted); font-size: 12px; font-weight: 400; }
+.order-cancel-modal .order-cancel-quantity input { box-sizing: border-box; flex: 0 0 84px; width: 84px; min-height: 44px; padding: 9px 10px; border: 1px solid #cbd7cf; border-radius: 9px; background: var(--cancel-surface); color: var(--cancel-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: center; }
+
+.order-cancel-modal .order-cancel-waste { display: flex; align-items: flex-start; gap: 11px; margin: 0; padding: 14px; border: 1px solid var(--cancel-border); border-radius: 11px; background: var(--cancel-soft); cursor: pointer; }
+/* Checkbox dimensions must not inherit the full-width text-input rules. */
+.order-cancel-modal .order-cancel-waste > input[type="checkbox"] { appearance: auto; display: block; flex: 0 0 18px; width: 18px; height: 18px; min-width: 18px; min-height: 18px; max-width: 18px; max-height: 18px; margin: 1px 0 0; padding: 0; border: 0; border-radius: 4px; outline: none; box-shadow: none; accent-color: #25634a; cursor: pointer; }
+.order-cancel-modal .order-cancel-waste > span { min-width: 0; }
+.order-cancel-modal .order-cancel-waste strong { display: block; color: var(--cancel-ink); font-size: 13px; font-weight: 600; line-height: 1.45; }
+.order-cancel-modal .order-cancel-waste small { display: block; margin-top: 4px; color: var(--cancel-muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
+.order-cancel-modal .order-cancel-waste.is-checked { border-color: #9bbcab; background: #f0f6f2; }
+.order-cancel-modal .order-cancel-waste:focus-within { outline: 2px solid #598c74; outline-offset: 3px; }
+
+.order-cancel-modal .order-cancel-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 18px 24px; border-top: 1px solid var(--cancel-border); background: var(--cancel-soft); }
+.order-cancel-modal .order-cancel-actions > button { display: inline-flex; flex: 1 1 150px; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 11px 16px; border: 1px solid var(--cancel-border); border-radius: 10px; font: inherit; font-size: 13px; font-weight: 650; line-height: 1.4; cursor: pointer; }
+.order-cancel-modal .order-cancel-keep { background: var(--cancel-surface); color: var(--cancel-ink); }
+.order-cancel-modal .order-cancel-keep:hover { border-color: #9eafa4; }
+.order-cancel-modal .order-cancel-confirm { border-color: var(--cancel-red) !important; background: var(--cancel-red); color: #fff; }
+.order-cancel-modal .order-cancel-confirm:hover:not(:disabled) { background: #953429; border-color: #953429 !important; }
+.order-cancel-modal .order-cancel-confirm:disabled { opacity: .48; }
+.order-cancel-modal button:disabled { cursor: not-allowed; }
+.order-cancel-modal :is(button, textarea, input[type="number"]):focus-visible { outline: 2px solid #598c74; outline-offset: 3px; }
+
+.dark .shift-modal.order-cancel-modal { --cancel-ink: #e8f0eb; --cancel-muted: #a1b5a8; --cancel-border: #374a40; --cancel-surface: #192820; --cancel-soft: #213229; --cancel-red-soft: #432d27; --cancel-red: #c15745; }
+.dark .order-cancel-modal .order-cancel-icon { color: #f0aa99; }
+.dark .order-cancel-modal :is(.order-cancel-quantity input, .order-cancel-field > textarea) { border-color: #536a5d; }
+.dark .order-cancel-modal .order-cancel-waste.is-checked,
+.dark .order-cancel-modal .order-cancel-suggestions > button[aria-pressed="true"],
+.dark .order-cancel-modal .order-cancel-suggestions > button:hover { background: #294635; color: #d2eadb; border-color: #7f9f8b; }
+
+@media (max-width: 560px) {
+  .shift-modal-backdrop.order-cancel-backdrop { place-items: end center; padding: 12px; }
+  .shift-modal.order-cancel-modal { width: 100%; max-height: calc(var(--app-sidebar-viewport-height, 100dvh) - 24px); border-radius: 18px; }
+  .order-cancel-modal .order-cancel-header { gap: 11px; padding: 20px 18px 18px; }
+  .order-cancel-modal h2 { font-size: 21px; }
+  .order-cancel-modal .order-cancel-icon { flex-basis: 42px; height: 42px; border-radius: 12px; }
+  .order-cancel-modal .order-cancel-close { flex-basis: 44px; width: 44px; height: 44px; }
+  .order-cancel-modal .order-cancel-body { gap: 20px; padding: 0 18px 20px; }
+  .order-cancel-modal .order-cancel-summary { padding: 14px; gap: 12px; }
+  .order-cancel-modal .order-cancel-field > textarea { font-size: 16px; }
+  .order-cancel-modal .order-cancel-suggestions > button { min-height: 40px; font-size: 12px; }
+  .order-cancel-modal .order-cancel-actions { padding: 16px 18px max(16px, env(safe-area-inset-bottom)); }
+}

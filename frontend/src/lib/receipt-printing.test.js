@@ -8,6 +8,7 @@ import { transformWithEsbuild } from "vite";
 import { receiptLineAmounts } from "./receipt-offers.js";
 import { resolvePosItemMrp } from "./pos-item-mrp.js";
 import { buildQzReceiptHtml, receiptDetailRows, receiptFontSize, receiptPaperWidth, receiptTaxBreakup } from "./receipt-printing.js";
+import { buildRasterReceiptJob, printerBytesToBase64 } from "./escpos-raster.js";
 
 const source = readFileSync(new URL("../main.jsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("./receipt-printing.css", import.meta.url), "utf8");
@@ -98,3 +99,34 @@ test("QZ sends one unscaled receipt and preserves the pre-send cancellation guar
   assert.equal(await runtime.printReceiptWithQz({ printerName: "Essae PR-55", paper: "80mm", selector: "receipt", beforeSend: async () => false }), false);
   assert.equal(printed.length, 1);
 });
+
+for (const autoCut of [true, false]) {
+  test(`table receipt sends a single raw QZ job with auto cut ${autoCut ? "on" : "off"} and no duplicate copies`, async () => {
+    const printed = [], prepared = [];
+    const pixels = { width: 576, height: 1, data: new Uint8ClampedArray(576 * 4).fill(255) };
+    const runtime = vm.createContext({ document: { querySelector: () => ({}) },
+      configureQzSecurity: async () => {}, printerBytesToBase64,
+      prepareRasterReceipt: async (options) => { prepared.push(options); return buildRasterReceiptJob(pixels, options); },
+      qz: { websocket: { isActive: () => true }, configs: { create: (name, settings) => ({ name, settings }) }, print: async (config, data) => printed.push({ config, data }) },
+    });
+    const start = source.indexOf("async function printReceiptWithQz(");
+    vm.runInContext(source.slice(start, source.indexOf("\nconst offerWeekdays", start)), runtime);
+    const request = { printerName: "Essae PR-55", paper: "80mm", copies: 2, selector: ".table-bill-print-receipt", autoCut };
+    await runtime.printReceiptWithQz(request);
+    assert.equal(printed.length, 1);
+    assert.equal(printed[0].config.settings.copies, 1, "Copies are already in the receipt bytes");
+    assert.equal(prepared[0].selector, ".table-bill-print-receipt");
+    const [job] = printed[0].data;
+    assert.equal(job.type, "raw");
+    assert.equal(job.format, "command");
+    assert.equal(job.flavor, "base64");
+    const bytes = new Uint8Array(Buffer.from(job.data, "base64"));
+    assert.deepEqual(bytes, buildRasterReceiptJob(pixels, { paper: "80mm", copies: 2, autoCut }));
+    assert.deepEqual([...bytes.slice(autoCut ? -6 : -3)], autoCut ? [27, 100, 4, 29, 86, 1] : [27, 100, 4]);
+    assert.equal(await runtime.printReceiptWithQz({ ...request, beforeSend: async () => false }), false);
+    assert.equal(printed.length, 1, "The cancellation guard also protects cutter jobs");
+    runtime.prepareRasterReceipt = async () => { throw new Error("Logo not ready"); };
+    await assert.rejects(runtime.printReceiptWithQz(request), /Logo not ready/);
+    assert.equal(printed.length, 1, "Never cut or send a partial job after capture failure");
+  });
+}

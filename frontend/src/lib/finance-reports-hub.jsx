@@ -27,7 +27,7 @@ import { ReportsWorkspace } from "./reports-workspace.jsx";
 import { buildFinanceReport, financeReportGroups, financeReportNames, postedSaleReference, saleDate, summarizeFinanceReport } from "./finance-reports.js";
 import { defaultLedgerReportDates, ledgerReportDatePreset } from "./ledger-report.js";
 import { LedgerReportWorkspace } from "./ledger-report-workspace.jsx";
-import { quoteReportCsv, spreadsheetText } from "./report-columns.js";
+import { downloadReportTable } from "./report-columns.js";
 import { loadPostedSaleCosts } from "./production-api.js";
 import "./finance-reports-hub.css";
 
@@ -102,8 +102,8 @@ export function FinanceReportsHub({ data, storeId, notify, reportRequest = null 
     if (!reportRequest?.report) return;
     const dates = defaultLedgerReportDates();
     setSelectedReport(reportRequest.report);
-    setFromDate(dates.from);
-    setToDate(dates.to);
+    setFromDate(reportRequest.period?.from ?? dates.from);
+    setToDate(reportRequest.period?.to ?? dates.to);
     setSearch("");
     setFilter("All");
   }, [reportRequest]);
@@ -144,19 +144,7 @@ export function FinanceReportsHub({ data, storeId, notify, reportRequest = null 
       window.print();
       return;
     }
-    const delimiter = type === "Excel" ? "\t" : ",";
-    const rows = [table.columns, ...table.rows];
-    const content = rows.map((values) => values.map((value) => type === "Excel" ? spreadsheetText(value).replace(/[\t\r\n]/g, " ") : quoteReportCsv(value)).join(delimiter)).join("\r\n");
-    const extension = type === "Excel" ? "xls" : "csv";
-    const blob = new Blob(["\ufeff", content], { type: type === "Excel" ? "application/vnd.ms-excel;charset=utf-8" : "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${safeFileName(selectedReport)}.${extension}`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    downloadReportTable(type, table, safeFileName(selectedReport));
     notify?.(`${selectedReport} ${type} export downloaded`);
   };
 

@@ -41,6 +41,16 @@ test("prior-period refunds reduce their original categories and exclude training
   assert.deepEqual(amounts, { Mains: [0, 5900, -900, -5000], Drinks: [0, 5250, -250, -5000], Uncategorized: [0, 700, 0, -700] });
 });
 
+test("item-selected refund reduces only the returned item's category", () => {
+  const bill = { id: "B-3", subtotal: 30, total: 30, tax: 0, items: [
+    { id: "food", name: "Food", category: "Mains", qty: 1, price: 20, tax: 0 },
+    { id: "drink", name: "Drink", category: "Drinks", qty: 1, price: 10, tax: 0 },
+  ] };
+  const rows = categorySalesRows([bill], [{ billId: bill.id, amount: 10,
+    items: [{ lineIndex: 1, name: "Drink", qty: 1, amount: 10 }] }], [bill], reportCategoryResolver());
+  assert.deepEqual(Object.fromEntries(rows.map((row) => [row.category, row.refunds])), { Mains: 0, Drinks: 1000 });
+});
+
 test("category uses the saved sale and keeps incompatible quantity units separate", () => {
   const categoryOf = reportCategoryResolver([{ id: "101", name: "Rice", category: "New category" }],
     [{ id: "102", name: "Rice", category: "Other category" }]);

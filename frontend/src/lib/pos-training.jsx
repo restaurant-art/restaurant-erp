@@ -120,8 +120,8 @@ export function PosTrainingWorkspace({ mode, store, cashier, cashiers, items, fo
     setPrompt(false);
   }
   return <TrainingLauncher.Provider value={{ active: Boolean(session), open: () => setPrompt(true) }}>
-    {/* Keep the live draft mounted but inaccessible; training gets separate state and callbacks. */}
-    <div className="pos-live-workspace" hidden={Boolean(session)} inert={Boolean(session)}>{children}</div>
+    {/* Unmount live POS while training so its save effects cannot change live drafts. */}
+    {!session && <div className="pos-live-workspace">{children}</div>}
     {session && <div className="pos-training-workspace">
       <div className="pos-training-banner" role="status"><FlaskConical size={18} /><strong>TRAINING MODE</strong><span>Practice only · No live changes · Discarded on exit</span><button type="button" onClick={exit}><LogOut size={15} /> Exit training</button></div>
       <BusinessStateContext.Provider value={session.adapter}><PracticePos session={session} mode={mode} billTemplate={billTemplate} PosComponent={PosComponent} ShiftComponent={ShiftComponent} notify={notify} onExit={exit} /></BusinessStateContext.Provider>

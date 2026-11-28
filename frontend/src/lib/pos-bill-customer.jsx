@@ -4,13 +4,14 @@ import { parseBillMobile, searchBillCustomers, validateBillCustomer } from "./po
 import { walletDepositAllocation } from "./customer-wallet-credit.js";
 import "./pos-bill-customer.css";
 
-export function PosBillCustomer({ training = false, name, mobile, location = "", customers = [], onChange, onSaveCustomer, onRedeem, onCredit, onSettle, onAddWalletFunds, showOnReceipt = true, compact = false }) {
+export function PosBillCustomer({ training = false, whatsappBilling = false, name, mobile, location = "", customers = [], onChange, onSaveCustomer, onRedeem, onCredit, onSettle, onAddWalletFunds, showOnReceipt = true, compact = false }) {
   const [draft, setDraft] = useState({ name: "", mobile: "", location: "" });
   const [customerQuery, setCustomerQuery] = useState("");
   const [editingCustomer, setEditingCustomer] = useState(false);
   const [errors, setErrors] = useState({});
   const dialogRef = useRef(null);
   const walletDialogRef = useRef(null);
+  const typedMobileRef = useRef("");
   const [walletDraft, setWalletDraft] = useState({ amount: "", method: "Cash", reference: "" });
   const titleId = useId();
   const nameErrorId = useId();
@@ -27,6 +28,7 @@ export function PosBillCustomer({ training = false, name, mobile, location = "",
   const creditBalance = Math.max(0, Number(selectedCustomer?.creditBalance || 0));
   const depositPreview = walletDepositAllocation({ creditBalance, walletBalance, amount: walletDraft.amount });
   const money = (value) => value.toLocaleString("en-IN", { style: "currency", currency: "INR" });
+  const displayMobile = (value) => String(value).startsWith("+") ? value : `+91 ${value}`;
 
   function showCustomerDialog(nextDraft, editing) {
     setDraft(nextDraft);
@@ -57,17 +59,34 @@ export function PosBillCustomer({ training = false, name, mobile, location = "",
   }
 
   function chooseExistingCustomer(customer) {
+    typedMobileRef.current = "";
     onChange({ name: customer.name, mobile: parseBillMobile(customer.mobile) || customer.mobile, location: customer.location || "" });
     setCustomerQuery("");
   }
 
   function attachBillMobile() {
+    typedMobileRef.current = "";
     if (customerForNumber) {
       chooseExistingCustomer(customerForNumber);
       return;
     }
     onChange({ name: "", mobile: billMobile, location: "" });
     setCustomerQuery("");
+  }
+
+  function updateCustomerQuery(value) {
+    setCustomerQuery(value);
+    const number = parseBillMobile(value);
+    if (!number) {
+      if (typedMobileRef.current) {
+        typedMobileRef.current = "";
+        onChange({ name: "", mobile: "", location: "" });
+      }
+      return;
+    }
+    typedMobileRef.current = number;
+    const customer = customers.find((entry) => parseBillMobile(entry.mobile) === number);
+    onChange({ name: customer?.name || "", mobile: number, location: customer?.location || "" });
   }
 
   function openWalletDeposit() {
@@ -90,29 +109,35 @@ export function PosBillCustomer({ training = false, name, mobile, location = "",
       <div className="pos-customer-quick-row">
         <button type="button" className="pos-add-customer-icon" onClick={openNewCustomer} aria-label="Add customer" title="Add customer"><UserPlus size={19} /></button>
         <div className="pos-customer-quick-search">
-          <label><Search size={16} /><input type="search" autoComplete="off" placeholder="Search customer or enter mobile" value={customerQuery} onChange={(event) => setCustomerQuery(event.target.value)} onKeyDown={(event) => {
+          <label><Search size={16} /><input type="search" autoComplete="off" placeholder={whatsappBilling ? "Customer / WhatsApp bill number" : "Search customer or enter mobile"} value={customerQuery} onChange={(event) => updateCustomerQuery(event.target.value)} onBlur={(event) => {
+            if (billMobile && !event.relatedTarget?.closest?.(".pos-customer-inline-results")) attachBillMobile();
+          }} onKeyDown={(event) => {
             if (event.key === "Escape") setCustomerQuery("");
             if (event.key === "Enter" && billMobile) {
               event.preventDefault();
               attachBillMobile();
             }
-          }} aria-label="Search customers or enter a mobile number for the bill" /></label>
-          {customerQuery.trim() && <div className="pos-customer-inline-results" aria-label="Matching customers">
+          }} aria-label="Search customers or enter a mobile number for the bill" aria-describedby={whatsappBilling ? `${titleId}-whatsapp-hint` : undefined} /></label>
+          {customerQuery.trim() && <div className="pos-customer-inline-results" aria-label="Matching customers" onPointerDown={(event) => {
+            // Keep the input focused until a result's click selects the customer.
+            if (event.target.closest("button")) event.preventDefault();
+          }}>
             {billMobile && <button type="button" onClick={attachBillMobile}>
               <span className="pos-customer-result-avatar"><Phone size={15} /></span>
-              <span><strong>Use +91 {billMobile} for this bill</strong>{customerForNumber?.name && <small>{customerForNumber.name}</small>}</span>
+              <span><strong>Use {displayMobile(billMobile)} for this bill</strong>{customerForNumber?.name && <small>{customerForNumber.name}</small>}</span>
             </button>}
-            {matchingCustomers.filter((customer) => customer !== customerForNumber).map((customer) => <button type="button" key={customer.id} onClick={() => chooseExistingCustomer(customer)}><span className="pos-customer-result-avatar"><User size={15} /></span><span><strong>{customer.name || "Customer"}</strong><small>{customer.mobile ? "+91 " + customer.mobile : "No mobile"}{customer.location ? ` · ${customer.location}` : ""}</small></span><span className="pos-customer-select">Select</span></button>)}
+            {matchingCustomers.filter((customer) => customer !== customerForNumber).map((customer) => <button type="button" key={customer.id} onClick={() => chooseExistingCustomer(customer)}><span className="pos-customer-result-avatar"><User size={15} /></span><span><strong>{customer.name || "Customer"}</strong><small>{customer.mobile ? displayMobile(customer.mobile) : "No mobile"}{customer.location ? ` · ${customer.location}` : ""}</small></span><span className="pos-customer-select">Select</span></button>)}
             {!billMobile && !matchingCustomers.length && <p role="status">Enter a 10-digit mobile number or use + to add a customer.</p>}
           </div>}
         </div>
       </div>
+      {whatsappBilling && <p id={`${titleId}-whatsapp-hint`} className="pos-whatsapp-number-hint">Enter the customer's number with permission to send this bill on WhatsApp.</p>}
       {hasCustomer && <div className="pos-bill-customer-card">
         <span className="pos-customer-avatar"><User size={18} /></span>
         <div className="pos-selected-customer-info">
           <small>Bill customer</small>
           <div className="pos-selected-customer-name"><strong title={name || "Customer"}>{name || "Customer"}</strong>{walletBalance > 0 && <span className="pos-customer-wallet-balance">Wallet {walletBalance.toLocaleString("en-IN", { style: "currency", currency: "INR" })}</span>}</div>
-          <div className="pos-selected-customer-meta">{mobile && <span className="pos-customer-mobile" title={`+91 ${mobile}`}><Phone size={12} />+91 {mobile}</span>}{location && <span className="pos-customer-location" title={location}><MapPin size={12} />{location}</span>}{creditBalance > 0 && <span className="pos-customer-credit-due"><BadgeIndianRupee size={12} />Credit due ₹{creditBalance.toFixed(2)}</span>}</div>
+          <div className="pos-selected-customer-meta">{mobile && <span className="pos-customer-mobile" title={displayMobile(mobile)}><Phone size={12} />{displayMobile(mobile)}</span>}{location && <span className="pos-customer-location" title={location}><MapPin size={12} />{location}</span>}{creditBalance > 0 && <span className="pos-customer-credit-due"><BadgeIndianRupee size={12} />Credit due ₹{creditBalance.toFixed(2)}</span>}</div>
         </div>
         <div className="pos-selected-customer-actions">
           <button type="button" className="pos-customer-edit" onClick={openEditCustomer} aria-label="Edit customer"><Pencil size={14} /><span>Edit</span></button>

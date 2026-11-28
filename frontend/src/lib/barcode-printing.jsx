@@ -1,14 +1,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Barcode, ChevronLeft, ChevronRight, Download, History, Printer, Search, X } from "lucide-react";
-import { cloudRequestJson, syncLocalStateKeyToCloud } from "./cloud.js";
+import { cloudRequestJson } from "./cloud.js";
 import { downloadLabelPDF, jobArtwork, labelGrid, labelPosition, LABEL_FIELDS, LABEL_SIZES, MAX_LABELS, printLabelSheets, sheetLabels } from "./barcode-print-layout.js";
 import "./barcode-printing.css";
 
 const BarcodeContext = createContext(null);
 const PAGE_SIZE = 25;
 const formatMoney = (value) => value == null ? "—" : `₹${Number(value).toFixed(2)}`;
-const optionKey = (code) => JSON.stringify([code.barcode, code.mrp]);
-const goodCode = (row) => row.codes.find((code) => code.internal && !code.issue) || row.codes.find((code) => !code.issue);
+const goodCode = (row) => row.codes.find((code) => code.barcode === row.sku && !code.issue);
 const statusLabels = {
   prepared: "Prepared", print_dialog_requested: "Print dialog requested", pdf_download_started: "PDF download started",
 };
@@ -234,26 +233,20 @@ function QtyInput({ value, onChange, name }) {
     aria-label={`Print quantity for ${name}`} onChange={(event) => onChange(event.target.value)} />;
 }
 
-function CodeChoice({ row, code, onChange }) {
-  if (!row.codes.length) return <span className="barcode-warning">No barcode</span>;
-  const note = code?.issue || (!goodCode(row) && row.codes[0]?.issue);
+function CodeChoice({ row, code }) {
+  if (!row.sku) return <span className="barcode-warning">Set a SKU in Product Master</span>;
+  const note = code?.issue || (!code ? "SKU barcode unavailable. Refresh the product." : "");
   return <div className="barcode-code">
-    {row.codes.length === 1 ? <code>{row.codes[0].barcode}</code> : <select aria-label={`Barcode for ${row.name}`}
-      value={code ? optionKey(code) : ""} onChange={(event) => onChange(row.codes.find((choice) => optionKey(choice) === event.target.value))}>
-      {row.codes.map((choice) => <option key={optionKey(choice)} value={optionKey(choice)} disabled={Boolean(choice.issue)}>
-        {choice.internal ? "Internal · " : ""}{choice.barcode}{choice.mrp != null ? ` · MRP ${formatMoney(choice.mrp)}` : ""}
-      </option>)}
-    </select>}
+    <code aria-label={`SKU barcode for ${row.name}`}>{row.sku}</code>
     {note && <small className="barcode-warning">{note}</small>}
   </div>;
 }
 
-function LabelBuilder({ mode, rows, preferences, reference, onGenerate, onSelectFiltered, search, pagination }) {
+function LabelBuilder({ mode, rows, preferences, reference, onSelectFiltered, search, pagination }) {
   const context = useContext(BarcodeContext);
   const [settings, setSettings] = useState(preferences.settings);
   const [picked, setPicked] = useState(() => new Map());
   const [quantities, setQuantities] = useState(() => new Map());
-  const [codes, setCodes] = useState(() => new Map());
   const [copies, setCopies] = useState(1);
   const [allQuantity, setAllQuantity] = useState(1);
   const [preview, setPreview] = useState(null);
@@ -262,7 +255,7 @@ function LabelBuilder({ mode, rows, preferences, reference, onGenerate, onSelect
   const job = usePrintJob();
   const single = mode === "single";
   const purchase = mode === "purchase";
-  const codeFor = (row) => row.codes.find((entry) => optionKey(entry) === codes.get(row.id)) || goodCode(row) || row.codes[0];
+  const codeFor = (row) => goodCode(row) || row.codes.find((entry) => entry.barcode === row.sku);
   const initialQuantity = (row) => purchase ? row.default_quantity ?? "" : 1;
   const quantityFor = (row) => quantities.get(row.id) ?? initialQuantity(row);
   const setQuantity = (row, value) => setQuantities((previous) => new Map(previous).set(row.id, value));
@@ -343,7 +336,6 @@ function LabelBuilder({ mode, rows, preferences, reference, onGenerate, onSelect
       <label><span>Copies</span><input className="barcode-qty" type="number" min="1" max="99" value={copies}
         onChange={(event) => setCopies(event.target.value)} /></label>
     </div>
-    {single && rows[0]?.can_generate && onGenerate && <button type="button" onClick={onGenerate}><Barcode size={15} /> Generate internal barcode</button>}
     {!single && <div className="barcode-toolbar barcode-selection">
       <button type="button" onClick={selectAll} disabled={selecting || job.busy}>{purchase ? "Select all" : "Select all filtered products"}</button>
       <button type="button" onClick={() => setPicked(new Map())} disabled={!picked.size || job.busy}>Deselect all</button>
@@ -353,7 +345,7 @@ function LabelBuilder({ mode, rows, preferences, reference, onGenerate, onSelect
     </div>}
     <div className="barcode-table-wrap"><table className="inventory-table barcode-table">
       <thead><tr>{!single && <th scope="col">Select</th>}
-        <th scope="col">Item code</th><th scope="col">Product</th><th scope="col">Barcode</th>
+        <th scope="col">SKU</th><th scope="col">Product</th><th scope="col">Barcode (SKU)</th>
         {!single && !purchase && <><th scope="col">Category</th><th scope="col">Brand</th><th scope="col">Unit</th></>}
         <th scope="col">MRP</th><th scope="col">Selling price</th>
         {!single && <th scope="col">{purchase ? "Purchased" : "Available stock"}</th>}
@@ -366,14 +358,14 @@ function LabelBuilder({ mode, rows, preferences, reference, onGenerate, onSelect
           {!single && <td><input type="checkbox" aria-label={`Select ${row.name}`} checked={picked.has(row.id)}
             disabled={!goodCode(row)} onChange={(event) => select(row, event.target.checked)} /></td>}
           <td>{row.sku || "—"}</td><td><strong>{row.name}</strong>{row.batch && <small>{row.batch}</small>}</td>
-          <td><CodeChoice row={row} code={code} onChange={(entry) => setCodes((previous) => new Map(previous).set(row.id, optionKey(entry)))} /></td>
+          <td><CodeChoice row={row} code={code} /></td>
           {!single && !purchase && <><td>{row.category || "—"}</td><td>{row.brand || "—"}</td><td>{row.unit || "—"}</td></>}
           <td>{formatMoney(purchase ? row.mrp : code?.mrp ?? row.mrp)}</td><td>{formatMoney(purchase ? row.price : code?.price ?? row.price)}</td>
           {!single && <td>{purchase ? row.purchase_quantity : `${row.stock.toLocaleString("en-IN")} ${row.unit}`}</td>}
           <td><QtyInput value={quantityFor(row)} name={row.name} onChange={(value) => setQuantity(row, value)} />
             {purchase && row.default_quantity == null && <small>Enter label count</small>}</td>
           <td>{goodCode(row) ? <button type="button" onClick={() => run("preview", [row])} disabled={job.busy}><Printer size={15} /> Print Barcode</button>
-            : !single && !purchase && row.can_generate ? <ProductBarcodeButton product={row} /> : "—"}</td>
+            : "—"}</td>
         </tr>;
       })}</tbody>
     </table>{!rows.length && <p>No matching items.</p>}</div>
@@ -399,20 +391,6 @@ function PrintDialog({ target }) {
   const path = purchase ? `purchases/?reference=${encodeURIComponent(target.id)}` : `catalog/?item=${encodeURIComponent(target.id)}`;
   const record = useBarcodeData(context.storeId, path, context.revision);
   const preferences = useBarcodeData(context.storeId, "settings/");
-  const [status, setStatus] = useState({ busy: false, error: "" });
-  async function generate() {
-    if (status.busy) return;
-    setStatus({ busy: true, error: "" });
-    try {
-      await request(context.storeId, "generate/", { item: target.id });
-      context.updated();
-      await syncLocalStateKeyToCloud(`vestora-inventory-${context.storeId}`).catch(() => {});
-      window.dispatchEvent(new CustomEvent("uvpro-kitchen-updated", { detail: { storeId: context.storeId } }));
-      setStatus({ busy: false, error: "" });
-    } catch (error) {
-      setStatus({ busy: false, error: error.message });
-    }
-  }
   return <>
     <Loading state={record} /><Loading state={preferences} />
     {record.data && preferences.data && <>
@@ -420,10 +398,7 @@ function PrintDialog({ target }) {
         <span>{record.data.invoice}</span><span>{record.data.supplier}</span><span>{record.data.date}</span>
       </div> : <h4>{record.data.name}</h4>}
       <LabelBuilder mode={target.type} rows={purchase ? record.data.rows : [record.data]} preferences={preferences.data}
-        reference={purchase ? target.id : undefined}
-        onGenerate={!purchase && preferences.data.access.manage && !status.busy ? generate : undefined} />
-      {status.busy && <p role="status">Saving barcode…</p>}
-      {status.error && <p className="barcode-error" role="alert">{status.error}</p>}
+        reference={purchase ? target.id : undefined} />
     </>}
   </>;
 }

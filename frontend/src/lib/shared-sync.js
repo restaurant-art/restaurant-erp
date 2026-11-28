@@ -156,6 +156,42 @@ export function createSharedSync({ storage, namespace, read, write, changed = ()
     storage.setItem(pendingKey(key), "null");
     changed(key, next);
   }
+  function acceptExternalWrite(key, saved, owner) {
+    if (!valid()) throw new Error('Sign-in changed. Synchronization stopped.');
+    const latest = local(key);
+    const baseline = JSON.parse(storage.getItem(checkpoint(key)) || 'null')?.value ?? saved.state_value;
+    // Keep local held drafts and other cashiers' edits. Only the approved
+    // active bill is replaced by the server's acknowledged copy.
+    const mine = object(latest) ? {
+      ...latest,
+      [owner]: { ...(object(latest[owner]) ? latest[owner] : {}), active: saved.state_value?.[owner]?.active ?? null },
+    } : saved.state_value;
+    const next = mergeShared(baseline, mine, saved.state_value, key);
+    remember(key, saved);
+    storage.setItem(key, JSON.stringify(next));
+    // The approved write replaces an older rejected request for this key.
+    storage.setItem(pendingKey(key), 'null');
+    changed(key, next);
+    return next;
+  }
+  function restoreRejectedDraft(key, row) {
+    if (!valid()) throw new Error('Sign-in changed. Synchronization stopped.');
+    const mine = local(key);
+    const pending = JSON.parse(storage.getItem(pendingKey(key)) || 'null');
+    const baseline = JSON.parse(storage.getItem(checkpoint(key)) || 'null');
+    if (!equal(mine, row?.state_value) || pending) {
+      const recoveryKey = `${checkpoint(key)}:approval-recovery`;
+      const copies = JSON.parse(storage.getItem(recoveryKey) || '[]');
+      const copy = { local: mine, pending, baseline, serverRevision: row?.updated_at ?? null };
+      if (!copies.some((saved) => equal(saved, copy))) copies.push(copy);
+      storage.setItem(recoveryKey, JSON.stringify(copies));
+    }
+    remember(key, row);
+    storage.setItem(key, JSON.stringify(row?.state_value ?? {}));
+    storage.setItem(pendingKey(key), 'null');
+    changed(key, row?.state_value ?? {});
+    return row?.state_value ?? {};
+  }
   async function run(key, snapshot) {
     const hasInitialRow = snapshot && !Array.isArray(snapshot) && Object.prototype.hasOwnProperty.call(snapshot, 'row');
     const initialRow = hasInitialRow ? snapshot.row : await read(key);
@@ -217,5 +253,6 @@ export function createSharedSync({ storage, namespace, read, write, changed = ()
     const job = run(key, snapshot).finally(() => jobs.delete(key));
     jobs.set(key, job);
     return job;
-  }, checkpoint };
+  }, async settle(key) { if (jobs.has(key)) await jobs.get(key).catch(() => {}); },
+    acceptExternalWrite, restoreRejectedDraft, checkpoint };
 }

@@ -8,6 +8,18 @@ export function validBillingMobile(value) {
   return /^(?:[0-9]{10}|\+[1-9][0-9]{7,14})$/.test(value);
 }
 
+// An explicit customer-number entry requests a receipt. Editing that same
+// customer's details must preserve the cashier's choice to turn it off.
+export function receiptChoiceForCustomer({ previousMobile = "", mobile = "", requested = false, training = false, configured = true }) {
+  if (training || !configured || !validBillingMobile(mobile)) return false;
+  const recipientKey = (value) => /^\+91[0-9]{10}$/.test(value) ? value.slice(3) : value;
+  return recipientKey(mobile) === recipientKey(previousMobile) ? requested : true;
+}
+
+export function wantsWhatsAppReceipt({ mobile = "", requested = false, training = false, configured = true }) {
+  return !training && configured && requested && validBillingMobile(mobile);
+}
+
 const metaOrigins = new Set(["https://www.facebook.com", "https://web.facebook.com"]);
 
 export function embeddedSignupEvent({ origin, data }) {

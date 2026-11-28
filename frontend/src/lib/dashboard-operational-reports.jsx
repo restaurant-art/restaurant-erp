@@ -1,6 +1,9 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ArrowUpRight, FileBarChart, Search, X } from "lucide-react";
 import { sortOperationalReportsByPriority } from "./dashboard-operational-reports.js";
+import { operationalReportTable } from "./dashboard-report-details.js";
+import { ReportsWorkspace } from "./reports-workspace.jsx";
+import { downloadReportTable } from "./report-columns.js";
 import "./dashboard-operational-reports.css";
 
 const categories = [
@@ -19,6 +22,37 @@ const categoryFor = (icon) => ({
   pricing: "pricing", mapping: "purchasing", purchase: "purchasing", transfer: "purchasing", return: "purchasing",
   dues: "finance", receipt: "finance",
 }[icon] || "inventory");
+
+const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+const workspaceNames = {
+  create: "Product Master", stock: "inventory", "low-stock": "inventory", "negative-stock": "inventory",
+  purchase: "purchase entries", "purchase-order": "purchase orders", "purchase-return": "purchase returns",
+  grn: "GRN register", variants: "batches", kds: "kitchen display",
+};
+
+export function OperationalReportDetails({ report, inventory, bills, refunds, onBack, onOpenSource, notify }) {
+  const [search, setSearch] = useState("");
+  const table = useMemo(() => operationalReportTable(report, inventory), [report, inventory]);
+  const query = search.trim().toLocaleLowerCase();
+  const rows = query ? table.rows.filter((row) => row.some((cell) => String(cell ?? "").toLocaleLowerCase().includes(query))) : table.rows;
+  const totals = {};
+  for (const index of table.totals) {
+    const cents = rows.reduce((sum, row) => sum + Math.round(Number(row[index] || 0) * 100), 0);
+    totals[index] = money.format(cents / 100);
+  }
+  const exportReport = (format, projection) => {
+    if (format === "Print" || format === "PDF") return window.print();
+    downloadReportTable(format, projection, report.id);
+    notify?.(`${report.title} ${format} downloaded`);
+  };
+  const sourceName = workspaceNames[report.view || report.module] || report.view;
+  return <ReportsWorkspace selectedReport={report.title} description={report.description} eyebrow="OPERATIONAL REPORTS"
+    onBack={onBack} backLabel="Back to operational reports" fixedPeriod={table.period} columnScope="operations"
+    sourceAction={<button type="button" onClick={onOpenSource}>Open {sourceName}<ArrowUpRight size={15} /></button>}
+    search={search} onSearchChange={setSearch} filter="All" columns={table.columns} rows={rows} columnTotals={totals}
+    formatCell={(value, index) => value !== "" && value != null && table.money.includes(index) ? money.format(value) : value}
+    bills={bills} refunds={refunds} onAction={exportReport} />;
+}
 
 export function DashboardOperationalReports({ reports, icons, onOpen }) {
   const [category, setCategory] = useState("all");

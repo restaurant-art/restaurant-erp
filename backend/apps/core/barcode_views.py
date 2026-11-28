@@ -12,12 +12,13 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 
 from .barcode_labels import (
-    MAX_LABELS, barcode_format, bounded, code_owners, first_batches, item_label, label_settings,
+    MAX_LABELS, bounded, code_owners, first_batches, item_label, label_settings,
     money_value, purchase_label_count, text,
 )
 from .cloud_views import _state_value, _user_access
 from .models import BarcodeLabelSettings, BarcodePrintJob, SharedAppState
-from .internal_barcodes import InternalBarcodeError, assign_internal_barcodes
+from .internal_barcodes import InternalBarcodeError
+from .global_product_codes import assign_global_product_skus, reserve_product_sku
 from .product_state import products_for
 from .production_access import ADMIN, require_access
 from .production_domain import fail
@@ -148,7 +149,7 @@ def generate(request, store_id):
             raise NotFound("Product not found in this store.")
         menu = existing_records("menu-items", store_id)
         try:
-            records = assign_internal_barcodes(old, old, menu)
+            records = assign_global_product_skus(store_id, old, old, menu)
         except InternalBarcodeError as error:
             fail(str(error))
         if records != old:
@@ -162,6 +163,24 @@ def generate(request, store_id):
 def purchase_records(store_id):
     return [row for row in existing_records("inventory-transactions", store_id)
             if row.get("type") == "Purchase" and row.get("purchaseId")]
+
+
+@api_view(["POST"])
+def allocate_sku(request, store_id):
+    site = store_context(request.user, store_id)
+    access = rights(request.user, store_id, site)
+    if not (access["manage"] or access["purchase"]):
+        raise PermissionDenied("Product Master or Purchase Entry access is required.")
+    data = request.data
+    product_id = text(data.get("product_id"), 180) if isinstance(data, dict) else ""
+    preferred = text(data.get("preferred"), 32) if isinstance(data, dict) else ""
+    if not product_id or len(str(data.get("product_id", ""))) > 180:
+        fail("A stable product identifier is required.")
+    try:
+        code = reserve_product_sku(store_id, product_id, preferred)
+    except InternalBarcodeError as error:
+        return Response({"error": str(error)}, status=400)
+    return Response({"sku": code, "product_id": product_id, "global": True})
 
 
 def purchase_document(receipts, reference, products, owners, batches, site):
@@ -183,21 +202,12 @@ def purchase_document(receipts, reference, products, owners, batches, site):
         product = products.get(product_id)
         master = item_label(product, products, owners, batches) if product else {}
         name = text(receipt.get("item") or (product or {}).get("name"))
-        code = text(receipt.get("barcode"))
         mrp = money_value(receipt.get("mrp"))
         price = money_value(receipt.get("sellingPrice"))
         candidates = master.get("codes", [])
-        if code:
-            matched = next((candidate for candidate in candidates if candidate["barcode"] == code), None)
-            historical = {
-                "barcode": code, "format": barcode_format(code), "mrp": mrp, "price": price,
-                "internal": bool(matched and matched.get("internal")),
-                "issue": matched["issue"] if matched else "This bill's barcode is no longer assigned to this product.",
-            }
-            candidates = [historical, *[candidate for candidate in candidates if candidate["barcode"] != code]]
         doc["rows"].append({
             **master, "id": text(receipt.get("id") or index, 180), "product_id": product_id,
-            "name": name, "sku": text(receipt.get("sku") or master.get("sku")),
+            "name": name, "sku": text(master.get("sku")),
             "unit": text(master.get("unit") or receipt.get("stockUnit") or receipt.get("unit")),
             "mrp": mrp if mrp is not None else master.get("mrp"),
             "price": price if price is not None else master.get("price"), "codes": candidates,

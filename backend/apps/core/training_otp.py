@@ -2,14 +2,11 @@
 
 import hashlib
 import hmac
-import json
 import logging
-import os
 import secrets
 import uuid
 from datetime import timedelta
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -21,6 +18,9 @@ from rest_framework.response import Response
 
 from .cloud_views import _access, _can_store, _security_controls
 from .models import ActionOtpChallenge, TrainingOtpChallenge
+from .void_security import void_target_digest
+from config.whatsapp_otp import get_whatsapp_otp_config
+from .whatsapp_otp_provider import OtpProviderError, send_otp_message
 
 
 logger = logging.getLogger(__name__)
@@ -63,38 +63,27 @@ def _digest(challenge_id, code):
 
 
 def _meta_config():
-    return {
-        "token": os.getenv("META_WHATSAPP_ACCESS_TOKEN", "").strip(),
-        "phone_id": os.getenv("META_WHATSAPP_PHONE_NUMBER_ID", "").strip(),
-        "template": os.getenv("META_WHATSAPP_OTP_TEMPLATE_NAME", "").strip(),
-        "version": os.getenv("META_WHATSAPP_API_VERSION", "").strip(),
-        "language": os.getenv("META_WHATSAPP_TEMPLATE_LANGUAGE", "en_US").strip() or "en_US",
-    }
+    return get_whatsapp_otp_config()
 
 
 def send_whatsapp_otp(phone, code, config):
     """Send an approved Meta AUTHENTICATION template with a copy-code button."""
-    payload = {
-        "messaging_product": "whatsapp", "recipient_type": "individual", "to": phone,
-        "type": "template",
-        "template": {
-            "name": config["template"], "language": {"code": config["language"]},
-            "components": [
-                {"type": "body", "parameters": [{"type": "text", "text": code}]},
-                {"type": "button", "sub_type": "url", "index": "0",
-                 "parameters": [{"type": "text", "text": code}]},
-            ],
-        },
-    }
-    request = Request(
-        f"https://graph.facebook.com/{config['version']}/{config['phone_id']}/messages",
-        data=json.dumps(payload).encode(), method="POST",
-        headers={"Authorization": f"Bearer {config['token']}", "Content-Type": "application/json"},
-    )
-    with urlopen(request, timeout=10) as response:
-        result = json.load(response)
-    if not result.get("messages"):
-        raise ValueError("Meta did not accept the OTP message")
+    return send_otp_message(phone, code, config)
+
+
+def _delivery_failure(challenge, error):
+    challenge.delete()
+    # Log neither provider response bodies nor exception arguments: they may
+    # contain credentials or the generated code in a future transport adapter.
+    logger.warning("WhatsApp OTP delivery blocked (%s)", type(error).__name__)
+    if isinstance(error, OtpProviderError):
+        body = {"error": str(error), "errorCode": error.code}
+        if error.meta_code is not None:
+            body["metaErrorCode"] = error.meta_code
+        if error.meta_subcode is not None:
+            body["metaErrorSubcode"] = error.meta_subcode
+        return Response(body, status=503)
+    return Response({"error": "Could not send the WhatsApp code. Check Meta setup and try again."}, status=502)
 
 
 @api_view(["POST"])
@@ -135,10 +124,8 @@ def request_training_otp(request):
     challenge.save()
     try:
         send_whatsapp_otp(phone, code, config)
-    except (HTTPError, URLError, TimeoutError, ValueError, OSError):
-        challenge.delete()
-        logger.warning("Meta WhatsApp OTP delivery failed for training challenge", exc_info=True)
-        return Response({"error": "Could not send the WhatsApp code. Check Meta setup and try again."}, status=502)
+    except (HTTPError, URLError, TimeoutError, ValueError, OSError) as error:
+        return _delivery_failure(challenge, error)
 
     TrainingOtpChallenge.objects.filter(
         requested_by=request.user, cashier_email=email, store_id=store_id,
@@ -167,6 +154,7 @@ def request_action_otp(request):
     controls = _security_controls(store_id).get(section) or {}
     if not controls.get("requireOtp", action in {"pos_item_add", "pos_item_delete"}):
         return Response({"otpRequired": False})
+    target_digest = void_target_digest(request.data.get("target")) if action == "pos_item_delete" else ""
     phone = _phone_digits(controls.get("recipientPhone"))
     if not phone:
         return Response({"error": "Set a valid OTP recipient number in Settings → OTP & access controls."}, status=400)
@@ -186,16 +174,14 @@ def request_action_otp(request):
     code = f"{secrets.randbelow(1000000):06d}"
     challenge = ActionOtpChallenge(
         requested_by=request.user, action=action, store_id=store_id, recipient_phone=phone,
-        expires_at=now + OTP_LIFETIME,
+        expires_at=now + OTP_LIFETIME, target_digest=target_digest,
     )
     challenge.code_digest = _digest(challenge.id, code)
     challenge.save()
     try:
         send_whatsapp_otp(phone, code, config)
-    except (HTTPError, URLError, TimeoutError, ValueError, OSError):
-        challenge.delete()
-        logger.warning("Meta WhatsApp OTP delivery failed for protected action", exc_info=True)
-        return Response({"error": "Could not send the WhatsApp code. Check Meta setup and try again."}, status=502)
+    except (HTTPError, URLError, TimeoutError, ValueError, OSError) as error:
+        return _delivery_failure(challenge, error)
     ActionOtpChallenge.objects.filter(
         requested_by=request.user, action=action, store_id=store_id, consumed_at__isnull=True,
     ).exclude(pk=challenge.pk).update(consumed_at=now)
@@ -216,6 +202,7 @@ def verify_action_otp(request):
         return Response({"error": "Protected action is not available for this store."}, status=403)
     if not (_security_controls(store_id).get(section) or {}).get("requireOtp", action in {"pos_item_add", "pos_item_delete"}):
         return Response({"error": "OTP is disabled for this action in settings."}, status=409)
+    target_digest = void_target_digest(request.data.get("target")) if action == "pos_item_delete" else ""
     code = str(request.data.get("code", "")).strip()
     if len(code) != 6 or not code.isascii() or not code.isdigit():
         return Response({"error": "Enter the 6-digit WhatsApp code."}, status=400)
@@ -226,6 +213,7 @@ def verify_action_otp(request):
     with transaction.atomic():
         challenge = ActionOtpChallenge.objects.select_for_update().filter(
             pk=challenge_id, requested_by=request.user, action=action, store_id=store_id,
+            target_digest=target_digest,
         ).first()
         now = timezone.now()
         if not challenge or challenge.consumed_at or challenge.expires_at <= now or challenge.attempts >= MAX_ATTEMPTS:
@@ -237,8 +225,9 @@ def verify_action_otp(request):
             challenge.save(update_fields=("attempts", "consumed_at"))
             return Response({"error": "Incorrect code. Please try again."}, status=403)
         challenge.consumed_at = now
-        challenge.save(update_fields=("attempts", "consumed_at"))
-    return Response({"approvalToken": str(challenge.id), "expiresInSeconds": 300})
+        challenge.verified_at = now
+        challenge.save(update_fields=("attempts", "consumed_at", "verified_at"))
+    return Response({"approvalToken": str(challenge.id), "expiresInSeconds": max(0, int((challenge.expires_at - now).total_seconds()))})
 
 
 @api_view(["POST"])

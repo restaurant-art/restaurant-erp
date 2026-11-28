@@ -120,10 +120,16 @@ def family(product):
 def code_owners(products, menu=()):
     index = defaultdict(set)
     for product in products.values():
+        sku = text(product.get("sku"))
+        if sku:
+            index[("sku", sku.casefold())].add(text(product.get("id"), 180))
         internal = short_code(product.get(INTERNAL_BARCODE))
         if internal:
-            index[internal].add(str(product["id"]))
+            index[internal].add(family(product))
         for code in [row.get("barcode") for row in options(product)] + [product.get("batchBarcode"), product.get("plu"), product.get("sku")]:
+            if text(code):
+                index[scan_key(text(code))].add(family(product))
+        for code in product.get("legacySkuBarcodes", []) or []:
             if text(code):
                 index[scan_key(text(code))].add(family(product))
     for row in menu:
@@ -145,7 +151,7 @@ def item_label(product, products, owners, batches):
     parent = products.get(text(product.get("parentProductId")), {})
     master = parent or product
     identity = {**master, **product}
-    entries = {}
+    entries = []
     legacy_batch = batches.get(str(master.get("id")), {})
     own_price = parent and product.get("inheritPricing") is not True
     primary_price = money_value(product.get("sellingPrice")) if own_price else None
@@ -159,29 +165,15 @@ def item_label(product, products, owners, batches):
     if master_mrp is None:
         master_mrp = money_value(legacy_batch.get("mrp"))
     internal = short_code(product.get(INTERNAL_BARCODE))
-    if internal:
-        entries[(internal, master_mrp)] = {
-            "barcode": internal, "format": "CODE128", "mrp": master_mrp, "price": primary_price,
-            "internal": True,
-            "issue": "Barcode belongs to more than one item." if len(owners.get(internal, ())) > 1 else "",
-        }
-    for entry in [product, *options(master), legacy_batch]:
-        code = text(entry.get("barcode"))
-        mrp = money_value(entry.get("mrp"))
-        if not code or (code, mrp) in entries:
-            continue
-        encoding = barcode_format(code)
+    sku = text(product.get("sku"))
+    if sku:
         issue = ""
-        if len(owners.get(scan_key(code), ())) > 1:
-            issue = "Barcode belongs to more than one item."
-        elif not encoding:
-            issue = "Invalid barcode or GTIN check digit. Correct it in Product Master."
-        price = primary_price
-        if entry is not product and entry is not master and entry is not legacy_batch:
-            price = money_value(entry.get("sellingPrice"))
-            if price is None:
-                price = mrp if mrp is not None else primary_price
-        entries[(code, mrp)] = {"barcode": code, "format": encoding, "mrp": mrp, "price": price, "issue": issue}
+        if not re.fullmatch(r"[!-~]{1,32}", sku):
+            issue = "Enter a SKU of up to 32 printable characters without spaces in Product Master."
+        elif len(owners.get(("sku", sku.casefold()), ())) > 1 or len(owners.get(scan_key(sku), ())) > 1:
+            issue = "SKU barcode belongs to more than one item. Use a unique SKU in Product Master."
+        entries.append({"barcode": sku, "format": "CODE128", "mrp": master_mrp, "price": primary_price,
+                        "sku": True, "issue": issue})
     unit = text(product.get("unit"))
     factor = amount(product.get("productionUnitFactor"))
     base = text(product.get("productionBaseUnit"))
@@ -190,12 +182,12 @@ def item_label(product, products, owners, batches):
     sale_unit = UNITS.get(unit.lower(), ("piece", None))[0]
     return {
         "id": text(product.get("id"), 180), "name": text(product.get("name")),
-        "sku": text(product.get("sku")), "category": text(identity.get("category")), "brand": text(identity.get("brand")),
+        "sku": sku, "category": text(identity.get("category")), "brand": text(identity.get("brand")),
         "unit": unit_label, "stock": float(stock or 0),
         "stock_labels": int(stock) if stock is not None and stock > 0 and sale_unit == "piece" and stock == stock.to_integral_value() else None,
         "mrp": master_mrp, "price": primary_price,
         "batch": text(product.get("batchNumber") or product.get("variantLabel")), "expiry": text(product.get("expiryDate")),
-        "internal_barcode": internal, "codes": list(entries.values()), "can_generate": not internal,
+        "internal_barcode": internal, "codes": entries, "can_generate": False,
     }
 
 

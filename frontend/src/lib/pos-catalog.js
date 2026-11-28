@@ -8,6 +8,8 @@ function expandCatalogProduct(product, stockProductId = product.id) {
     ...item,
     productMasterId: String(stockProductId),
     internalBarcode: item.id === product.id ? cleanText(product.internalBarcode) : "",
+    skuBarcode: item.id === product.id && String(product.id) === String(stockProductId) ? cleanText(product.sku) : "",
+    legacySkuBarcodes: item.id === product.id && String(product.id) === String(stockProductId) && Array.isArray(product.legacySkuBarcodes) ? product.legacySkuBarcodes : [],
   }));
 }
 
@@ -75,7 +77,7 @@ export function buildProductSearchCatalog(menuItems = [], inventoryProducts = []
       };
       return expandCatalogProduct(batch, product.id);
     });
-    return product.internalBarcode && !batches.some((batch) => batch.internalBarcode)
+    return (product.internalBarcode || product.sku) && !batches.some((batch) => batch.internalBarcode || batch.skuBarcode)
       ? [...expandCatalogProduct(product), ...batches] : batches;
   });
   const stockBatches = activeInventory
@@ -96,6 +98,7 @@ export function buildProductSearchCatalog(menuItems = [], inventoryProducts = []
       subcategory: parent.subcategory,
       barcode: cleanText(batch.barcode || parent.barcode),
       internalBarcode: batch.internalBarcode,
+      legacySkuBarcodes: Array.isArray(batch.legacySkuBarcodes) ? batch.legacySkuBarcodes : [],
       additionalBarcodes: [
         ...new Set([...(parent.additionalBarcodes || []), ...(batch.additionalBarcodes || [])].map(cleanText).filter(Boolean)),
       ],
@@ -129,7 +132,7 @@ export function filterPosCatalog(menuItems, searchableItems, query = "", categor
   return source.filter((item) => {
     if (!isProductEnabled(item) || !isProductSellable(item)) return false;
     if (!search) return category === "All" || item.category === category || (category === "Favourites" && item.fav);
-    return [item.name, item.parentProductName, item.variantLabel, item.batchLabel, item.category, item.subcategory, item.sku, item.plu, item.pluNumber, item.barcode, item.internalBarcode, item.batchBarcode, item.mrp, ...(item.additionalBarcodes || [])]
+    return [item.name, item.parentProductName, item.variantLabel, item.batchLabel, item.category, item.subcategory, item.sku, item.plu, item.pluNumber, item.barcode, item.internalBarcode, item.batchBarcode, item.mrp, ...(item.additionalBarcodes || []), ...(item.legacySkuBarcodes || [])]
       .some((value) => String(value || "").toLowerCase().includes(search));
   });
 }
@@ -137,6 +140,15 @@ export function filterPosCatalog(menuItems, searchableItems, query = "", categor
 export function findPosBarcodeMatch(items, query) {
   const code = cleanText(query).toLowerCase();
   if (!code) return undefined;
+  const skuMatches = items.filter((item) => cleanText(item.skuBarcode).toLowerCase() === code
+    || (item.legacySkuBarcodes || []).some((alias) => cleanText(alias).toLowerCase() === code));
+  if (skuMatches.length) {
+    // null distinguishes an ambiguous SKU from an ordinary name search.
+    return new Set(skuMatches.map((item) => String(item.productMasterId || item.id))).size === 1 ? skuMatches[0] : null;
+  }
+  // Five-digit scans are product identities once this catalogue is global.
+  // A retired code or another store's SKU must never fall back to a PLU match.
+  if (/^[1-9][0-9]{4}$/.test(code) && items.some((item) => item.globalSku === true)) return false;
   return items.find((item) => [item.internalBarcode, item.barcode, ...(item.additionalBarcodes || [])]
     .some((value) => cleanText(value).toLowerCase() === code));
 }

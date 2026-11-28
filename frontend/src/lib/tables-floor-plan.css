@@ -92,33 +92,6 @@
 .tables-workspace .add-floor-button { color: var(--table-accent); }
 .tables-workspace .delete-floor-button { color: var(--table-state, #a83e32); }
 
-.tables-floor-summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
-  gap: 10px;
-  margin: 0;
-}
-
-.tables-summary-stat {
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 4px;
-  min-width: 0;
-  padding: 11px 14px;
-  border: 1px solid var(--table-border);
-  border-radius: 11px;
-  background: var(--theme-surface);
-}
-
-.tables-summary-stat dd {
-  margin: 0;
-  font-size: 23px;
-  font-weight: 750;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-}
-
-.tables-summary-stat dt,
 .tables-status-pill {
   display: inline-flex;
   align-items: center;
@@ -128,7 +101,6 @@
   font-weight: 700;
 }
 
-.tables-summary-stat i,
 .tables-status-pill i {
   flex: none;
   width: 7px;

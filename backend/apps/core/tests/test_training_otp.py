@@ -95,8 +95,9 @@ class TrainingOtpTests(TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertFalse(TrainingOtpChallenge.objects.exists())
 
-    @patch("apps.core.training_otp.urlopen")
-    def test_meta_payload_uses_approved_template_code_and_copy_button(self, open_url):
+    @patch("apps.core.whatsapp_otp_provider.require_otp_ready")
+    @patch("apps.core.whatsapp_otp_provider._opener.open")
+    def test_meta_payload_uses_approved_template_code_and_copy_button(self, open_url, ready):
         open_url.return_value.__enter__.return_value = BytesIO(b'{"messages":[{"id":"wamid.test"}]}')
         send_whatsapp_otp("919876543210", "123456", {
             "token": "secret", "phone_id": "987", "template": "training_login_code", "version": "v23.0", "language": "en_US",

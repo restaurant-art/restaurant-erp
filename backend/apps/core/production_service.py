@@ -521,8 +521,12 @@ def save_item(tx, data):
             fail("This legacy item is already mapped.")
         old = None
         if legacy_key:
-            row = SharedAppState.objects.filter(state_key=f"vestora-inventory-{tx.site.store_id}").first()
-            old = next((r for r in (row.state_value if row else []) if str(r.get("id")) == legacy_key), None)
+            old = data.get("_import_product") if tx.kind == "product_import" else None
+            if old is not None and str(old.get("id")) != legacy_key:
+                fail("The imported product does not match its stock link.")
+            if old is None:
+                row = SharedAppState.objects.filter(state_key=f"vestora-inventory-{tx.site.store_id}").first()
+                old = next((r for r in (row.state_value if row else []) if str(r.get("id")) == legacy_key), None)
             if not old:
                 fail("Choose an existing inventory product to map.")
             if tx.site.enabled and number(old.get("stock", 0)) != 0:
@@ -1326,7 +1330,7 @@ def execute(site, actor, command, key, data, preview=False):
         if previous.request_hash != fingerprint:
             fail("Operation key was already used for different content.")
         return previous.result
-    if not site.enabled and command not in ("product", "product_status", "item", "delete_item", "recipe", "draft_batch", "receipt", "location", "import_legacy", "activate", "policy", "reverse"):
+    if not site.enabled and command not in ("product", "product_import", "product_status", "item", "delete_item", "recipe", "draft_batch", "receipt", "location", "import_legacy", "activate", "policy", "reverse"):
         fail("Review and activate the opening reconciliation before posting operations.")
     tx = KitchenTransaction.objects.create(site=site, key=key, request_hash=fingerprint, kind=command,
         source=str(data.get("source") or data.get("reference") or key), actor=actor,
@@ -1347,7 +1351,7 @@ def execute(site, actor, command, key, data, preview=False):
     if site.enabled:
         if command == "activate":
             projected_inventory(site)
-        elif effects or command in ("product", "repack"):
+        elif effects or command in ("product", "product_import", "repack"):
             item_ids = {entry["item"] for entry in effects} | set(result.get("projection_items", []))
             if command == "product":
                 item_ids.add(result["item"])

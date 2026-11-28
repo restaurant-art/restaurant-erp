@@ -27,6 +27,7 @@ export function RawBtPrintDialog({ request, onClose, onSystemPrint, notify }) {
         </div>
         <div className="rawbt-print-content" aria-live="polite">
           {result.preparing ? <p>Preparing the receipt…</p> : result.error ? <p role="alert">{result.error}</p> : result.sent ? <p>Sent to RawBT. Check the printer before printing this bill again.</p> : <>
+            {request.paymentRecorded && <p>Payment recorded. Tap below to print your receipt.</p>}
             <p>Print on the default printer you configured in RawBT.</p>
             <p>{request.paper === "58mm" ? "58mm" : "80mm"} paper · {request.copies || 1} {request.copies === 1 ? "copy" : "copies"} · {request.autoCut !== false ? "Partial cut after each bill" : "Automatic cut off"}</p>
           </>}

@@ -185,6 +185,30 @@ export function cancelTableBill(order, options = {}) {
   };
 }
 
+// Rebuild paper notices from the saved cancellation, never from the remaining
+// bill lines. This also makes reprinting safe after another edit or a reload.
+export function buildTableCancellationKot(order, cancellation) {
+  if (!cancellation) return null;
+  const kitchenItems = cancellation.type === "item"
+    ? [{ id: cancellation.productId, lineId: cancellation.lineId, name: cancellation.name, notes: cancellation.notes, qty: Number(cancellation.sentQty) }]
+    : cancellation.type === "order" ? cancellation.kitchenItems || [] : [];
+  const items = kitchenItems.filter((item) => Number(item.qty) > 0).map((item) => ({ ...item }));
+  if (!items.length) return null;
+  return {
+    ...order,
+    orderNumber: cancellation.orderNumber || order.orderNumber,
+    kotIsCancellation: true,
+    kotIsAddon: false,
+    kotIsReprint: false,
+    kotCancellationId: cancellation.id,
+    kotCancellationType: cancellation.type,
+    kotCancellationReason: cancellation.reason,
+    kotCancelledAt: cancellation.createdAt,
+    kotCancelledBy: cancellation.actor,
+    kotPrintItems: items,
+  };
+}
+
 export function tableLineBatchLabel(order, item) {
   const normalized = normalizeTableOrder(order);
   const sourceIndex = (order.items || []).indexOf(item);

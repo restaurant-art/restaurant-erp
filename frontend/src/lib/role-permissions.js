@@ -86,6 +86,7 @@ export const roleAccessSections = [
     { id: "Payroll", label: "Payroll" },
     { id: "Supplier outstanding", label: "Supplier outstanding" },
     { id: "GST", label: "GST report" },
+    { id: "Open counter shifts", label: "Open counter shifts" },
     { id: "Cashier closing", label: "Cashier closing" },
     { id: "Void and refund", label: "Void & refunds" },
     { id: "Production reports", label: "Production reports" },

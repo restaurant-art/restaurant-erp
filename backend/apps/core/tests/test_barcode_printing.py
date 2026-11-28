@@ -89,7 +89,7 @@ class BarcodePrintingTests(TestCase):
         self.assertIsNone(purchase_label_count({"quantity": 10, "stockQuantity": 500, "stockUnit": "kg"}, None))
         self.assertIsNone(purchase_label_count({"quantity": 2, "unit": "carton", "stockUnit": "piece"}, None))
 
-    def test_generation_manufacturer_validation_collision_and_preference_persistence(self):
+    def test_sku_only_labels_preserve_manufacturer_data_and_preferences(self):
         self.products[0]["barcode"] = ""
         self.products[1]["barcode"] = "4006381333931"
         self.products[2]["barcode"] = "4006381333930"
@@ -98,25 +98,30 @@ class BarcodePrintingTests(TestCase):
         saved = self.post("generate/", {"item": "0"})
         self.assertEqual(saved.status_code, 200, saved.data)
         code = saved.data["codes"][0]
+        self.assertEqual(code["barcode"], saved.data["internal_barcode"])
         self.assertEqual(code["format"], "CODE128")
         self.assertEqual(self.post("generate/", {"item": "0"}).data["codes"], [code])
-        self.assertRegex(code["barcode"], r"^[1-9][0-9]{4}$")
-        self.assertTrue(code["internal"])
-        manufacturer = self.post("generate/", {"item": "1"}).data["codes"]
-        self.assertEqual(manufacturer[1]["barcode"], "4006381333931")
-        self.assertEqual(manufacturer[1]["format"], "EAN13")
+        self.assertRegex(saved.data["internal_barcode"], r"^[1-9][0-9]{4}$")
+        self.assertFalse(saved.data["can_generate"])
+        manufacturer = self.post("generate/", {"item": "1"}).data
+        self.assertEqual([entry["barcode"] for entry in manufacturer["codes"]], [manufacturer["sku"]])
+        self.assertEqual(manufacturer["sku"], manufacturer["internal_barcode"])
+        self.assertEqual(manufacturer["codes"][0]["format"], "CODE128")
         self.inventory.refresh_from_db()
         self.assertEqual(len({row["internalBarcode"] for row in self.inventory.state_value}), 50)
         self.assertEqual(self.inventory.state_value[0]["barcode"], "")
+        self.assertEqual(self.inventory.state_value[0]["legacySkuBarcodes"], ["S00"])
         self.assertEqual(self.inventory.state_value[1]["barcode"], "4006381333931")
         self.assertEqual(barcode_format("96385074"), "EAN8")
         self.assertEqual(barcode_format("036000291452"), "UPC")
         for item in ("2", "3"):
             row = self.client.get(self.root + f"catalog/?item={item}").data
-            self.assertTrue(row["codes"][1]["issue"])
+            self.assertEqual([entry["barcode"] for entry in row["codes"]], [self.inventory.state_value[int(item)]["sku"]])
+            self.assertFalse(row["codes"][0]["issue"])
             self.assertEqual(self.post("jobs/", self.specification("single", [row])).status_code, 200)
-            invalid = {**row, "codes": [row["codes"][1]]}
-            self.assertEqual(self.post("jobs/", self.specification("single", [invalid])).status_code, 400)
+            forged = self.specification("single", [row])
+            forged["lines"][0]["barcode"] = self.products[int(item)]["barcode"]
+            self.assertEqual(self.post("jobs/", forged).status_code, 400)
         stored = self.client.get(self.root + "catalog/?q=" + code["barcode"]).data
         self.assertEqual([row["id"] for row in stored["rows"]], ["0"])
         a4 = {**DEFAULT_SETTINGS, "paper": "a4", "columns": 4, "margin": 3, "width": 40}
@@ -135,7 +140,7 @@ class BarcodePrintingTests(TestCase):
         SharedAppState.objects.create(state_key="vestora-menu-items-LABEL",
                                       state_value=[{"id": "menu", "barcode": "10004", "pluNumber": "10005"}])
         code = self.post("generate/", {"item": "0"}).data["internal_barcode"]
-        self.assertEqual(code, "10006")
+        self.assertEqual(code, "10000")
         self.inventory.refresh_from_db()
         original_codes = {row["id"]: row["internalBarcode"] for row in self.inventory.state_value}
         self.assertTrue(original_codes["4"])
@@ -155,8 +160,10 @@ class BarcodePrintingTests(TestCase):
         self.assertRegex(new_code, r"^[1-9][0-9]{4}$")
         self.assertNotIn(new_code, original_codes.values())
         self.assertEqual(saved.data["product"]["barcode"], new["barcode"])
+        self.assertEqual(saved.data["product"]["sku"], new_code)
+        self.assertEqual(saved.data["product"]["legacySkuBarcodes"], ["NEW"])
         payload["key"] = str(uuid.uuid4())
-        payload["data"] = {"product": {**new, "name": "Renamed"}, "expected_updated_at": saved.data["product"]["updatedAt"]}
+        payload["data"] = {"product": {**saved.data["product"], "name": "Renamed"}, "expected_updated_at": saved.data["product"]["updatedAt"]}
         renamed = self.client.post("/api/production/LABEL/command/", payload, format="json")
         self.assertEqual(renamed.status_code, 200, renamed.data)
         self.assertEqual(renamed.data["product"]["internalBarcode"], new_code)
@@ -166,24 +173,122 @@ class BarcodePrintingTests(TestCase):
         self.assertEqual(collision.status_code, 400, collision.data)
         self.inventory.refresh_from_db()
         changed = copy.deepcopy(self.inventory.state_value)
-        changed[1]["plu"] = code
+        next(product for product in changed if product["id"] == "1")["plu"] = code
         collision = self.save_state(self.inventory.state_key, changed, self.inventory.updated_at.isoformat())
         self.assertEqual(collision.status_code, 400, collision.data)
 
-    def test_purchase_can_print_internal_code_even_when_invoice_ean_is_invalid(self):
+    def test_five_digit_sku_is_the_internal_barcode_and_cannot_be_reused(self):
+        added = [*self.products, {"id": "new", "name": "New label item", "sku": "10050",
+                                  "unit": "piece", "mrp": 50, "sellingPrice": 40}]
+        response = self.save_state(self.inventory.state_key, added, self.inventory.updated_at.isoformat())
+        self.assertEqual(response.status_code, 200, response.data)
+        saved = next(product for product in response.data["state_value"] if product["id"] == "new")
+        self.assertEqual(saved["internalBarcode"], saved["sku"])
+        row = self.client.get(self.root + "catalog/?item=new").data
+        self.assertEqual([code["barcode"] for code in row["codes"]], ["10050"])
+        self.assertEqual(row["codes"][0]["format"], "CODE128")
+        self.assertEqual(self.post("jobs/", self.specification("single", [row])).data["labels"][0]["barcode"], "10050")
+
+        self.inventory.refresh_from_db()
+        version = self.inventory.updated_at.isoformat()
+        reused = [*self.inventory.state_value, {"id": "duplicate", "name": "Duplicate", "sku": "10050"}]
+        self.assertEqual(self.save_state(self.inventory.state_key, reused, version).status_code, 400)
+        changed = [{**product, "sku": "10051"} if product["id"] == "new" else product
+                   for product in self.inventory.state_value]
+        self.assertEqual(self.save_state(self.inventory.state_key, changed, version).status_code, 400)
+
+        family = [{**product, "plu": "10050"} if product["id"] == "new" else product
+                  for product in self.inventory.state_value]
+        family.append({"id": "new-batch", "parentProductId": "new", "name": "New label item - batch",
+                       "sku": "10051", "plu": "10050", "unit": "piece", "mrp": 50, "sellingPrice": 40})
+        response = self.save_state(self.inventory.state_key, family, version)
+        self.assertEqual(response.status_code, 200, response.data)
+        batch = self.client.get(self.root + "catalog/?item=new-batch").data
+        self.assertEqual(batch["internal_barcode"], "10051")
+        self.assertFalse(batch["codes"][0]["issue"])
+
+    def test_purchase_uses_current_sku_even_when_invoice_ean_is_invalid(self):
         self.products[0]["barcode"] = "4006381333930"
         self.inventory.save()
         self.invoice.state_value[0]["barcode"] = self.products[0]["barcode"]
+        self.invoice.state_value[0]["mrp"] = 140
+        self.invoice.state_value[0]["sellingPrice"] = 110
         self.invoice.save()
         internal = self.post("generate/", {"item": "0"}).data["internal_barcode"]
         bill = self.client.get(self.root + "purchases/?reference=PUR-50").data
         row = bill["rows"][0]
-        code = next(code for code in row["codes"] if code.get("internal"))
-        spec = self.specification("purchase", [{**row, "codes": [code]}], purchase_reference=bill["id"])
+        self.assertEqual([code["barcode"] for code in row["codes"]], [internal])
+        self.assertEqual(row["sku"], internal)
+        spec = self.specification("purchase", [row], purchase_reference=bill["id"])
         result = self.post("jobs/", spec)
         self.assertEqual(result.status_code, 200, result.data)
         self.assertEqual(result.data["labels"][0]["barcode"], internal)
-        self.assertEqual(result.data["labels"][0]["price"], 99)
+        self.assertEqual(result.data["labels"][0]["mrp"], 140)
+        self.assertEqual(result.data["labels"][0]["price"], 110)
+        forged = self.specification("purchase", [row], purchase_reference=bill["id"])
+        forged["lines"][0]["barcode"] = self.products[0]["barcode"]
+        self.assertEqual(self.post("jobs/", forged).status_code, 400)
+
+    def test_legacy_numeric_and_alphanumeric_skus_always_use_code128(self):
+        for value in ("002", "SKU-OLD-3", "96385075", "4006381333930"):
+            with self.subTest(sku=value):
+                self.inventory.state_value[0]["sku"] = value
+                self.inventory.state_value[0]["internalBarcode"] = "10000"
+                self.inventory.save()
+                row = self.client.get(self.root + "catalog/?item=0").data
+                self.assertEqual(row["sku"], value)
+                self.assertEqual([code["barcode"] for code in row["codes"]], [value])
+                self.assertEqual(row["codes"][0]["format"], "CODE128")
+                self.assertFalse(row["codes"][0]["issue"])
+                self.assertFalse(row["can_generate"])
+                result = self.post("jobs/", self.specification("single", [row]))
+                self.assertEqual(result.status_code, 200, result.data)
+                self.assertEqual(result.data["labels"][0]["barcode"], value)
+                self.assertEqual(result.data["labels"][0]["format"], "CODE128")
+
+    def test_missing_invalid_or_duplicate_sku_cannot_create_fresh_labels(self):
+        for value in ("", "BAD SKU", "\x00", "X" * 33, "S01"):
+            with self.subTest(sku=value):
+                self.inventory.state_value[0]["sku"] = value
+                self.inventory.save()
+                row = self.client.get(self.root + "catalog/?item=0").data
+                self.assertFalse(row["can_generate"])
+                self.assertFalse(any(not code["issue"] for code in row["codes"]))
+                forged = {"id": str(uuid.uuid4()), "action": "pdf", "source": "single",
+                          "lines": [{"id": "0", "barcode": value, "code_mrp": 120, "quantity": 1}]}
+                self.assertEqual(self.post("jobs/", forged).status_code, 400)
+        self.assertEqual(BarcodePrintJob.objects.count(), 0)
+
+    def test_duplicate_sku_is_blocked_even_between_parent_and_batch(self):
+        self.products.append({"id": "same-sku-batch", "parentProductId": "0", "name": "Batch of item zero",
+                              "sku": "S00", "internalBarcode": "10050", "unit": "piece"})
+        self.inventory.save()
+        for item in ("0", "same-sku-batch"):
+            with self.subTest(item=item):
+                row = self.client.get(self.root + f"catalog/?item={item}").data
+                self.assertFalse(any(not code["issue"] for code in row["codes"]))
+                forged = {"id": str(uuid.uuid4()), "action": "pdf", "source": "single",
+                          "lines": [{"id": item, "barcode": "S00", "code_mrp": row["mrp"], "quantity": 1}]}
+                self.assertEqual(self.post("jobs/", forged).status_code, 400)
+
+    def test_legacy_ean_print_history_reprints_its_saved_artwork(self):
+        labels = [{"id": "0", "name": "Original label", "sku": "OLD-SKU", "unit": "piece", "price": 99,
+                   "store": "Label Store", "barcode": "4006381333931", "format": "EAN13", "mrp": 120,
+                   "quantity": 2, "batch": "", "expiry": ""}]
+        original = BarcodePrintJob.objects.create(
+            id=uuid.uuid4(), store_id="LABEL", branch_name="Label Branch", actor=self.user,
+            actor_name="Label owner", source="single", action="pdf", label_count=2,
+            labels=labels, settings=copy.deepcopy(DEFAULT_SETTINGS), request_hash="0" * 64,
+        )
+        self.inventory.state_value[0]["sku"] = "NEW-SKU"
+        self.inventory.save()
+        history = self.client.get(self.root + "jobs/").data
+        self.assertEqual(history["rows"][0]["labels"], labels)
+        response = self.post("jobs/", {"id": str(uuid.uuid4()), "action": "print", "reprint_of": str(original.pk)})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["labels"], labels)
+        original.refresh_from_db()
+        self.assertEqual(original.labels, labels)
 
     def test_branch_and_source_permissions(self):
         staff = User.objects.create_user(username="label-staff", email="labels@example.test",

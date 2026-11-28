@@ -432,11 +432,15 @@ def activity_contacts_query(connection):
     from .models import BusinessAppContact
     epoch = coexistence.current(connection)
     if not coexistence.enabled() or not epoch or not coexistence.valid_scope(epoch, connection):
-        return BusinessAppContact.objects.none()
-    cutoff = coexistence.retention_cutoff()
-    return BusinessAppContact.objects.filter(onboarding=epoch).filter(
-        Q(created_at__gte=cutoff) | Q(messages__created_at__gte=cutoff)
-    ).distinct().annotate(last_message_at=Max("messages__event_at"), sort_at=Coalesce(Max("messages__created_at"), F("created_at")))
+        contacts = BusinessAppContact.objects.none()
+    else:
+        cutoff = coexistence.retention_cutoff()
+        contacts = BusinessAppContact.objects.filter(onboarding=epoch).filter(
+            Q(created_at__gte=cutoff) | Q(messages__created_at__gte=cutoff)
+        ).distinct()
+    # Pagination validates ordering even on an empty queryset. Keep the sort
+    # field available before setup or when access to old activity is disabled.
+    return contacts.annotate(last_message_at=Max("messages__event_at"), sort_at=Coalesce(Max("messages__created_at"), F("created_at")))
 
 
 def activity_contact_data(contact):

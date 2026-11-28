@@ -27,6 +27,10 @@ test("adding a product to PLU prefers its numeric SKU and updates its batches", 
   assert.equal(product.updatedAt, timestamp);
 });
 
+test("enabling PLU later keeps a product's five-digit SKU barcode", () => {
+  assert.equal(nextProductPlu([{ id: "tea", sku: "10000", internalBarcode: "10000", pluEnabled: false }], "tea"), "10000");
+});
+
 test("a duplicate or nonnumeric SKU receives the next free three-digit PLU", () => {
   const duplicateSkuItems = [
     { id: "one", sku: "001", pluEnabled: true, plu: "001" },

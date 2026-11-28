@@ -4,6 +4,12 @@
 .pos-add-customer-icon { display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border: 1px solid var(--pos-green, #17604b); border-radius: 10px; background: var(--pos-soft, #f0f6f3); color: var(--pos-green, #17604b); }
 .pos-add-customer-icon:hover { background: color-mix(in srgb, var(--pos-green, #17604b) 10%, var(--pos-surface, #fff)); }
 .pos-customer-quick-search { position: relative; min-width: 0; }
+.pos-whatsapp-number-hint { margin: 5px 0 0; color: var(--pos-muted, #6d8078); font-size: 10px; line-height: 1.4; }
+.whatsapp-receipt-choice { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 12px; padding: 10px; border: 1px solid var(--pos-line, #dce5e0); border-radius: 10px; background: var(--pos-surface, #fff); color: var(--pos-ink, #16362d); cursor: pointer; }
+.whatsapp-receipt-choice > input { flex: 0 0 16px; width: 16px; height: 16px; min-height: 0; margin: 1px 0 0; accent-color: var(--pos-green, #17604b); }
+.whatsapp-receipt-choice > span { display: grid; min-width: 0; gap: 3px; }
+.whatsapp-receipt-choice strong { font-size: 12px; line-height: 1.3; }
+.whatsapp-receipt-choice small { color: var(--pos-muted, #6d8078); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
 .pos-customer-quick-search > label { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 11px; border: 1px solid var(--pos-line, #dce5e0); border-radius: 10px; background: var(--pos-surface, #fff); color: var(--pos-muted, #6d8078); }
 .pos-customer-quick-search > label:focus-within { border-color: var(--pos-green, #17604b); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pos-green, #17604b) 10%, transparent); }
 .pos-customer-quick-search input { min-width: 0; width: 100%; height: 38px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--pos-ink, #16362d); font-size: 12px; }

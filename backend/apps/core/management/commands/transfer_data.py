@@ -5,7 +5,8 @@ from pathlib import Path
 from django.apps import apps
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import connection, transaction
+from types import SimpleNamespace
 
 
 class Command(BaseCommand):
@@ -60,4 +61,8 @@ class Command(BaseCommand):
             from importlib import import_module
             migration = import_module("apps.core.migrations.0003_rename_r2_integration")
             migration.use_amazon_s3_provider(apps, None)
+            # Older exports can contain per-store SKU counters. Reconcile them
+            # under the same global constraints before the import commits.
+            sku_migration = import_module("apps.core.migrations.0019_global_product_skus")
+            sku_migration.backfill_global_skus(apps, SimpleNamespace(connection=connection))
         self.stdout.write(self.style.SUCCESS(f"Imported {len(records)} records into the empty database. Verify login and business totals before DNS cutover."))

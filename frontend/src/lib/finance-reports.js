@@ -51,6 +51,8 @@ export const financeReportGroups = [
     title: "Statements & registers",
     reports: [
       ["Cash Book", "Cash-in-hand ledger with running movement", "bank"],
+      ["Cash Sales & Refunds", "Cash POS payments less cash refunds", "cash"],
+      ["Wholesale Sales & Returns", "Wholesale bills less matching refunds", "trade"],
       ["Petty Cash Book", "Petty-cash ledger with running movement", "bank"],
       ["Bank Book", "Bank-account movements and balances", "bank"],
       ["Vendor Statement", "Vendor invoices, payments, and outstanding balance", "vendor"],
@@ -110,6 +112,10 @@ export function saleDate(bill) {
 
 export const postedSaleReference = (bill) => String(bill.tableOrderId || bill.id || "");
 
+export function isWholesaleRefund(refund, wholesaleIds) {
+  return refund.pricingMode === "Wholesale" || wholesaleIds.has(refund.billId) || wholesaleIds.has(refund.orderNumber);
+}
+
 function salePayments(bill) {
   const split = Array.isArray(bill.splitPayments) ? bill.splitPayments : [];
   if (split.length) return split.map((payment) => ({ method: text(payment.method || payment.payment || "Other"), amount: number(payment.amount) }));
@@ -129,9 +135,9 @@ function accountBalances(ledgerRows = []) {
   return [...balances.entries()].map(([account, value]) => ({ account, ...value, balance: value.debit - value.credit }));
 }
 
-function purchaseInvoices(transactions = []) {
+export function purchaseInvoices(transactions = []) {
   const groups = new Map();
-  for (const entry of transactions.filter((item) => item.type === "Purchase" && item.status !== "Cancelled")) {
+  for (const entry of transactions.filter((item) => item.type === "Purchase" && !["cancelled", "deleted", "reversed", "pending", "draft"].includes(text(item.status).toLowerCase()))) {
     const id = text(entry.purchaseId || entry.invoice || entry.reference || entry.id);
     if (!id) continue;
     const current = groups.get(id) || { id, date: dateOnly(entry.date || entry.createdAt), supplier: text(entry.supplier), invoice: text(entry.invoice || entry.reference), taxable: 0, tax: 0, total: 0, invoiceTotal: null, quantity: 0 };
@@ -190,7 +196,10 @@ export function buildFinanceReport(name, data = {}, period = {}) {
   const banks = (data.bankAccounts || []).filter((entry) => dateMatchesPeriod(entry.updatedAt || entry.date, effectivePeriod));
   const bankSummaries = data.bankSummaries || [];
   const ledgerRows = (data.ledgerRows || []).filter((entry) => dateMatchesPeriod(entry.date || entry.createdAt, effectivePeriod));
-  const purchaseTransactions = (data.purchaseTransactions || []).filter((entry) => dateMatchesPeriod(entry.date || entry.createdAt, effectivePeriod));
+  const purchaseTransactions = (data.purchaseTransactions || []).filter((entry) => {
+    const date = entry.date || entry.createdAt;
+    return (!(effectivePeriod.from || effectivePeriod.to) || dateOnly(date)) && dateMatchesPeriod(date, effectivePeriod);
+  });
   const purchases = purchaseInvoices(purchaseTransactions);
   const purchaseLines = purchaseTransactions.filter((entry) => entry.type === "Purchase" && entry.status !== "Cancelled");
   const payables = (data.payables || []).filter((entry) => dateMatchesPeriod(entry.date || entry.createdAt, effectivePeriod));
@@ -298,6 +307,24 @@ export function buildFinanceReport(name, data = {}, period = {}) {
     const threshold = number(data.eWayThreshold || 50000);
     const records = [...sales.filter((bill) => number(bill.total) >= threshold).map((bill) => row(saleDate(bill), "Sale", [saleDate(bill), "Sale", bill.orderNumber || bill.id, bill.customerName || "Walk-in", number(bill.total), "Review"])), ...purchases.filter((invoice) => invoice.total >= threshold).map((invoice) => row(invoice.date, "Purchase", [invoice.date, "Purchase", invoice.invoice || invoice.id, invoice.supplier, invoice.total, "Review"]))];
     return makeReport(["Date", "Type", "Reference", "Party", "Invoice value", "Status"], records, { moneyColumns: [4], filterLabel: "Type" });
+  }
+
+  if (name === "Cash Sales & Refunds") {
+    const records = [
+      ...sales.flatMap((bill) => salePayments(bill).filter((payment) => payment.method === "Cash").map((payment) => row(saleDate(bill), "Sale", [saleDate(bill), "Sale", bill.orderNumber || bill.id, payment.amount]))),
+      ...refunds.filter((refund) => refund.payment === "Cash").map((refund) => row(refund.createdAt || refund.date, "Refund", [dateOnly(refund.createdAt || refund.date), "Refund", refund.orderNumber || refund.billId || refund.id, -number(refund.amount)])),
+    ];
+    return makeReport(["Date", "Type", "Bill / reference", "Cash movement"], records, { moneyColumns: [3], filterLabel: "Type" });
+  }
+
+  if (name === "Wholesale Sales & Returns") {
+    const wholesaleIds = new Set((data.salesLedger || []).filter((bill) => bill.pricingMode === "Wholesale")
+      .flatMap((bill) => [bill.id, bill.orderNumber].filter(Boolean)));
+    const records = [
+      ...sales.filter((bill) => bill.pricingMode === "Wholesale").map((bill) => row(saleDate(bill), "Sale", [saleDate(bill), "Sale", bill.orderNumber || bill.id, number(bill.total)])),
+      ...refunds.filter((refund) => isWholesaleRefund(refund, wholesaleIds)).map((refund) => row(refund.createdAt || refund.date, "Refund", [dateOnly(refund.createdAt || refund.date), "Refund", refund.orderNumber || refund.billId || refund.id, -number(refund.amount)])),
+    ];
+    return makeReport(["Date", "Type", "Bill / reference", "Net movement"], records, { moneyColumns: [3], filterLabel: "Type" });
   }
 
   if (name === "Cash Book" || name === "Petty Cash Book") {

@@ -11,6 +11,7 @@ export const salesReportGroups = [
     ["Category-wise sales", "Gross and net sales, discounts, refunds, and GST by product or menu category.", BarChart3, "green"],
     ["Hourly sales", "Sales and bill counts by time of day.", Clock, "violet"],
     ["GST", "Recorded sales tax and taxable amounts.", Percent, "amber"],
+    ["Open counter shifts", "Active cashiers, shift opening times, and opening cash.", Clock, "blue"],
     ["Cashier closing", "Shift closing balances and cash variances.", History, "blue"],
     ["Void and refund", "Cancelled items and recorded refunds with reasons.", ReceiptText, "rose"],
     ["Branch comparison", "Compare sales performance across accessible branches.", Building2, "violet"],

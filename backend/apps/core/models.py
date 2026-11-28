@@ -532,6 +532,27 @@ class SharedAppState(models.Model):
         db_table = "vestora_shared_app_state"
 
 
+class GlobalProductSku(models.Model):
+    """A product identity is reserved across every store, including after deletion."""
+
+    code = models.CharField(max_length=5, primary_key=True)
+    store_id = models.CharField(max_length=180)
+    product_id = models.CharField(max_length=180)
+    allocated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("store_id", "product_id"), name="global_sku_product_identity"),
+            models.CheckConstraint(condition=models.Q(code__regex=r"^[1-9][0-9]{4}$"), name="global_sku_five_digits"),
+        ]
+
+
+class GlobalProductSkuCounter(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    next_code = models.PositiveIntegerField(default=10000)
+    version = models.PositiveBigIntegerField(default=0)
+
+
 class TrainingOtpChallenge(models.Model):
     """Short-lived, single-use WhatsApp verification for POS practice access."""
 
@@ -563,6 +584,9 @@ class ActionOtpChallenge(models.Model):
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True)
     grant_used_at = models.DateTimeField(null=True, blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    effect_used_at = models.DateTimeField(null=True, blank=True)
+    target_digest = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         indexes = [models.Index(fields=("requested_by", "action", "store_id", "created_at"), name="core_action_otp_req_idx")]

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { buildFinanceReport, financeReportNames, summarizeFinanceReport } from "./finance-reports.js";
 
 test("finance reports catalog includes all core reports without duplicates", () => {
-  assert.equal(financeReportNames.length, 31);
+  assert.equal(financeReportNames.length, 33);
   assert.equal(new Set(financeReportNames).size, financeReportNames.length);
-  for (const name of ["Trial Balance", "Balance Sheet", "Profit & Loss", "Ledger Report", "Cash Flow Statement", "GST Sales Register", "Vendor Statement", "Stock Ledger"]) assert.ok(financeReportNames.includes(name));
+  for (const name of ["Trial Balance", "Balance Sheet", "Profit & Loss", "Ledger Report", "Cash Flow Statement", "GST Sales Register", "Cash Sales & Refunds", "Wholesale Sales & Returns", "Vendor Statement", "Stock Ledger"]) assert.ok(financeReportNames.includes(name));
 });
 
 test("every finance report has a real report schema and filter configuration", () => {

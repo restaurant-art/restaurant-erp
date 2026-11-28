@@ -19,9 +19,12 @@ from .models import ActionOtpChallenge, Branch, PublicOrder, SharedAppState, Syn
 from .attendance_permissions import can_record_manual_attendance, changes_manual_attendance
 from .public_order_items import order_integer, order_note, validated_order_items
 from .internal_barcodes import (
-    InternalBarcodeError, assign_internal_barcodes, assigned_short_codes,
+    InternalBarcodeError, assigned_short_codes,
     reject_internal_collision, reserved_short_codes,
 )
+from .global_product_codes import assign_global_product_skus
+from .void_security import bill_void_target, saved_bill_changes, require_void_approvals, mark_void_approvals
+from .draft_void_security import saved_draft_changes
 
 
 User = get_user_model()
@@ -34,7 +37,7 @@ GLOBAL_KEYS = {
 STORE_PREFIXES = (
     "purchase-drafts", "purchase-orders", "grn-register", "grn-template", "security-controls", "pos-drafts", "display-scale",
     "inventory-category-profiles", "inventory-tax-profiles",
-    "active-settings", "attendance-employees", "attendance-logs", "attendance-records",
+    "active-settings", "business-targets", "kds-settings", "attendance-employees", "attendance-logs", "attendance-records",
     "attendance-report", "attendance-settings", "finance-bank-accounts", "finance-expenses",
     "finance-journals", "finance-ledgers", "finance-receipts", "finance-vendor-payments",
     "finished-goods", "floors", "food-stock", "inventory-brands", "inventory-manufacturers",
@@ -197,9 +200,13 @@ def _security_controls(store_id):
 def _profile(access):
     user = access["user"]
     store_id = access["assigned_store"] or (access["allowed"][0] if access["allowed"] else "GLOBAL")
-    app_role = ROLE_LABELS.get(user.user_type, user.user_type)
+    # Django's superuser flag is the authoritative platform-admin signal.
+    # Legacy auth imports can leave user_type set to a store role, so never
+    # send that stale role to the client for a verified superuser.
+    role = "super_admin" if user.is_superuser or user.user_type == "super_admin" else user.user_type
+    app_role = ROLE_LABELS.get(role, role)
     linked_role = (access.get("linked") or {}).get("role")
-    if user.user_type not in ("super_admin", "owner", "restaurant_admin") and any(
+    if role not in ("super_admin", "owner", "restaurant_admin") and any(
         role.get("name") == linked_role and role.get("status") != "Inactive"
         and role.get("storeId") in (store_id, "GLOBAL") for role in access.get("roles", [])
     ):
@@ -209,7 +216,7 @@ def _profile(access):
     expired = bool(not access["platform_admin"] and expires and expires < timezone.localdate().isoformat())
     return {
         "id": user.pk, "email": user.email, "restaurantId": user.restaurant_id,
-        "role": user.user_type, "appRole": app_role,
+        "role": role, "appRole": app_role,
         "isSuperuser": user.is_superuser, "status": "Active", "storeId": store_id,
         "allowedStoreIds": access["allowed"], "subscriptionExpiresAt": expires,
         "subscriptionExpired": expired,
@@ -237,7 +244,7 @@ def _session_user(user):
         "id": str(user.pk), "email": user.email,
         "user_metadata": {"name": user.get_full_name() or user.email},
         "app_metadata": {"vestora": {
-            "role": user.user_type, "appRole": profile["appRole"],
+            "role": profile["role"], "appRole": profile["appRole"],
             "storeId": profile["storeId"], "active": user.is_active,
         }},
     }
@@ -328,6 +335,10 @@ def cloud_state(request):
         return _json_error("Administrator permission required", 403)
     if key.startswith("vestora-security-controls-") and not manages_staff:
         return _json_error("Administrator permission required to change OTP controls", 403)
+    if key.startswith("vestora-business-targets-") and not manages_staff:
+        return _json_error("Administrator permission required to change sales targets", 403)
+    if key.startswith("vestora-kds-settings-") and not manages_staff:
+        return _json_error("Administrator permission required to change KDS settings", 403)
     if "expectedUpdatedAt" not in request.data:
         return _json_error("Refresh this app to save shared data safely", 409)
     try:
@@ -389,7 +400,7 @@ def cloud_state(request):
             return _json_error(issue, 409)
         try:
             if key == inventory_key:
-                value = assign_internal_barcodes(value, row.state_value if row else [], _state_value(menu_key, []))
+                value = assign_global_product_skus(store_id, value, row.state_value if row else [], _state_value(menu_key, []), strict_new=True)
             elif menu_codes:
                 reject_internal_collision(menu_codes, assigned_short_codes(inventory.state_value))
         except InternalBarcodeError as error:
@@ -409,6 +420,11 @@ def cloud_state(request):
                     return _json_error("OTP setting values have an invalid format")
                 normalized_controls[section] = {"requireOtp": required, "recipientPhone": phone[:30].strip()}
             value = normalized_controls
+        if key.startswith("vestora-kds-settings-"):
+            if not isinstance(value, dict) or not isinstance(value.get("enabled"), bool):
+                operation.delete()
+                return _json_error("KDS enabled must be true or false")
+            value = {"enabled": value["enabled"]}
         if key.startswith("vestora-grn-register-"):
             if not isinstance(value, list):
                 operation.delete()
@@ -433,7 +449,7 @@ def cloud_state(request):
                     return _json_error("WhatsApp approval required for this GRN action", 403)
                 approval = ActionOtpChallenge.objects.select_for_update().filter(
                     pk=token_id, requested_by=request.user, action=action, store_id=store_id,
-                    consumed_at__isnull=False, grant_used_at__isnull=True, expires_at__gt=timezone.now(),
+                    verified_at__isnull=False, grant_used_at__isnull=True, expires_at__gt=timezone.now(),
                 ).first()
                 if not approval:
                     operation.delete()
@@ -458,6 +474,11 @@ def cloud_state(request):
                 operation.delete()
                 return _json_error("Cannot change an account assigned to another store", 403)
             value = value + [item for item in old if not _can_store(access, item.get("id") if key == "vestora-stores" else item.get("storeId", ""))]
+        if key in ("vestora-table-orders", "vestora-sales-ledger"):
+            approvals.extend(require_void_approvals(request, saved_bill_changes(
+                previous_value, value, public_mirrors=key == "vestora-table-orders")))
+        if key.startswith("vestora-pos-drafts-"):
+            approvals.extend(require_void_approvals(request, saved_draft_changes(previous_value, value, store_id)))
         creating = row is None
         if creating:
             row = SharedAppState(state_key=key)
@@ -539,7 +560,7 @@ def staff_account(request):
     password = str(request.data.get("password", ""))
     if not name or role_label == "Super Admin":
         return _json_error("Valid staff name and store role required")
-    if not account and len(password) < 8:
+    if (not account or password) and len(password) < 8:
         return _json_error("Use a password of at least 8 characters")
     if account and (account.is_superuser or account.user_type == "super_admin"):
         return _json_error("Super Admin accounts cannot be reassigned", 403)
@@ -697,7 +718,7 @@ def public_orders(request, order_id=None):
             if request.method == "PATCH":
                 if not isinstance(request.data, dict):
                     return _json_error("Expected an order object")
-                allowed = {"status", "items", "customerNote", "guestCount", "expectedUpdatedAt"}
+                allowed = {"status", "items", "customerNote", "guestCount", "expectedUpdatedAt", "approvalToken"}
                 if set(request.data.keys()) - allowed:
                     return _json_error("Only order status, items, notes and guest count may be updated")
                 if "expectedUpdatedAt" in request.data and request.data["expectedUpdatedAt"] != order.updated_at.isoformat():
@@ -710,6 +731,7 @@ def public_orders(request, order_id=None):
                         return _json_error("A paid or cancelled bill cannot be changed", 409)
                     return Response(_public_order_dict(order))
                 update_fields = ["status", "updated_at"]
+                before = {"id": str(order.pk), "items": order.items, "status": order.status}
                 try:
                     if "items" in request.data or status == "Cancelled":
                         requested = [] if status == "Cancelled" else request.data["items"]
@@ -727,8 +749,12 @@ def public_orders(request, order_id=None):
                         update_fields.append("guest_count")
                 except ValueError as error:
                     return _json_error(str(error))
+                target = bill_void_target(before, {"id": str(order.pk), "items": order.items, "status": status}, table=True)
+                approvals = require_void_approvals(request, [(order.store_id, target)] if target else [],
+                                                  approval_tokens=request.data.get("approvalToken", []))
                 order.status = status
                 order.save(update_fields=update_fields)
+                mark_void_approvals(approvals)
             return Response(_public_order_dict(order))
     if request.method != "GET":
         return _json_error("Method not supported", 405)

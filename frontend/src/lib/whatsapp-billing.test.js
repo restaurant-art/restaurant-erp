@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { billingMobile, embeddedSignupEvent, launchMetaSignup, validBillingMobile } from "./whatsapp-billing.js";
+import { billingMobile, embeddedSignupEvent, launchMetaSignup, receiptChoiceForCustomer, validBillingMobile, wantsWhatsAppReceipt } from "./whatsapp-billing.js";
 
 test("preserves country codes and never turns an overlong number into a valid shorter number", () => {
   assert.equal(billingMobile("+44 7700 900123"), "+447700900123");
@@ -8,6 +8,26 @@ test("preserves country codes and never turns an overlong number into a valid sh
   assert.equal(validBillingMobile(billingMobile("919876543210")), false);
   assert.equal(validBillingMobile(billingMobile("+4477009001234567")), false);
   assert.equal(validBillingMobile(billingMobile("+1 (415) 555-2671")), true);
+});
+
+test("attaching a customer number requests a WhatsApp bill and preserves an opt-out for that number", () => {
+  const mobile = "7510322280";
+  const requested = receiptChoiceForCustomer({ mobile });
+  assert.equal(requested, true);
+  assert.equal(wantsWhatsAppReceipt({ mobile, requested }), true);
+  assert.equal(receiptChoiceForCustomer({ previousMobile: mobile, mobile, requested: false }), false);
+  assert.equal(receiptChoiceForCustomer({ previousMobile: "+917510322280", mobile, requested: false }), false);
+  assert.equal(receiptChoiceForCustomer({ previousMobile: mobile, mobile: "9249536161", requested: false }), true);
+});
+
+test("missing or invalid numbers, training, and unconfigured cloud never request a message", () => {
+  for (const context of [{ mobile: "" }, { mobile: "751" }, { mobile: "75103222800" },
+    { mobile: "7510322280", training: true }, { mobile: "7510322280", configured: false }]) {
+    assert.equal(receiptChoiceForCustomer({ ...context, requested: true }), false);
+    assert.equal(wantsWhatsAppReceipt({ ...context, requested: true }), false);
+  }
+  assert.equal(wantsWhatsAppReceipt({ mobile: "7510322280", requested: false }), false);
+  assert.equal(wantsWhatsAppReceipt({ mobile: "+12025550123", requested: true }), true);
 });
 
 test("accepts embedded signup messages only from the Meta SDK origins", () => {

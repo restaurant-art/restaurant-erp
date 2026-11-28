@@ -5,7 +5,14 @@ import vm from "node:vm";
 import { transformWithEsbuild } from "vite";
 import * as lines from "./table-order-lines.js";
 import * as production from "./production-transport.js";
+import * as kotPrinting from "./kot-printing.js";
+import { createKdsOrderFromBill, restaurantKitchenTickets } from "./restaurant-kds.js";
+import { openBillsForTable } from "./table-bill-preview.js";
+import { calculateInclusiveBill } from "./pos-bill-totals.js";
 import { filterSellableMenuItems } from "./product-availability.js";
+import { billVoidTarget, createVoidApproval } from "./void-approval.js";
+import { posDraftBillId } from "./pos-drafts.js";
+import { receiptChoiceForCustomer, wantsWhatsAppReceipt } from "./whatsapp-billing.js";
 
 const source = readFileSync(new URL("../main.jsx", import.meta.url), "utf8");
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -22,17 +29,19 @@ function functionSource(scope, name) {
 function appHarness(orders = [], initialKitchen = [], overrides = {}) {
   let kitchen = initialKitchen;
   let ledger = [];
+  let sales = [];
   let uuid = 0;
   const writes = new Map();
   const notices = [];
   const context = vm.createContext({
-    ...lines, ...production,
+    ...lines, ...production, billVoidTarget, createKdsOrderFromBill,
     confirmKitchenOrder: async () => null, serveKitchenOrder: async () => null, cancelKitchenOrder: async () => null,
     tableOrdersRef: { current: orders.map(lines.normalizeTableOrder) },
     publicOrderSavesRef: { current: new Set() },
     tableOrdersChannelRef: { current: { postMessage: () => {} } },
     activeStore: { id: "STORE-1", name: "Shop", branch: "Main" },
     currentUser: { id: "waiter", name: "Waiter" }, currentShift: { id: "shift" },
+    allowedModuleIds: ["pos"], cloudStateReady: true,
     cloudConfigured: false,
     cloudApiRequest: () => assert.fail("Unexpected cloud request"),
     cloudApiList: () => assert.fail("Unexpected cloud list request"),
@@ -44,18 +53,19 @@ function appHarness(orders = [], initialKitchen = [], overrides = {}) {
     setTableOrders: (update) => { context.tableOrdersRef.current = typeof update === "function" ? update(context.tableOrdersRef.current) : update; },
     setKdsOrders: (update) => { kitchen = typeof update === "function" ? update(kitchen) : update; },
     setVoidLedger: (update) => { ledger = update(ledger); },
+    setSalesLedger: (update) => { sales = update(sales); },
     kotPrinter: { enabled: false },
     crypto: { randomUUID: () => `${String(++uuid).padStart(8, "0")}-0000-0000-0000-000000000000` },
     notify: (message) => notices.push(message),
     ...overrides,
   });
   const appScope = source.slice(source.indexOf("function AuthenticatedApp("), source.indexOf("function CustomerTableOrdering("));
-  ["assertTableOrderCurrent", "saveTableOrder", "sendTableKot", "reconcileTableAvailability", "recordTableCancellation", "cancelTableOrder", "cancelTableOrderItem"].forEach((name) => vm.runInContext(functionSource(appScope, name), context));
+  ["assertTableOrderCurrent", "saveTableOrder", "sendTableKot", "reconcileTableAvailability", "recordTableCancellation", "cancelTableOrder", "cancelTableOrderItem", "prepareTableCheckout", "completeTableOrder", "recordSale"].forEach((name) => vm.runInContext(functionSource(appScope, name), context));
   const pollStart = appScope.indexOf("const refreshPublicOrders = async () => {");
   const pollEnd = appScope.indexOf("\n    refreshPublicOrders();", pollStart);
   assert.ok(pollStart >= 0 && pollEnd > pollStart, "The actual QR poll is available for regression testing");
   vm.runInContext(`let cancelled = false;\nlet refreshing = false;\n${appScope.slice(pollStart, pollEnd)}\nglobalThis.refreshPublicOrders = refreshPublicOrders;`, context);
-  return { context, writes, notices, get orders() { return context.tableOrdersRef.current; }, get kitchen() { return kitchen; }, get ledger() { return ledger; } };
+  return { context, writes, notices, get orders() { return context.tableOrdersRef.current; }, get kitchen() { return kitchen; }, get ledger() { return ledger; }, get sales() { return sales; } };
 }
 
 function publicRow(order, overrides = {}) {
@@ -69,6 +79,31 @@ function publicRow(order, overrides = {}) {
     ...overrides,
   };
 }
+
+test("Restaurant POS bills and sent table orders share KDS without listing ERP bills or duplicating settled tables", async () => {
+  const sent = { id: "KOT-T1", tableOrderId: "table-1", status: "Preparing" };
+  const app = appHarness([], [sent]);
+  const sale = { id: "BILL-1", orderNumber: "ORD-1", orderType: "Dine-in", salesChannel: "Restaurant POS", items: [tea()] };
+  await app.context.recordSale(sale);
+  await app.context.recordSale(sale);
+  await app.context.recordSale({ ...sale, id: "BILL-2", salesChannel: "Supermarket POS" });
+  await app.context.recordSale({ ...sale, id: "BILL-3", salesChannel: "ERP POS" });
+  await app.context.recordSale({ ...sale, id: "BILL-4", tableOrderId: "table-1" });
+  assert.deepEqual(plain(app.sales.map((entry) => entry.id)).sort(), ["BILL-1", "BILL-2", "BILL-3", "BILL-4"]);
+  assert.deepEqual(plain(app.kitchen.map((entry) => entry.id)), ["KOT-1", "KOT-T1"]);
+  assert.deepEqual(plain(app.kitchen[0].items), ["3 Tea - No sugar"]);
+  const historical = [
+    { id: "KOT-2", table: "Dine-in" },
+    { id: "KOT-X", billId: "BILL-3" },
+    { id: "KOT-OLD", table: "Delivery" },
+    { id: "KOT-RETAIL", table: "Retail" },
+    { id: "KOT-ADDON", tableOrderId: "table-1", isAddon: true },
+    { id: "KOT-CANCEL", tableOrderId: "table-1", isCancellation: true },
+  ];
+  assert.deepEqual(restaurantKitchenTickets([...app.kitchen, ...historical], app.sales).map((entry) => entry.id),
+    ["KOT-1", "KOT-T1", "KOT-OLD", "KOT-ADDON", "KOT-CANCEL"]);
+  assert.equal(createKdsOrderFromBill({ ...sale, training: true }), null);
+});
 
 const tablesSource = source.slice(source.indexOf("function Tables("), source.indexOf("\nfunction InventoryCategorySetup("));
 const customerSource = source.slice(source.indexOf("function CustomerTableOrdering("), source.indexOf("\nfunction SubscriptionExpiredScreen("));
@@ -93,9 +128,11 @@ function componentHarness(componentSource, code, name, { initial = {}, seeds = {
   };
   const components = Object.fromEntries([...componentSource.matchAll(/<([A-Z][A-Za-z0-9]*)/g)].map((match) => [match[1], () => null]));
   const context = vm.createContext({
-    ...components, ...lines, filterSellableMenuItems, React, useState,
+    ...components, ...lines, ...kotPrinting, billVoidTarget, openBillsForTable, filterSellableMenuItems, React, useState,
+    printReceiptWithQz: () => assert.fail("Unexpected bill print"),
     useRef: (value) => useState(() => ({ current: value }))[0],
     useEffect: () => {},
+    useVoidApproval: () => ({ run: (action) => action(), pending: false, dialog: null }),
     useBusinessState: (key, initialize) => useState(() => Object.hasOwn(seeds, key) ? seeds[key] : initialize()),
     loadStoredArray: (key) => seeds[key] || [], floorOptions: ["Main"], tableStatuses: ["Available", "Occupied"],
     buildProductSearchCatalog: () => [], filterPosCatalog: (catalog) => catalog,
@@ -113,18 +150,18 @@ function componentHarness(componentSource, code, name, { initial = {}, seeds = {
   };
 }
 
-function tablesHarness(app) {
+function tablesHarness(app, { globals = {}, printer = { type: "QZ Tray", name: "Kitchen", paper: "80mm", copies: 1 } } = {}) {
   const printed = [];
   const harness = componentHarness(tablesSource, tablesCode, "Tables", {
     seeds: { "vestora-floors-STORE-1": ["Main"], "vestora-tables-STORE-1": [table], "vestora-inventory-STORE-1": [] },
-    globals: { printKotWithQz: async (options) => printed.push(options) },
+    globals: { printKotWithQz: async (options) => printed.push(options), ...globals },
   });
   const render = () => harness.render({
     storeId: "STORE-1", items: [tea({ lineId: undefined, notes: "" })], currentUser: { name: "Waiter" },
     notify: (message) => app.notices.push(message), canManageAll: false, tableOrders: app.orders,
     onSaveOrder: app.context.saveTableOrder, onSendKot: app.context.sendTableKot,
     onCancelItem: app.context.cancelTableOrderItem, onCancelOrder: app.context.cancelTableOrder,
-    onSendReception: () => assert.fail("Unexpected reception send"), kotPrinter: { type: "QZ Tray", name: "Kitchen", paper: "80mm", copies: 1 },
+    onSendReception: () => assert.fail("Unexpected reception send"), kotPrinter: printer,
   });
   const byHandler = (name) => nodes(render()).find((node) => node.type === "button" && node.props.onClick?.name === name);
   const open = () => {
@@ -134,6 +171,262 @@ function tablesHarness(app) {
   };
   return { render, open, byHandler, printed };
 }
+
+const cancellationDialog = (ui) => nodes(ui.render()).find((node) => node.props.onConfirm?.name === "confirmCancellation");
+
+test("each table has a separate bill shortcut that opens its saved bills without changing orders", () => {
+  const app = appHarness([bill(), bill([tea()], { id: "second", orderNumber: "ORD-101" }),
+    bill([tea()], { id: "closed", status: "Paid" }), bill([tea()], { id: "other", tableId: "T2" })]);
+  const ui = tablesHarness(app);
+  const before = JSON.stringify(app.orders);
+  const shortcut = nodes(ui.render()).find((node) => node.props["aria-label"] === "View and print bill for T1");
+  assert.ok(shortcut);
+  shortcut.props.onClick();
+  const dialog = nodes(ui.render()).find((node) => node.props.renderReceipt);
+  assert.equal(dialog.props.table.id, "T1");
+  assert.deepEqual(plain(dialog.props.orders.map((order) => order.id)), ["TABLE-BILL-1", "second"]);
+  assert.ok(!nodes(ui.render()).some((node) => hasClass(node, "waiter-order-modal")));
+  dialog.props.onClose();
+  assert.ok(!nodes(ui.render()).some((node) => node.props.renderReceipt));
+  assert.equal(JSON.stringify(app.orders), before);
+  assert.equal(app.writes.size, 0);
+  assert.equal(app.kitchen.length, 0);
+  assert.equal(app.ledger.length, 0);
+});
+
+async function confirmUiCancellation(ui, quantity) {
+  cancellationDialog(ui).props.onReasonChange("Customer request");
+  if (quantity !== undefined) cancellationDialog(ui).props.onQuantityChange(quantity);
+  await cancellationDialog(ui).props.onConfirm({ preventDefault: () => {} });
+}
+
+function approvalHarness(notices = []) {
+  let state;
+  const requests = [];
+  const gate = createVoidApproval({ storeId: "STORE-1", onChange: (value) => { state = value; }, onError: (message) => notices.push(message),
+    request: async (path, options) => {
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      assert.equal(body.action, "pos_item_delete");
+      const challengeId = "11111111-1111-4111-8111-111111111111";
+      if (path.endsWith("request")) return { challengeId, maskedPhone: "4321" };
+      if (body.code !== "123456") throw new Error("Incorrect code");
+      return { approvalToken: challengeId };
+    },
+  });
+  return { gate, requests, get state() { return state; }, useVoidApproval: () => ({ run: gate.run, pending: Boolean(state), dialog: null }) };
+}
+
+test("table item and full bill cancellation wait for OTP before stock, ledger, and KOT changes", async () => {
+  for (const fullBill of [false, true]) {
+    let stockCalls = 0;
+    const app = appHarness([bill([tea()], { status: "KOT sent", kotQuantities: { "tea-original": 3 } })], [], {
+      cancelKitchenOrder: async () => { stockCalls++; },
+    });
+    const approval = approvalHarness(app.notices);
+    const ui = tablesHarness(app, { globals: { useVoidApproval: approval.useVoidApproval } });
+    ui.open();
+    if (fullBill) ui.byHandler("requestCancelOrder").props.onClick();
+    else nodes(ui.render()).find((node) => node.props["aria-label"] === "Cancel Tea").props.onClick();
+    const before = JSON.stringify(app.orders);
+    await confirmUiCancellation(ui, fullBill ? undefined : 1);
+    assert.equal(approval.state.phase, "waiting");
+    await approval.gate.verify("000000");
+    assert.equal(JSON.stringify(app.orders), before);
+    assert.equal(stockCalls, 0);
+    assert.equal(app.ledger.length, 0);
+    assert.equal(ui.printed.length, 0);
+    ui.render();
+    await approval.gate.verify("123456");
+    assert.equal(stockCalls, 1);
+    assert.equal(app.ledger.length, 1);
+    assert.equal(ui.printed.length, 1);
+    assert.equal(ui.printed[0].order.orderNumber, "ORD-100");
+    assert.equal(ui.printed[0].order.kotPrintItems[0].qty, fullBill ? 3 : 1);
+    assert.equal(app.orders[0].status, fullBill ? "Cancelled" : "KOT sent");
+  }
+});
+
+test("cancelling table OTP keeps the order, stock and cancellation print unchanged", async () => {
+  const app = appHarness([bill()], [], { cancelKitchenOrder: () => assert.fail("No stock changes without approval") });
+  const approval = approvalHarness();
+  const ui = tablesHarness(app, { globals: { useVoidApproval: approval.useVoidApproval } });
+  ui.open();
+  ui.byHandler("requestCancelOrder").props.onClick();
+  const before = JSON.stringify(app.orders);
+  await confirmUiCancellation(ui);
+  approval.gate.cancel();
+  await approval.gate.verify("123456");
+  assert.equal(JSON.stringify(app.orders), before);
+  assert.equal(app.writes.size, 0);
+  assert.equal(app.ledger.length, 0);
+  assert.equal(ui.printed.length, 0);
+});
+
+test("a table bill changed while awaiting OTP must be reopened before cancellation", async () => {
+  const app = appHarness([bill()], [], { cancelKitchenOrder: () => assert.fail("No stock changes for a stale bill") });
+  const approval = approvalHarness(app.notices);
+  const ui = tablesHarness(app, { globals: { useVoidApproval: approval.useVoidApproval } });
+  ui.open();
+  ui.byHandler("requestCancelOrder").props.onClick();
+  await confirmUiCancellation(ui);
+  app.context.tableOrdersRef.current = [{ ...app.orders[0], revision: 1 }];
+  ui.render();
+  await approval.gate.verify("123456");
+  assert.equal(app.orders[0].status, "Taking order");
+  assert.equal(app.ledger.length, 0);
+  assert.equal(ui.printed.length, 0);
+  assert.match(app.notices.at(-1), /changed while waiting/);
+});
+
+function posVoidHarness(overrides = {}) {
+  const voided = [], notices = [];
+  const draftSaves = [];
+  const approval = approvalHarness(notices);
+  const cart = [tea()];
+  const orderCreatedAt = "2026-11-26T10:15:00.000Z";
+  const context = vm.createContext({ cart, billVoidTarget, posDraftBillId, orderCreatedAt, training: false,
+    posDraftStateKey: "vestora-pos-drafts-STORE-1", draftOwnerKey: "restaurant:cashier",
+    makePosDraft: () => ({ id: "regenerated-active-draft", orderNumber: "ORD-100", orderCreatedAt, items: context.cart }),
+    saveActivePosDraft: async (...args) => { draftSaves.push(plain(args)); },
+    orderNumber: "ORD-100", sourceTableOrder: null, posOrderType: "Dine-in",
+    posBillRef: { current: { orderNumber: "ORD-100", orderCreatedAt, cart } }, voidApproval: { run: approval.gate.run },
+    notify: (message) => notices.push(message), catalogItems: [], consolidateProductUnitCart: (items) => items,
+    onVoidItem: (item) => voided.push(plain(item)),
+    setCart: (update) => { context.cart = typeof update === "function" ? update(context.cart) : update; context.posBillRef.current = { orderNumber: context.orderNumber, orderCreatedAt: context.orderCreatedAt, cart: context.cart }; },
+    ...overrides,
+  });
+  const posSource = source.slice(source.indexOf("function POS("), source.indexOf("function Tables("));
+  ["getCartItemKey", "requirePosActionOtp", "removeItem", "changeQty"].forEach((name) => vm.runInContext(functionSource(posSource, name), context));
+  return { context, voided, notices, approval, draftSaves };
+}
+
+test("POS deletion and minus quantity use OTP and record only the approved quantity", async () => {
+  for (const quantity of [undefined, 1]) {
+    const h = posVoidHarness();
+    if (quantity === undefined) await h.context.removeItem("line:tea-original");
+    else await h.context.changeQty("line:tea-original", -quantity);
+    assert.equal(h.approval.state.phase, "waiting");
+    assert.equal(h.context.cart[0].qty, 3);
+    assert.equal(h.voided.length, 0);
+    await h.approval.gate.verify("000000");
+    assert.equal(h.context.cart[0].qty, 3);
+    await h.approval.gate.verify("123456");
+    assert.equal(h.voided[0].qty, quantity || 3);
+    assert.equal(h.context.cart.reduce((sum, item) => sum + item.qty, 0), quantity ? 2 : 0);
+    assert.equal(h.draftSaves.length, 2);
+    assert.equal(h.draftSaves[0][3], undefined);
+    assert.equal(h.draftSaves[1][3], "11111111-1111-4111-8111-111111111111");
+    assert.equal(h.approval.requests[0].target.billId, "draft:ORD-100:2026-11-26T10:15:00.000Z");
+    assert.equal(h.approval.requests[0].target.cancelBill, !quantity);
+  }
+});
+
+test("a rejected approved POS draft save leaves the entered cart and void ledger unchanged", async () => {
+  const h = posVoidHarness({ saveActivePosDraft: async (key, owner, draft, token) => {
+    if (token) throw new Error("Approval no longer matches the saved draft");
+  } });
+  await h.context.removeItem("line:tea-original", 1);
+  await h.approval.gate.verify("123456");
+  assert.equal(h.context.cart[0].qty, 3);
+  assert.equal(h.voided.length, 0);
+  assert.match(h.notices.at(-1), /no longer matches/);
+});
+
+test("POS stale approvals never delete from another bill", async () => {
+  const h = posVoidHarness();
+  await h.context.removeItem("line:tea-original");
+  h.context.posBillRef.current = { orderNumber: "ORD-200", cart: h.context.cart };
+  await h.approval.gate.verify("123456");
+  assert.equal(h.context.cart[0].qty, 3);
+  assert.equal(h.voided.length, 0);
+  assert.match(h.notices.at(-1), /changed while waiting/);
+});
+
+test("cancelling one of five sent items prints only that item under the original order ID", async () => {
+  const items = ["Tea", "Coffee", "Dosa", "Idli", "Juice"].map((name, index) => tea({ id: `product-${index}`, lineId: `line-${index}`, name, qty: 1, notes: index === 0 ? "Less sugar" : "" }));
+  const app = appHarness([bill(items)]);
+  await app.context.sendTableKot(app.orders[0]);
+  const ui = tablesHarness(app);
+  ui.open();
+  nodes(ui.render()).find((node) => node.props["aria-label"] === "Cancel Tea").props.onClick();
+  await confirmUiCancellation(ui);
+  assert.equal(app.orders[0].items.length, 4);
+  assert.equal(ui.printed.length, 1);
+  const printed = ui.printed[0].order;
+  assert.equal(printed.id, "TABLE-BILL-1");
+  assert.equal(printed.orderNumber, "ORD-100");
+  assert.equal(printed.kotIsCancellation, true);
+  assert.deepEqual(plain(printed.kotPrintItems.map(({ qty, name, notes }) => ({ qty, name, notes }))), [{ qty: 1, name: "Tea", notes: "Less sugar" }]);
+  const slip = nodes(ui.render()).find((node) => hasClass(node, "waiter-print-slip"));
+  assert.match(text(slip), /CANCELLATION KOT.*ORD-100.*STOP PREPARATION.*Customer request.*CANCEL 1 x Tea/);
+  assert.doesNotMatch(text(slip), /Coffee|Dosa|Idli|Juice/);
+
+  nodes(ui.render()).find((node) => node.type === "button" && text(node) === "Reprint cancellation KOT").props.onClick();
+  assert.equal(ui.printed.length, 2);
+  assert.equal(ui.printed[0].order.kotIsReprint, false);
+  assert.equal(ui.printed[1].order.kotIsReprint, true);
+  assert.equal(app.orders[0].cancellations.length, 1, "Reprinting must not cancel another item");
+  assert.equal(app.orders[0].items.length, 4);
+});
+
+test("full cancellation prints the sent quantities and remains reprintable after closing and reopening Tables", async () => {
+  const original = bill([tea({ qty: 5 }), tea({ lineId: "new", name: "Coffee", qty: 1 })], { status: "KOT sent", kotQuantities: { "tea-original": 3 } });
+  const app = appHarness([original]);
+  const ui = tablesHarness(app);
+  ui.open();
+  ui.byHandler("requestCancelOrder").props.onClick();
+  await confirmUiCancellation(ui);
+  assert.equal(app.orders[0].status, "Cancelled");
+  assert.equal(ui.printed.length, 1);
+  assert.equal(ui.printed[0].order.kotCancellationType, "order");
+  assert.deepEqual(plain(ui.printed[0].order.kotPrintItems.map(({ name, qty }) => ({ name, qty }))), [{ name: "Tea", qty: 3 }]);
+  assert.ok(!nodes(ui.render()).some((node) => hasClass(node, "waiter-order-modal")));
+  const reopened = tablesHarness(app);
+  nodes(reopened.render()).find((node) => node.type === "button" && hasClass(node, "table")).props.onClick();
+  nodes(reopened.render()).find((node) => node.type === "button" && text(node) === "Reprint cancellation KOT").props.onClick();
+  assert.equal(reopened.printed.length, 1);
+  assert.equal(reopened.printed[0].order.orderNumber, "ORD-100");
+  assert.equal(app.orders[0].cancellations.length, 1);
+});
+
+test("pending items need no cancellation paper and failed cancellation never prints", async () => {
+  for (const failSave of [false, true]) {
+    const original = bill([tea({ qty: 5 })], { status: "KOT sent", kotQuantities: { "tea-original": 3 } });
+    const app = appHarness([original], [], failSave ? { cancelKitchenOrder: async () => { throw new Error("Could not save cancellation"); } } : {});
+    const ui = tablesHarness(app);
+    ui.open();
+    nodes(ui.render()).find((node) => node.props["aria-label"] === "Cancel Tea").props.onClick();
+    await confirmUiCancellation(ui, failSave ? 3 : 1);
+    assert.equal(ui.printed.length, 0);
+    assert.equal(app.orders[0].items[0].qty, failSave ? 5 : 4);
+  }
+});
+
+test("a printer failure keeps the cancellation saved and offers a safe reprint", async () => {
+  const app = appHarness([bill([tea()], { status: "KOT sent", kotQuantities: { "tea-original": 3 } })]);
+  const ui = tablesHarness(app, { globals: { printKotWithQz: async () => { throw new Error("Printer offline"); } } });
+  ui.open();
+  nodes(ui.render()).find((node) => node.props["aria-label"] === "Cancel Tea").props.onClick();
+  await confirmUiCancellation(ui, 1);
+  assert.equal(app.orders[0].items[0].qty, 2);
+  assert.equal(app.orders[0].cancellations.length, 1);
+  assert.ok(app.notices.some((notice) => /Cancellation saved.*Printer offline.*Reprint cancellation KOT/.test(notice)));
+  assert.ok(nodes(ui.render()).some((node) => node.type === "button" && text(node) === "Reprint cancellation KOT"));
+});
+
+test("system printing also receives a cancellation slip without sending another kitchen order", async () => {
+  let printCalls = 0;
+  const app = appHarness([bill([tea()], { status: "KOT sent", kotQuantities: { "tea-original": 3 } })]);
+  const ui = tablesHarness(app, { printer: { type: "Network", name: "Kitchen" }, globals: { window: { setTimeout: (callback) => callback(), print: () => { printCalls += 1; } } } });
+  ui.open();
+  nodes(ui.render()).find((node) => node.props["aria-label"] === "Cancel Tea").props.onClick();
+  await confirmUiCancellation(ui, 1);
+  assert.equal(printCalls, 1);
+  assert.equal(ui.printed.length, 0);
+  assert.equal(app.kitchen.filter((ticket) => ticket.isCancellation).length, 1);
+  assert.match(text(nodes(ui.render()).find((node) => hasClass(node, "waiter-print-slip"))), /CANCELLATION KOT.*ORD-100.*CANCEL 1 x Tea/);
+});
 
 test("Tables sends only the new noted tea line as an add-on while retaining the original bill", async () => {
   const app = appHarness([bill([tea({ qty: 2 })])]);
@@ -196,6 +489,45 @@ test("full-bill cancellation clears active totals, retains the original audit am
   assert.equal(app.kitchen[1].status, "Completed");
   assert.equal(app.kitchen[1].cancelled, true);
   assert.equal(JSON.parse(app.writes.get("vestora-tables-STORE-1"))[0].status, "Available");
+});
+
+test("saved table cancellation carries the scoped grant to stock and waits for the bill server ACK", async () => {
+  const original = bill([tea({ qty: 3 })], { status: "KOT sent", kotQuantities: { "tea-original": 3 } });
+  const token = "11111111-1111-4111-8111-111111111111";
+  let app, saved = false, effect;
+  app = appHarness([original], [], { cloudConfigured: true,
+    cancelKitchenOrder: async (...args) => {
+      effect = args;
+      assert.equal(app.orders[0].items[0].qty, 3);
+      assert.equal(app.writes.size, 0);
+    },
+    saveApprovedTableOrder: async (order, approvalToken) => {
+      assert.equal(approvalToken, token);
+      assert.equal(app.orders[0].items[0].qty, 3);
+      assert.equal(app.writes.size, 0);
+      saved = true;
+      return [order];
+    },
+  });
+  const updated = await app.context.cancelTableOrderItem(app.orders[0], app.orders[0].items[0], "Customer request", 1, false, token);
+  assert.equal(saved, true);
+  assert.equal(effect[6], token);
+  assert.deepEqual(plain(effect[7]), billVoidTarget(original, updated));
+  assert.equal(app.orders[0].items[0].qty, 2);
+  assert.equal(app.ledger.length, 1);
+});
+
+test("a rejected saved bill mutation retains its visible original and creates no cancellation paper", async () => {
+  const original = bill([tea({ qty: 3 })], { status: "KOT sent", kotQuantities: { "tea-original": 3 } });
+  const app = appHarness([original], [], { cloudConfigured: true,
+    saveApprovedTableOrder: async () => { throw new Error("Approval expired; request a new code"); },
+  });
+  await assert.rejects(app.context.cancelTableOrderItem(app.orders[0], app.orders[0].items[0], "Customer request", 1, false,
+    "11111111-1111-4111-8111-111111111111"), /Approval expired/);
+  assert.equal(app.orders[0].items[0].qty, 3);
+  assert.equal(app.writes.size, 0);
+  assert.equal(app.ledger.length, 0);
+  assert.equal(app.kitchen.length, 0);
 });
 
 test("cancelling the last line releases the table only when no other bill remains open", async () => {
@@ -329,7 +661,7 @@ test("Reception rejects stale table checkouts before payment confirmation or fin
   for (const pending of [[], [{ ...original, revision: 3 }], [{ ...original, publicUpdatedAt: "2026-11-23T09:01:00.000Z" }], [{ ...original, items: [tea({ qty: 1 })] }]]) {
     const notices = [];
     const context = vm.createContext({
-      checkoutBusy: { current: false }, tableActionBusyRef: { current: false }, sourceTableOrder: original, pendingTableOrders: pending,
+      checkoutBusy: { current: false }, tableActionBusyRef: { current: false }, sourceTableOrder: original, pendingTableOrders: pending, tableCheckout: null,
       notify: (message) => notices.push(message),
       selectAutomaticOffer: () => assert.fail("Stale bills must stop before preparing payment"),
       onSale: () => assert.fail("A stale bill must not create a sale"),
@@ -339,6 +671,174 @@ test("Reception rejects stale table checkouts before payment confirmation or fin
     assert.equal(await context.completeCheckout("UPI"), false);
     assert.match(notices[0], /changed or was cancelled.*Reload.*Reception/);
   }
+});
+
+function tableCheckoutHarness(app, { terminal = false, collect = async () => {}, confirm = true } = {}) {
+  const snapshot = plain(app.orders[0]);
+  const total = calculateInclusiveBill(snapshot.items);
+  const pendingStorage = new Map(), state = {}, completed = [];
+  const posScope = source.slice(source.indexOf("function POS("), source.indexOf("function Tables("));
+  const checkoutSource = functionSource(posScope, "completeCheckout");
+  const setters = Object.fromEntries([...checkoutSource.matchAll(/\b(set[A-Z]\w*)\(/g)].map((match) => [match[1], (value) => { state[match[1]] = value; }]));
+  const context = vm.createContext({
+    ...lines, ...total, ...setters,
+    checkoutBusy: { current: false }, tableActionBusyRef: { current: false }, checkoutBill: { current: null },
+    sourceTableOrder: snapshot, pendingTableOrders: app.orders,
+    tableCheckout: { order: snapshot, prepare: app.context.prepareTableCheckout, onComplete: (receipt) => completed.push(receipt) },
+    training: false, cloudConfigured: false, isSupermarket: false, online: true, kitchenState: { enabled: true },
+    cart: plain(snapshot.items), checkoutTotal: total.total, billTotal: total.total, totalDiscount: 0, exchangeDraft: null, exchangeAmount: 0,
+    posOffers: [], appliedCouponCode: "", customerMobile: "", customerName: "", customerLocation: "", whatsappReceiptOptIn: false, wantsWhatsAppReceipt,
+    customerNameValid: true, customerMobileValid: true, orderHistory: [], customerOfferHistory: [], posOrderType: "Dine-in",
+    calculatePosOffer: () => ({}), selectAutomaticOffer: () => ({ amount: 0, lineDiscounts: [] }), selectCouponOffer: () => ({ amount: 0, lineDiscounts: [] }),
+    appliedOffer: null, offerDiscount: 0, offerCalculation: { lineDiscounts: [] },
+    appliedWalletRedemption: 0, appliedLoyaltyRedemption: 0, selectedBillCustomer: null, normalizedCustomerStore: {},
+    hasPineLabsBridge: () => terminal, cloudUpi: false, pricingMode: "Retail", orderNumber: snapshot.orderNumber,
+    orderCreatedAt: "2026-11-26T10:15:00.000Z",
+    currentUser: { id: "cashier", name: "Counter cashier" }, storeId: "STORE-1", stockLocation: "kitchen",
+    roundOffEnabled: false, roundOffAdjustment: 0, normalizeLoyaltySettings: () => null,
+    crypto: { randomUUID: () => "test-receipt-0000" },
+    checkoutStorageKey: `table-pending-${snapshot.id}`, legacyCheckoutKey: "legacy-pending",
+    localStorage: { setItem: (key, value) => pendingStorage.set(key, value), getItem: (key) => pendingStorage.get(key), removeItem: (key) => pendingStorage.delete(key) },
+    loadStoredObject: (key) => pendingStorage.has(key) ? JSON.parse(pendingStorage.get(key)) : null,
+    window: { confirm: () => confirm }, formatMoney: (value) => `Rs ${value}`,
+    confirmKitchenOrder: () => assert.fail("A table payment must use its existing stock order"), loadKitchen: async () => ({ enabled: true }),
+    collectTerminalPayments: collect, onTableOrderPaid: app.context.completeTableOrder, onSale: app.context.recordSale,
+    billingPrinter: {}, unitStockRequirements: new Map(), foodStockRequirements: new Map(),
+    notify: (message) => app.notices.push(message),
+  });
+  vm.runInContext(functionSource(posScope, "rejectPayment"), context);
+  vm.runInContext(checkoutSource, context);
+  return { context, state, completed, pendingStorage, pay: (method, payments = []) => context.completeCheckout(method, payments) };
+}
+
+test("ordinary POS keeps its entered draft until the matching sale is acknowledged", async () => {
+  const app = appHarness([bill([tea({ qty: 2 })])]);
+  const ui = tableCheckoutHarness(app);
+  ui.context.tableCheckout = null;
+  ui.context.sourceTableOrder = null;
+  ui.context.confirmKitchenOrder = async () => null;
+  let finish, entered;
+  const started = new Promise((resolve) => { entered = resolve; });
+  ui.context.onSale = () => { entered(); return new Promise((resolve) => { finish = resolve; }); };
+  const payment = ui.pay("Cash");
+  await started;
+  assert.equal(ui.state.setCart, undefined);
+  assert.ok(ui.context.checkoutBill.current);
+  finish();
+  const receipt = await payment;
+  assert.equal(receipt.orderCreatedAt, "2026-11-26T10:15:00.000Z");
+  assert.deepEqual(plain(ui.state.setCart), []);
+  assert.equal(ui.context.checkoutBill.current, null);
+});
+
+test("failed sale synchronization retains the recoverable paid draft instead of clearing its entered items", async () => {
+  const app = appHarness([bill([tea({ qty: 2 })])]);
+  const ui = tableCheckoutHarness(app);
+  ui.context.tableCheckout = null;
+  ui.context.sourceTableOrder = null;
+  ui.context.confirmKitchenOrder = async () => null;
+  ui.context.onSale = async () => { throw new Error("Cloud unavailable"); };
+  assert.equal(await ui.pay("Cash"), false);
+  assert.equal(ui.state.setCart, undefined);
+  assert.ok(ui.context.checkoutBill.current);
+  assert.equal(ui.pendingStorage.size, 1);
+  assert.match(ui.state.setPaymentError, /Keep this bill open and retry/);
+});
+
+test("direct table payment records a sale in the current shift and frees only the settled table", async () => {
+  for (const method of ["Cash", "UPI", "Card", "Split"]) {
+    const stockCalls = [];
+    const app = appHarness([bill([tea({ qty: 2 })])], [], {
+      confirmKitchenOrder: async (store, order) => { stockCalls.push(["confirm", store, order.id]); },
+      serveKitchenOrder: async (store, id, items, key) => { stockCalls.push(["serve", store, id, key]); },
+    });
+    const ui = tableCheckoutHarness(app);
+    const receipt = await ui.pay(method, method === "Split" ? [{ method: "Cash", amount: 5 }, { method: "UPI", amount: 15 }] : []);
+    assert.equal(app.sales.length, 1);
+    assert.equal(receipt.orderNumber, "ORD-100");
+    assert.equal(receipt.tableOrderId, "TABLE-BILL-1");
+    assert.equal(receipt.items[0].notes, "No sugar");
+    assert.equal(receipt.total, 20);
+    assert.equal(receipt.payment, method);
+    assert.equal(app.sales[0].shiftId, "shift");
+    assert.equal(app.sales[0].storeId, "STORE-1");
+    assert.equal(app.orders[0].status, "Paid");
+    assert.equal(app.orders[0].billId, receipt.id);
+    assert.equal(JSON.parse(app.writes.get("vestora-tables-STORE-1"))[0].status, "Available");
+    assert.equal(stockCalls[1][3], "table-service:TABLE-BILL-1");
+    assert.equal(app.kitchen.length, 0, "Settling must not create a duplicate KOT");
+    assert.equal(ui.pendingStorage.size, 0);
+    assert.equal(ui.completed.length, 1);
+    assert.equal(await ui.pay(method), false, "A late second click cannot create another receipt");
+    assert.equal(app.sales.length, 1);
+  }
+});
+
+test("completing a sale includes the attached customer's WhatsApp receipt choice", async () => {
+  for (const requested of [true, false]) {
+    const app = appHarness([bill([tea({ qty: 2 })])]);
+    const ui = tableCheckoutHarness(app);
+    ui.context.cloudConfigured = true;
+    ui.context.customerMobile = "7510322280";
+    ui.context.whatsappReceiptOptIn = requested && receiptChoiceForCustomer({ mobile: ui.context.customerMobile });
+    const receipt = await ui.pay("Cash");
+    assert.equal(receipt.customerMobile, "7510322280");
+    assert.equal(receipt.whatsappReceiptOptIn === true, requested);
+    assert.equal(app.sales[0].whatsappReceiptOptIn === true, requested);
+  }
+});
+
+test("settling one bill keeps a table occupied while another bill is open and does not serve reception stock twice", async () => {
+  const app = appHarness([bill(undefined, { status: "Ready for billing" }), bill(undefined, { id: "second", orderNumber: "ORD-101" })], [], {
+    confirmKitchenOrder: () => assert.fail("Reception already reserved stock"),
+    serveKitchenOrder: () => assert.fail("Reception already served this order"),
+  });
+  const ui = tableCheckoutHarness(app);
+  await ui.pay("Cash");
+  assert.equal(app.orders[1].status, "Taking order");
+  assert.equal(JSON.parse(app.writes.get("vestora-tables-STORE-1"))[0].status, "Occupied");
+});
+
+test("invalid split, declined manual confirmation and missing cashier access do not settle the bill", async () => {
+  for (const kind of ["split", "declined", "no-shift", "no-access"]) {
+    const app = appHarness([bill()], [], kind === "no-shift" ? { currentShift: null } : kind === "no-access" ? { allowedModuleIds: ["tables"] } : {});
+    const ui = tableCheckoutHarness(app, { confirm: kind !== "declined" });
+    const result = await ui.pay(kind === "split" ? "Split" : "UPI", kind === "split" ? [{ method: "Cash", amount: 2 }, { method: "UPI", amount: 3 }] : []);
+    assert.equal(result, false, kind);
+    assert.equal(app.sales.length, 0, kind);
+    assert.equal(app.orders[0].status, "Taking order", kind);
+    assert.equal(ui.completed.length, 0, kind);
+  }
+});
+
+test("stock or terminal failure retains the same recoverable payment and retry posts a single receipt", async () => {
+  let attempts = 0;
+  const references = [];
+  const app = appHarness([bill()]);
+  const ui = tableCheckoutHarness(app, { terminal: true, collect: async ({ bill }) => {
+    references.push(bill.id);
+    if (++attempts === 1) throw new Error("Payment pending on terminal");
+    bill.paymentStatus = "Terminal confirmed";
+  } });
+  assert.equal(await ui.pay("Card"), false);
+  assert.equal(app.sales.length, 0);
+  assert.equal(app.orders[0].status, "Taking order");
+  assert.equal(ui.pendingStorage.size, 1);
+  await ui.pay("Card");
+  assert.equal(references[0], references[1]);
+  assert.equal(app.sales.length, 1);
+  assert.equal(app.sales[0].paymentStatus, "Terminal confirmed");
+  assert.equal(ui.completed.length, 1);
+});
+
+test("a stale table snapshot cannot start stock or payment work, including same-revision item edits", async () => {
+  const app = appHarness([bill()], [], { confirmKitchenOrder: () => assert.fail("Stale order must not reserve stock") });
+  const ui = tableCheckoutHarness(app);
+  app.context.tableOrdersRef.current = [{ ...app.orders[0], items: [tea({ notes: "Extra milk" })] }];
+  assert.equal(await ui.pay("Cash"), false);
+  assert.equal(app.sales.length, 0);
+  assert.equal(app.orders[0].status, "Taking order");
+  assert.match(ui.state.setPaymentError, /changed on another screen/);
 });
 
 test("stale table actions stop before reserving, consuming or cancelling kitchen stock", async () => {

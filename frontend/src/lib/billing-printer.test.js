@@ -71,11 +71,41 @@ test("explicit confirmed-UPI printing preference survives reload without enablin
   assert.equal(malformed.autoPrintUpi, false);
 });
 
+test("refund auto-print preference survives reload and is disabled unless explicitly enabled", () => {
+  const saved = loadBillingPrinter(storage({ "vestora-billing-printer": JSON.stringify({ ...billing, autoPrintRefund: true }) }));
+  assert.equal(saved.autoPrintRefund, true);
+  const defaulted = loadBillingPrinter(storage({ "vestora-billing-printer": JSON.stringify({ ...billing, autoPrintRefund: "true" }) }));
+  assert.equal(defaulted.autoPrintRefund, false);
+});
+
 function extractFunction(name) {
   const start = source.indexOf(`  async function ${name}(`);
   assert.ok(start > 0);
   return source.slice(start, source.indexOf("\n  }", start) + 4);
 }
+
+test("refund receipt prints to the configured thermal printer and opens an A4 PDF dialog", async () => {
+  const calls = [], dialogs = [], listeners = [];
+  const context = vm.createContext({
+    training: false, billingPrinter: billing, completedRefund: { id: "refund-1" }, billingPrintOptions,
+    isAndroidPrintingDevice: () => false,
+    printReceiptWithQz: async (options) => calls.push(options),
+    setRawBtPrintRequest: () => assert.fail("Desktop printer should use QZ Tray"),
+    notify: () => {},
+    document: { body: { classList: { add: (...names) => calls.push({ addClass: names }), remove: (...names) => calls.push({ removeClass: names }) } } },
+    window: { addEventListener: (...args) => listeners.push(args) },
+    openSystemPrintDialog: (...args) => dialogs.push(args),
+  });
+  vm.runInContext(extractFunction("printRefundReceipt"), context);
+  await context.printRefundReceipt(false);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { printerName: "Counter", paper: "58mm", copies: 2, selector: ".refund-print-receipt" });
+  context.printRefundReceipt(true);
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0][0], "printing-refund-receipt");
+  assert.match(dialogs[0][1], /Save as PDF/);
+  assert.equal(listeners.length, 1);
+  assert.equal(listeners[0][0], "afterprint");
+});
 
 for (const [name, selector] of [["printCompletedBill", ".completed-print-receipt"], ["reprintHistoryBill", ".history-print-receipt"]]) {
   test(`${name} sends the bill to the billing printer and respects disconnect`, async () => {
@@ -133,12 +163,14 @@ const printerIcons = Object.fromEntries(["Printer", "ReceiptText", "ShieldCheck"
 const nodes = (tree) => !tree || typeof tree !== "object" ? [] : [tree, ...(tree.children || []).flatMap((child) => Array.isArray(child) ? child.flatMap(nodes) : nodes(child))];
 const label = (tree) => typeof tree === "string" ? tree : tree?.children?.map(label).join("") || "";
 
-test("billing settings offer automatic printing only for confirmed Pine Labs UPI", () => {
+test("billing settings describe automatic table settlement printing and retain the separate Pine Labs option", () => {
   const context = vm.createContext({ React, ...printerIcons, useEffect: () => {}, useRef: (value) => ({ current: value }), useState: (value) => [value, () => {}], printerChoices: [] });
   vm.runInContext(setupCode, context);
   const tree = context.PrinterConnectionSetup({ purpose: "billing", printer: { ...billing, autoPrint: true }, setPrinter: () => {}, canManage: true, notify: () => {} });
   assert.ok(label(tree).includes("Auto print after confirmed Pine Labs UPI payment"));
-  assert.equal(nodes(tree).filter((node) => node.type === "input" && node.props.type === "checkbox").length, 1);
+  assert.ok(label(tree).includes("Table bills print automatically after settlement"));
+  const cutter = nodes(tree).find((node) => node.type === "label" && label(node).includes("Automatically cut table bills"));
+  assert.equal(nodes(cutter).find((node) => node.type === "input").props.checked, true);
 });
 
 test("billing settings connect, test and disconnect independently of the shared QZ session", async () => {

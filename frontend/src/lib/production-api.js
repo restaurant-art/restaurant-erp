@@ -28,7 +28,7 @@ export async function kitchenCommand(storeId, command, data, key = crypto.random
   const result = await request(kitchenPath(storeId, "command/"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command, data, key, preview }) });
   if (!preview) {
     window.dispatchEvent(new CustomEvent("uvpro-kitchen-updated", { detail: { storeId } }));
-    if (result.effects?.length || ["product", "product_status", "repack"].includes(command)) {
+    if (result.effects?.length || ["product", "product_import", "product_status", "repack"].includes(command)) {
       await syncLocalStateKeyToCloud(`vestora-inventory-${storeId}`).catch(() => {});
     }
   }
@@ -72,7 +72,7 @@ export async function serveKitchenOrder(storeId, reference, items, source, expec
     ...(expectedPrevious ? { expected_previous: expectedPrevious } : {}) }, `serve:${source}`);
 }
 
-export async function cancelKitchenOrder(storeId, order, reason, item = null, physicallyUsed = false, plannedOrder = null) {
+export async function cancelKitchenOrder(storeId, order, reason, item = null, physicallyUsed = false, plannedOrder = null, approvalToken, voidTarget) {
   const logicalKey = `cancel:${order.id}:${item ? stockLineKey(item) : "all"}`;
   if (transport.pending(storeId, logicalKey)) return transport.resume(storeId, logicalKey);
   const workspace = await checkoutStock(storeId, order.id);
@@ -88,10 +88,10 @@ export async function cancelKitchenOrder(storeId, order, reason, item = null, ph
     const cancelTargets = targets(false);
     const usedTargets = targets(true);
     if (!Object.keys(cancelTargets).length && !Object.keys(usedTargets).length) return null;
-    return reliableKitchenCommand(storeId, "cancel", { reference: String(order.id), reason,
+    return reliableKitchenCommand(storeId, "cancel", { reference: String(order.id), reason, approvalToken, voidTarget,
       disposition: physicallyUsed ? "waste" : "no_return", cancel_targets: cancelTargets, used_targets: usedTargets }, logicalKey);
   }
-  return reliableKitchenCommand(storeId, "cancel", { reference: String(order.id), reason,
+  return reliableKitchenCommand(storeId, "cancel", { reference: String(order.id), reason, approvalToken, voidTarget,
     disposition: physicallyUsed ? "waste" : "no_return", ...(item ? { line: stockLineKey(item) } : {}),
     ...(physicallyUsed ? { used_targets: Object.fromEntries((item ? [item] : order.items).map((i) => [stockLineKey(i), String(i.qty)])) } : {}) }, logicalKey);
 }

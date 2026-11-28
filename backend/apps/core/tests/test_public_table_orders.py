@@ -20,6 +20,11 @@ class PublicTableOrderTests(TestCase):
             state_key="vestora-users",
             state_value=[{"email": self.user.email, "storeId": "STORE-A", "status": "Active"}],
         )
+        # These tests exercise order validation and optimistic concurrency in
+        # a branch whose administrator has explicitly disabled approvals.
+        # Mandatory-OTP mutation coverage lives in test_action_otp.py.
+        SharedAppState.objects.create(state_key="vestora-security-controls-STORE-A",
+            state_value={"posItemDelete": {"requireOtp": False, "recipientPhone": ""}})
         self.menu = [
             {"id": "tea", "name": "Tea", "price": 20, "tax": 5, "category": "Drinks", "status": "Active"},
             {"id": "coffee", "name": "Coffee", "price": 30, "status": "Active"},

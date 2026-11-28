@@ -7,7 +7,11 @@ import { canRecordManualAttendance, MANUAL_ATTENDANCE_PERMISSION } from "./lib/a
 import qz from "qz-tray";
 import { loadBillingPrinter, billingPrintOptions } from "./lib/billing-printer.js";
 import { isAndroidPrintingDevice, RawBtPrintDialog } from "./lib/rawbt-print-dialog.jsx";
-import { normalizeTableOrder, getTableLineKey, tableOrderTotals, createTableKotBatch, cancelTableLine, cancelTableBill, tableLineBatchLabel, tableOrderFingerprint } from "./lib/table-order-lines.js";
+import { TableOrderCancelDialog } from "./lib/table-order-cancel-dialog.jsx";
+import { TableBillDialog } from "./lib/table-bill-dialog.jsx";
+import { openBillsForTable } from "./lib/table-bill-preview.js";
+import { normalizeTableOrder, getTableLineKey, tableOrderTotals, createTableKotBatch, cancelTableLine, cancelTableBill, buildTableCancellationKot, tableLineBatchLabel, tableOrderFingerprint } from "./lib/table-order-lines.js";
+import { buildKotPrintHtml, kotPrintTitle } from "./lib/kot-printing.js";
 import { buildQzReceiptHtml, receiptDetailRows, receiptFontSize, receiptPaperWidth, receiptTaxBreakup } from "./lib/receipt-printing.js";
 import receiptPrintCss from "./lib/receipt-printing.css?raw";
 import { buildBankAccountSummaries } from "./lib/finance-bank-balances.js";
@@ -17,7 +21,11 @@ import { installNumberInputWheelGuard } from "./lib/number-input-wheel.js";
 import { nextAvailablePluNumber, normalizePluNumber } from "./lib/item-plu.js";
 import { addProductToPlu, listPluProducts, nextProductPlu } from "./lib/plu-products.js";
 import { hasProductMasterSearchQuery, searchProductMaster } from "./lib/product-master-search.js";
-import { inventoryProductStock, inventoryStockStatus } from "./lib/inventory-stock-status.js";
+import { isFiveDigitProductCode, nextProductCode, productCodeInUse } from "./lib/product-codes.js";
+import { reserveGlobalProductCode } from "./lib/global-product-codes.js";
+import { productWorkbook, productImportTemplateWorkbook, readProductWorkbook, reviewProductRows } from "./lib/product-master-excel.js";
+import "./lib/product-master-excel.css";
+import { createInventoryStockIndex, inventoryProductStock, inventoryStockStatus, inventoryStockAlert } from "./lib/inventory-stock-status.js";
 import { receiptLineAmounts } from "./lib/receipt-offers.js";
 import { defaultOrderHistoryScope, filterOrderHistory, orderHistoryTimestamp } from "./lib/pos-order-history.js";
 import { getOfflineQzSigner, removeOfflineQzSigner, saveOfflineQzSigner, signOfflineQzRequest } from "./lib/qz-offline-signing.js";
@@ -65,6 +73,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  MessageCircle,
   Menu,
   Minus,
   Moon,
@@ -117,8 +126,16 @@ import { productBatchStockFields } from "./lib/product-batch-stock.js";
 import { applyUnitStockSale, buildUnitStockRequirements, consolidateProductUnitCart, expandProductUnitCartToBase, groupProductUnitCart, normalizeProductUnits, productUnitStockConversion } from "./lib/product-units.js";
 import { filterSellableMenuItems, isProductEnabled, isProductPurchasable, isProductSellable, productUsage } from "./lib/product-availability.js";
 import "./lib/product-status.css";
-import { buildDashboardOperationalReports } from "./lib/dashboard-operational-reports.js";
-import { DashboardOperationalReports } from "./lib/dashboard-operational-reports.jsx";
+import { buildDashboardOperationalReports, isCompletedOperationalSale } from "./lib/dashboard-operational-reports.js";
+import { buildBusinessPulse, updateBusinessTargets } from "./lib/business-pulse.js";
+import { BusinessPulse } from "./lib/business-pulse.jsx";
+import { createKdsOrderFromBill, restaurantKitchenTickets } from "./lib/restaurant-kds.js";
+import { isKdsEnabled } from "./lib/kds-settings.js";
+import { KdsSettings } from "./lib/kds-settings.jsx";
+import { refundBillsForPos, refundableBillItems, selectedBillRefund, refundItemsWithReasons, refundReasonSummary } from "./lib/pos-item-refund.js";
+import { allocateReturnSources, refundPayoutMethods, remainingReturnSources } from "./lib/pos-return-payment.js";
+import { closedCounterShifts, openCounterShifts } from "./lib/counter-shift-reports.js";
+import { DashboardOperationalReports, OperationalReportDetails } from "./lib/dashboard-operational-reports.jsx";
 import { selectAutomaticOffer, selectCouponOffer } from "./lib/pos-auto-offers.js";
 import { usePromotionTime } from "./lib/use-promotion-time.js";
 import { buildCustomerRows, customerRecordKey, customerTypes, mergeCustomerEdits, normalizeCustomerStore, upsertCustomerMaster } from "./lib/crm-customers.js";
@@ -137,21 +154,26 @@ import "./lib/printer-connection.css";
 import { PosOrderedItems } from "./lib/pos-ordered-items.jsx";
 import { PosBillCustomer } from "./lib/pos-bill-customer.jsx";
 import { META_WHATSAPP_SETTINGS, WhatsAppSettings } from "./lib/whatsapp-settings";
-import { billingMobile, validBillingMobile } from "./lib/whatsapp-billing";
+import { billingMobile, receiptChoiceForCustomer, validBillingMobile, wantsWhatsAppReceipt } from "./lib/whatsapp-billing";
 import { SplitPaymentDialog } from "./lib/pos-split-payment.jsx";
 import { PaymentMethodDialog } from "./lib/pos-payment-methods.jsx";
 import { hasPineLabsBridge, collectTerminalPayments } from "./lib/pine-labs.js";
 import { pineCloudEnabled, invokePineCloud, autoPrintPineBill } from "./lib/pine-cloud.js";
+import { prepareRasterReceipt } from "./lib/rawbt-receipt.js";
+import { printerBytesToBase64 } from "./lib/escpos-raster.js";
 import { PineLabsSettings } from "./lib/pine-labs-settings.jsx";
 import { BulkRepackingWorkspace } from "./lib/bulk-repacking.jsx";
 import { GrnWorkspace } from "./lib/grn-workspace.jsx";
 import { OtpAccessSettings } from "./lib/otp-access-settings.jsx";
+import { useVoidApproval } from "./lib/use-void-approval.jsx";
+import { billVoidTarget } from "./lib/void-approval.js";
+import { holdPosDraft, posDraftBillId, resumePosDraft } from "./lib/pos-drafts.js";
 import { calculatePosRoundOff } from "./lib/pos-round-off.js";
 import { resolvePosItemMrp } from "./lib/pos-item-mrp.js";
 import { ReportsWorkspace } from "./lib/reports-workspace.jsx";
 import { SalesReportsHub, salesReportNames } from "./lib/sales-reports-hub.jsx";
 import { categorySalesRows, reportCategoryResolver, salesBillLines } from "./lib/sales-by-category.js";
-import { quoteReportCsv, spreadsheetText } from "./lib/report-columns.js";
+import { downloadReportTable } from "./lib/report-columns.js";
 import { ProductionReportsHub, productionReportNames } from "./lib/production-reports-hub.jsx";
 import { FinanceReportsHub } from "./lib/finance-reports-hub.jsx";
 import { financeReportNames } from "./lib/finance-reports.js";
@@ -188,8 +210,8 @@ import { businessStorage as localStorage, stopCloudSync } from "./lib/cloud";
 import { useBusinessState, useBusinessStorage, useCloudSyncStatus } from "./lib/use-business-state";
 import { PosTrainingButton, PosTrainingWorkspace } from "./lib/pos-training.jsx";
 import { readPracticeValue } from "./lib/pos-training.js";
-import { clearCloudStartupFailure, fetchSharedSuperAdminStores, getCloudSession, hydrateLocalStateFromCloud, reportCloudStartupFailure, signInWithCloud, cloudClient, cloudApiList, cloudApiRequest, cloudConfigured, cloudJson, cloudProfile, syncInventoryState, syncLocalStateKeyToCloud, syncLocalStateToCloud, updateCloudPassword } from "./lib/cloud";
-import { canCashierUseOpenShift, findOpenStoreShift, isEligiblePosCashier, restorePosCashierSession } from "./lib/pos-access";
+import { clearCloudStartupFailure, fetchSharedSuperAdminStores, getCloudSession, hydrateLocalStateFromCloud, reportCloudStartupFailure, signInWithCloud, cloudClient, cloudApiList, cloudApiRequest, cloudConfigured, cloudJson, cloudRequestJson, cloudProfile, syncInventoryState, syncLocalStateKeyToCloud, syncLocalStateToCloud, retryCloudSyncAfterPolicyChange, restoreRejectedPosDrafts, updateCloudPassword, saveApprovedTableOrder, saveActivePosDraft } from "./lib/cloud";
+import { canCashierUseOpenShift, findOpenStoreShift, isEligiblePosCashier, isPosShiftExpired, restorePosCashierSession } from "./lib/pos-access";
 import { PosShiftClosing } from "./lib/pos-shift-closing.jsx";
 import { buildShiftClosingDetails } from "./lib/shift-closing.js";
 import { pickQzPrinter } from "./lib/qz-printer";
@@ -228,6 +250,7 @@ const uvproLogoPath = publicAssetPath("uvpro-logo-red.png");
 
 const modules = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "business-pulse", label: "Business Overview", icon: Gauge },
   { id: "pos", label: "Restaurant POS", icon: ShoppingCart },
   { id: "supermarket-pos", label: "ERP POS", icon: Store },
   { id: "kds", label: "KDS", icon: ChefHat },
@@ -591,8 +614,8 @@ const settingsSectionConfig = {
     defaults: {},
   },
   "Backup policy": {
-    description: "Download a sanitised local recovery export. Automated AWS database snapshots and S3 protection are managed by the server infrastructure.",
-    action: "Download local export",
+    description: "Download the records available in this browser. Restoring the complete software also requires a server backup and its uploaded files.",
+    action: "Download browser export",
     fields: [],
     defaults: {},
   },
@@ -1340,20 +1363,6 @@ function columnLetter(index) {
   return label;
 }
 
-function createKdsOrderFromBill(bill) {
-  return {
-    id: bill.id.replace("BILL", "KOT"),
-    storeId: bill.storeId,
-    table: bill.orderType,
-    age: "Just now",
-    status: "New",
-    items: bill.items.map((item) => `${item.qty} ${item.name}`),
-    createdAt: bill.createdAt || new Date().toISOString(),
-    stockOrderRef: bill.stockOrderRef || "",
-    stockItems: bill.items,
-  };
-}
-
 function useOnlineStatus() {
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -1450,7 +1459,11 @@ function CloudSyncBanner() {
   // their internal record key and person name from the operator-facing banner.
   const isCrossDeviceConflict = /changed on another computer|changes are arriving from another computer/i.test(status.message || "");
   if (status.state !== "error" || isCrossDeviceConflict) return null;
-  return <div className="cloud-sync-banner cloud-sync-error" role="alert"><span>{status.message}</span><button type="button" onClick={() => { window.dispatchEvent(new Event("vestora-cloud-startup-retry")); syncLocalStateToCloud().catch(() => {}); }}>Retry now</button></div>;
+  const needsBillApproval = /WhatsApp approval (?:missing|required|expired)/i.test(status.message || "");
+  const message = needsBillApproval
+    ? "A saved bill change needs approval. Restore the saved bill to continue; the unsynced copy stays on this device. If Void bill items approval was turned off, use Retry now."
+    : status.message;
+  return <div className="cloud-sync-banner cloud-sync-error" role="alert"><span>{message}</span>{needsBillApproval && <button type="button" onClick={() => restoreRejectedPosDrafts().catch((error) => window.alert(error.message))}>Restore saved bill</button>}<button type="button" onClick={() => { window.dispatchEvent(new Event("vestora-cloud-startup-retry")); retryCloudSyncAfterPolicyChange().catch(() => {}); }}>Retry now</button></div>;
 }
 
 function AuthenticatedApp() {
@@ -1477,6 +1490,7 @@ function AuthenticatedApp() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [appInstalled, setAppInstalled] = useState(() => window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [dashboardNavOpen, setDashboardNavOpen] = useState(() => ["dashboard", "business-pulse"].includes(initialWorkspaceLocation.active || "dashboard"));
   const [adminView, setAdminView] = useState(() => initialWorkspaceLocation.adminView || "all");
   const [menuNavOpen, setMenuNavOpen] = useState(false);
   const [menuView, setMenuView] = useState(() => initialWorkspaceLocation.menuView || "items");
@@ -1501,6 +1515,8 @@ function AuthenticatedApp() {
     || (initialWorkspaceLocation.active === "finance" && initialWorkspaceLocation.financeView === "Finance Reports"));
   const [reportView, setReportView] = useState(() => reports.includes(initialWorkspaceLocation.reportView) ? "Sales reports" : initialWorkspaceLocation.reportView || "Sales reports");
   const [financeReportRequest, setFinanceReportRequest] = useState(null);
+  const [dashboardReportId, setDashboardReportId] = useState("");
+  const [reportEntryRange, setReportEntryRange] = useState(null);
   const workspaceSubpage = active === "menu" ? menuView
     : active === "crm" ? crmView
     : active === "inventory" ? inventoryView
@@ -1582,8 +1598,14 @@ function AuthenticatedApp() {
     const parsedShift = JSON.parse(saved);
     return normalizeStoreId(parsedShift.storeId || savedCashier?.storeId) === settingsStoreId ? [parsedShift] : [];
   });
-  const openShifts = sharedShifts.filter((shift) => !shift.closedAt);
-  const activeStoreShift = findOpenStoreShift(sharedShifts);
+  const [shiftClock, setShiftClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setShiftClock(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const openShifts = sharedShifts.filter((shift) => !shift.closedAt && !isPosShiftExpired(shift, shiftClock));
+  const activeStoreShift = findOpenStoreShift(sharedShifts, shiftClock);
+  const expiredStoreShifts = sharedShifts.filter((shift) => !shift.closedAt && isPosShiftExpired(shift, shiftClock));
   const currentShift = posCashier
     ? openShifts.find((shift) => String(shift.cashierId) === String(posCashier.id)) || null
     : null;
@@ -1652,6 +1674,7 @@ function AuthenticatedApp() {
   const assignedStoreId = normalizeStoreId(currentUser?.storeId);
   const activeStoreId = canManageAll ? selectedStoreId : assignedStoreId === "GLOBAL" ? selectedStoreId : assignedStoreId;
   const activeStore = stores.find((store) => store.id === activeStoreId) || emptyStoreContext;
+  const [kdsSettings] = useBusinessState(`vestora-kds-settings-${activeStore.id}`, { enabled: true });
   const [ledgerCustomerStore, setLedgerCustomerStore] = useBusinessState(`vestora-customer-details-${activeStore.id}`, []);
   const [legacyLedgerCustomers] = useBusinessState(`vestora-customer-master-${activeStore.id}`, []);
   const [legacyLedgerSettlements] = useBusinessState(`vestora-customer-credit-settlements-${activeStore.id}`, []);
@@ -1747,7 +1770,7 @@ function AuthenticatedApp() {
   const scopedSalesLedger = salesLedger.filter((bill) => String(normalizeStoreId(bill.storeId)) === String(normalizeStoreId(activeStore.id)));
   const scopedVoidLedger = voidLedger.filter((entry) => normalizeStoreId(entry.storeId) === activeStore.id);
   const scopedRefundLedger = refundLedger.filter((entry) => normalizeStoreId(entry.storeId) === activeStore.id);
-  const scopedKdsOrders = kdsOrders.filter((order) => normalizeStoreId(order.storeId) === activeStore.id);
+  const scopedKdsOrders = restaurantKitchenTickets(kdsOrders.filter((order) => normalizeStoreId(order.storeId) === activeStore.id), scopedSalesLedger);
   const scopedTableOrders = tableOrders.filter((order) => normalizeStoreId(order.storeId) === activeStore.id);
   const activeCashiers = users.filter((user) => isEligiblePosCashier(user, customRoles, activeStore.id));
   useEffect(() => {
@@ -1789,7 +1812,9 @@ function AuthenticatedApp() {
   const availableProductionReports = allowedModuleIds.includes("production")
     ? productionReportNames.filter((report) => canAccessRoleOption("production", `report:${report}`))
     : [];
-  const visibleModules = modules.filter((module) => allowedModuleIds.includes(module.id) || (module.id === "reports" && hasFinanceReportAccess));
+  const visibleModules = modules.filter((module) => allowedModuleIds.includes(module.id)
+    || (module.id === "business-pulse" && allowedModuleIds.includes("dashboard"))
+    || (module.id === "reports" && hasFinanceReportAccess));
   const activeModuleAllowed = visibleModules.some((module) => module.id === active)
     && (active !== "reports" || allowedModuleIds.includes("reports"));
   const activeModule = activeModuleAllowed ? active : visibleModules[0]?.id || "dashboard";
@@ -1834,6 +1859,8 @@ function AuthenticatedApp() {
   }
 
   function openModule(moduleId) {
+    setDashboardReportId("");
+    setReportEntryRange(null);
     if (window.matchMedia("(max-width: 760px)").matches) setSidebarOpen(false);
     setNavigationSearch("");
     const posModuleIds = ["pos", "supermarket-pos"];
@@ -1845,6 +1872,7 @@ function AuthenticatedApp() {
     if (moduleId !== "admin") setAdminMenuOpen(false);
     if (moduleId !== "menu") setMenuNavOpen(false);
     if (moduleId !== "crm") setCrmNavOpen(false);
+    if (moduleId !== "dashboard" && moduleId !== "business-pulse") setDashboardNavOpen(false);
   if (moduleId !== "inventory") {
     setInventoryNavOpen(false);
     setPurchaseNavOpen(false);
@@ -1939,7 +1967,8 @@ function AuthenticatedApp() {
     window.scrollTo(0, 0);
   }
 
-  function openReportView(view) {
+  function openReportView(view, initialRange = null) {
+    setReportEntryRange(initialRange);
     setReportView(view);
     setReportNavOpen(true);
     setReturnModule("reports");
@@ -1960,8 +1989,8 @@ function AuthenticatedApp() {
     window.scrollTo(0, 0);
   }
 
-  function openFinanceReport(report) {
-    setFinanceReportRequest({ report, requestId: crypto.randomUUID() });
+  function openFinanceReport(report, period) {
+    setFinanceReportRequest({ report, period, requestId: crypto.randomUUID() });
     setFinanceView("Finance Reports");
     setFinanceNavOpen(false);
     setReportNavOpen(true);
@@ -2040,7 +2069,14 @@ function AuthenticatedApp() {
       try {
         const profile = await cloudProfile();
         if (!isCurrent()) return;
-        loginUser = { ...loginUser, ...profile, role: roleToAuthRole(profile.role), storeId: profile.storeId || "GLOBAL" };
+        loginUser = {
+          ...loginUser,
+          ...profile,
+          // A trusted server profile may flag a Django superuser even when a
+          // legacy user_type still names a store role.
+          role: roleToAuthRole(profile.isSuperuser ? "super_admin" : profile.role),
+          storeId: profile.storeId || "GLOBAL",
+        };
         if (loginUser.role !== "super_admin" && loginUser.subscriptionExpired) {
           setCurrentUser(loginUser);
           window.vestoraCloudStateReady = true;
@@ -2519,9 +2555,10 @@ function AuthenticatedApp() {
     const cloudSave = cloudConfigured && currentUser && cloudStateReady
       ? syncLocalStateKeyToCloud("vestora-sales-ledger")
       : Promise.resolve();
-    if (!savedBill.tableOrderId && savedBill.salesChannel !== "Supermarket POS") {
-      const kdsOrder = createKdsOrderFromBill(savedBill);
-      setKdsOrders((current) => current.some((entry) => entry.billId === savedBill.id || entry.stockOrderRef === savedBill.id) ? current : [kdsOrder, ...current]);
+    const kdsOrder = savedBill.tableOrderId ? null : createKdsOrderFromBill(savedBill);
+    if (kdsOrder) {
+      setKdsOrders((current) => current.some((entry) => entry.storeId === savedBill.storeId &&
+        (entry.id === kdsOrder.id || entry.billId === savedBill.id || entry.stockOrderRef === savedBill.id)) ? current : [kdsOrder, ...current]);
       if (kotPrinter.enabled && kotPrinter.status === "Connected" && kotPrinter.autoPrint) {
         if (kotPrinter.type === "QZ Tray") {
           printKotWithQz({
@@ -2548,7 +2585,7 @@ function AuthenticatedApp() {
     return previous;
   }
 
-  async function saveTableOrder(order) {
+  async function saveTableOrder(order, approvalToken) {
     const previous = assertTableOrderCurrent(order);
     const { expectedFingerprint, ...draft } = order;
     let savedOrder = normalizeTableOrder({ ...draft, ...tableOrderTotals(order.items || []), storeId: activeStore.id, storeName: activeStore.name, branch: activeStore.branch, revision: Number(previous?.revision || 0) + 1, updatedAt: new Date().toISOString() });
@@ -2559,7 +2596,7 @@ function AuthenticatedApp() {
       try {
         const row = await cloudApiRequest(`public-orders/${encodeURIComponent(savedOrder.id)}`, {
           method: "PATCH",
-          body: JSON.stringify({ status: savedOrder.status === "QR order received" || savedOrder.status === "Taking order" ? "New" : savedOrder.status, items: savedOrder.items, guestCount: savedOrder.guestCount, customerNote: savedOrder.customerNote || "", expectedUpdatedAt: order.publicUpdatedAt || undefined }),
+          body: JSON.stringify({ status: savedOrder.status === "QR order received" || savedOrder.status === "Taking order" ? "New" : savedOrder.status, items: savedOrder.items, guestCount: savedOrder.guestCount, customerNote: savedOrder.customerNote || "", expectedUpdatedAt: order.publicUpdatedAt || undefined, approvalToken }),
         });
         savedOrder = normalizeTableOrder({ ...savedOrder, items: row.items, itemCount: row.item_count, subtotal: Number(row.subtotal), publicUpdatedAt: row.updated_at });
       } finally {
@@ -2568,7 +2605,13 @@ function AuthenticatedApp() {
     }
     const current = tableOrdersRef.current;
     const exists = current.some((entry) => String(entry.id) === String(savedOrder.id));
-    const nextOrders = exists ? current.map((entry) => String(entry.id) === String(savedOrder.id) ? savedOrder : entry) : [savedOrder, ...current];
+    let nextOrders = exists ? current.map((entry) => String(entry.id) === String(savedOrder.id) ? savedOrder : entry) : [savedOrder, ...current];
+    // Cancellation is acknowledged online before the visible bill or KOT is
+    // changed. A QR bill has already consumed its approval in the PATCH above;
+    // its shared mirror is checked against that authoritative PublicOrder.
+    if (approvalToken && cloudConfigured && currentUser) {
+      nextOrders = await saveApprovedTableOrder(savedOrder, approvalToken);
+    }
     tableOrdersRef.current = nextOrders;
     setTableOrders(nextOrders);
     localStorage.setItem("vestora-table-orders", JSON.stringify(nextOrders));
@@ -2641,6 +2684,30 @@ function AuthenticatedApp() {
     notify(`${order.orderNumber} / ${order.tableName} paid`);
   }
 
+  function authenticateTableCashier(cashier) {
+    if (!canCashierUseOpenShift(cashier, activeStoreShift)) {
+      notify(`${activeStoreShift.cashierName || "Another cashier"} must close the active shift first`);
+      return false;
+    }
+    setPosCashier(cashier);
+    localStorage.setItem("vestora-pos-cashier", JSON.stringify(cashier));
+    return true;
+  }
+
+  async function prepareTableCheckout(order) {
+    if (!allowedModuleIds.includes("pos") || !currentShift) throw new Error("Sign in as a cashier and open a shift before settling this bill.");
+    const current = assertTableOrderCurrent({ ...order, expectedFingerprint: tableOrderFingerprint(order) });
+    if (!current || String(current.storeId) !== String(activeStore.id)) throw new Error("This table bill is no longer available in this branch. Close and reopen the bill.");
+    // Reception already performs this step. Direct table checkout uses the
+    // same stock reference and service key so retries cannot consume twice.
+    if (order.status !== "Ready for billing") {
+      const stockItems = tableStockItems(order);
+      await confirmKitchenOrder(activeStore.id, { ...order, items: stockItems });
+      await serveKitchenOrder(activeStore.id, String(order.id), stockItems, `table-service:${order.id}`);
+      assertTableOrderCurrent({ ...order, expectedFingerprint: tableOrderFingerprint(order) });
+    }
+  }
+
   function recordVoidItem(item, billingType) {
     const voidEntry = {
       id: `VOID-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
@@ -2687,11 +2754,11 @@ function AuthenticatedApp() {
     setVoidLedger((current) => [voidEntry, ...current]);
   }
 
-  async function cancelTableOrder(order, reason, physicallyUsed = false) {
-    assertTableOrderCurrent({ ...order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
+  async function cancelTableOrder(order, reason, physicallyUsed = false, approvalToken) {
+    const previous = assertTableOrderCurrent({ ...order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
     const planned = cancelTableBill(order, { reason, physicallyUsed, cancelledAt: new Date().toISOString(), actor: currentUser?.name || "Staff" });
-    await cancelKitchenOrder(activeStore.id, order, reason, null, physicallyUsed, planned.order);
-    const cancelled = await saveTableOrder({ ...planned.order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
+    await cancelKitchenOrder(activeStore.id, order, reason, null, physicallyUsed, planned.order, approvalToken, billVoidTarget(previous || order, planned.order));
+    const cancelled = await saveTableOrder({ ...planned.order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) }, approvalToken);
     reconcileTableAvailability(cancelled);
     recordTableCancellation({ order, reason, type: "order" });
     setKdsOrders((current) => {
@@ -2702,11 +2769,11 @@ function AuthenticatedApp() {
     return cancelled;
   }
 
-  async function cancelTableOrderItem(order, item, reason, quantity = item.qty, physicallyUsed = false) {
-    assertTableOrderCurrent({ ...order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
+  async function cancelTableOrderItem(order, item, reason, quantity = item.qty, physicallyUsed = false, approvalToken) {
+    const previous = assertTableOrderCurrent({ ...order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
     const planned = cancelTableLine(order, getTableLineKey(item), { qty: Number(quantity), reason, physicallyUsed, cancelledAt: new Date().toISOString(), actor: currentUser?.name || "Staff" });
-    if (planned.kitchenItem) await cancelKitchenOrder(activeStore.id, order, reason, item, physicallyUsed, planned.order);
-    const updated = await saveTableOrder({ ...planned.order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) });
+    if (planned.kitchenItem) await cancelKitchenOrder(activeStore.id, order, reason, item, physicallyUsed, planned.order, approvalToken, billVoidTarget(previous || order, planned.order));
+    const updated = await saveTableOrder({ ...planned.order, expectedFingerprint: order.expectedFingerprint || tableOrderFingerprint(order) }, approvalToken);
     if (updated.status === "Cancelled") reconcileTableAvailability(updated);
     recordTableCancellation({ order, item: planned.cancelledItem, reason, type: "item" });
     if (planned.kitchenItem) {
@@ -2736,19 +2803,58 @@ function AuthenticatedApp() {
     return updated;
   }
 
-  function recordRefund(refund) {
+  async function recordRefund(refund) {
+    const createdAt = new Date().toISOString();
+    const day = createdAt.slice(0, 10).replaceAll("-", "");
+    const branch = String(activeStore.id || "STORE").replace(/[^A-Za-z0-9]/g, "").slice(-8).toUpperCase() || "STORE";
+    const existingNumbers = refundLedger.filter((entry) => normalizeStoreId(entry.storeId) === normalizeStoreId(activeStore.id)
+      && String(entry.receiptNumber || "").startsWith(`RF-${branch}-${day}-`)).map((entry) => Number(String(entry.receiptNumber).split("-").at(-1)) || 0);
+    const receiptNumber = `RF-${branch}-${day}-${String(Math.max(0, ...existingNumbers) + 1).padStart(4, "0")}`;
     const refundEntry = {
       id: `REF-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+      receiptNumber,
       storeId: activeStore.id,
       storeName: activeStore.name,
       branch: activeStore.branch,
       shiftId: currentShift?.id || "",
       ...refund,
       amount: Number(refund.amount || 0),
-      createdAt: new Date().toISOString(),
+      createdAt,
     };
-    setRefundLedger((current) => [refundEntry, ...current]);
-    notify(`Refund saved for ${refund.billId}`);
+    const nextLedger = [refundEntry, ...refundLedger];
+    setRefundLedger(nextLedger);
+    localStorage.setItem("vestora-refund-ledger", JSON.stringify(nextLedger));
+    if (cloudConfigured && currentUser && cloudStateReady && refundEntry.status !== "Simulated return") {
+      try { await syncLocalStateKeyToCloud("vestora-refund-ledger"); }
+      catch {
+        const pendingLedger = nextLedger.map((entry) => entry.id === refundEntry.id ? { ...entry, status: "Cloud sync pending" } : entry);
+        setRefundLedger(pendingLedger);
+        localStorage.setItem("vestora-refund-ledger", JSON.stringify(pendingLedger));
+        notify("Refund saved on this device but not yet confirmed by cloud. No successful receipt was issued; retry sync before reprinting.", 9000);
+        return false;
+      }
+    }
+    notify(`${refund.returnType === "Wallet" ? "Wallet credit" : refund.returnType || "Refund"} saved for ${refund.orderNumber || refund.billId}`);
+    return refundEntry;
+  }
+
+  async function updateRefund(refundId, patch) {
+    const existing = refundLedger.find((entry) => String(entry.id) === String(refundId));
+    if (!existing) return false;
+    const updated = { ...existing, ...patch };
+    const nextLedger = refundLedger.map((entry) => String(entry.id) === String(refundId) ? updated : entry);
+    setRefundLedger(nextLedger);
+    localStorage.setItem("vestora-refund-ledger", JSON.stringify(nextLedger));
+    if (cloudConfigured && currentUser && cloudStateReady && updated.status !== "Simulated return") {
+      try { await syncLocalStateKeyToCloud("vestora-refund-ledger"); }
+      catch {
+        const rollback = refundLedger.map((entry) => String(entry.id) === String(refundId) ? existing : entry);
+        setRefundLedger(rollback);
+        localStorage.setItem("vestora-refund-ledger", JSON.stringify(rollback));
+        return false;
+      }
+    }
+    return updated;
   }
 
   if (!currentUser) {
@@ -2802,7 +2908,16 @@ function AuthenticatedApp() {
         if (module === "offers") setOffersView("All offers");
         openModule(module);
       }} />,
-    dashboard: <Dashboard notify={notify} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} kdsOrders={scopedKdsOrders} comparisonStores={comparisonStores} comparisonSalesLedger={comparisonSalesLedger} storeId={activeStore.id} onNavigate={(module, view) => {
+    dashboard: <Dashboard key={activeStore.id} notify={notify} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} kdsOrders={scopedKdsOrders} comparisonStores={comparisonStores} comparisonSalesLedger={comparisonSalesLedger} storeId={activeStore.id}
+      lastShiftClose={lastShiftClose} reportId={dashboardReportId} onSelectReport={setDashboardReportId}
+      canRead={(module, view) => {
+        if (!allowedModuleIds.includes(module)) return false;
+        if (module === "inventory" && ["low-stock", "negative-stock", "stock"].includes(view)) {
+          return canAccessRoleOption(module, "stock-count") || canAccessRoleOption(module, "create");
+        }
+        return !view || canAccessRoleOption(module, view);
+      }}
+      onNavigate={(module, view, initialRange) => {
       if (module === "inventory" && view === "low-stock") return openInventoryView(canManage && canAccessRoleOption("inventory", "create") ? "create" : "stock", false, "Low stock");
       if (module === "inventory" && view === "negative-stock") return openInventoryView(canManage && canAccessRoleOption("inventory", "create") ? "create" : "stock", false, "Negative stock");
       if (module === "inventory" && view) return openInventoryView(view);
@@ -2810,13 +2925,18 @@ function AuthenticatedApp() {
         setFinanceView(view);
         return openModule("finance");
       }
-      if (module === "reports" && view) return openReportView(view);
+      if (module === "reports" && view) return openReportView(view, initialRange);
       if (module === "offers" && view) {
         setOffersView(view);
         return openModule("offers");
       }
       return openModule(module);
     }} onOpenIntelligence={allowedModuleIds.includes("intelligence") ? () => openModule("intelligence") : undefined} />,
+    "business-pulse": <BusinessPulseScreen key={activeStore.id} store={activeStore} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger}
+      canViewFinance={allowedModuleIds.includes("finance")} canViewInventory={allowedModuleIds.includes("inventory")}
+      canManageTargets={canManage} onOpenFinanceReport={openFinanceReport}
+      onOpenFinance={() => { setFinanceView("Bank Accounts"); openModule("finance"); }}
+      onOpenInventory={() => openInventoryView("stock", false, "Stock alerts")} />,
     pos: !posCashier
       ? <CashierLogin cashiers={activeCashiers} activeStore={activeStore} stores={stores} currentShift={activeStoreShift} onAuthenticated={(cashier) => {
         if (!canCashierUseOpenShift(cashier, activeStoreShift)) {
@@ -2833,8 +2953,8 @@ function AuthenticatedApp() {
         return true;
       }} onExit={exitPOS} onLogout={handleLogout} onCreateCashier={() => openAdminView("create")} />
       : currentShift
-        ? <POS cart={cart} setCart={setCart} items={productItems} storeId={activeStore.id} foodStock={foodStock} onFoodStockChange={updateFoodStock} orderType={orderType} setOrderType={setOrderType} online={online} notify={notify} billTemplate={billTemplate} billingPrinter={billingPrinter} onSale={recordSale} onVoidItem={recordVoidItem} onExit={exitPOS} onLogout={handleLogout} currentShift={currentShift} onCloseShift={closeShift} shiftBills={scopedSalesLedger.filter((bill) => bill.shiftId === currentShift.id)} shiftRefunds={scopedRefundLedger.filter((refund) => refund.shiftId ===currentShift.id)} refundLedger={scopedRefundLedger} onRefund={recordRefund} orderHistory={scopedSalesLedger} currentUser={posCashier} pendingTableOrders={scopedTableOrders.filter((order) => order.status === "Ready for billing")} onTableOrderPaid={completeTableOrder} onTableOrderCancel={cancelTableOrder} onTableItemCancel={cancelTableOrderItem} />
-        : <ShiftOpening online={online} onOpenShift={openShift} onExit={exitPOS} onLogout={handleLogout} cashier={posCashier} />,
+        ? <POS cart={cart} setCart={setCart} items={productItems} storeId={activeStore.id} foodStock={foodStock} onFoodStockChange={updateFoodStock} orderType={orderType} setOrderType={setOrderType} online={online} notify={notify} billTemplate={billTemplate} billingPrinter={billingPrinter} onSale={recordSale} onVoidItem={recordVoidItem} onExit={exitPOS} onLogout={handleLogout} currentShift={currentShift} onCloseShift={closeShift} shiftBills={scopedSalesLedger.filter((bill) => bill.shiftId === currentShift.id)} shiftRefunds={scopedRefundLedger.filter((refund) => refund.shiftId ===currentShift.id)} refundLedger={scopedRefundLedger} onRefund={recordRefund} onRefundUpdate={updateRefund} orderHistory={scopedSalesLedger} currentUser={posCashier} pendingTableOrders={scopedTableOrders.filter((order) => order.status === "Ready for billing")} onTableOrderPaid={completeTableOrder} onTableOrderCancel={cancelTableOrder} onTableItemCancel={cancelTableOrderItem} />
+        : <ShiftOpening online={online} onOpenShift={openShift} onExit={exitPOS} onLogout={handleLogout} cashier={posCashier} expiredShift={expiredStoreShifts[0]} />,
     "supermarket-pos": !posCashier
       ? <CashierLogin cashierLabel="ERP POS" cashiers={activeCashiers} activeStore={activeStore} stores={stores} currentShift={activeStoreShift} onAuthenticated={(cashier) => {
         if (!canCashierUseOpenShift(cashier, activeStoreShift)) {
@@ -2851,10 +2971,11 @@ function AuthenticatedApp() {
         return true;
       }} onExit={exitPOS} onLogout={handleLogout} onCreateCashier={() => openAdminView("create")} />
       : currentShift
-        ? <POS mode="supermarket" cart={supermarketCart} setCart={setSupermarketCart} items={productItems} storeId={activeStore.id} foodStock={foodStock} onFoodStockChange={updateFoodStock} orderType="Retail" setOrderType={() => {}} online={online} notify={notify} billTemplate={billTemplate} billingPrinter={billingPrinter} onSale={recordSale} onVoidItem={recordVoidItem} onExit={exitPOS} onLogout={handleLogout} currentShift={currentShift} onCloseShift={closeShift} shiftBills={scopedSalesLedger.filter((bill) => bill.shiftId === currentShift.id)} shiftRefunds={scopedRefundLedger.filter((refund) => refund.shiftId === currentShift.id)} refundLedger={scopedRefundLedger} onRefund={recordRefund} orderHistory={scopedSalesLedger} currentUser={posCashier} />
-        : <ShiftOpening online={online} onOpenShift={openShift} onExit={exitPOS} onLogout={handleLogout} cashier={posCashier} />,
-    kds: <KDS storeId={activeStore.id} notify={notify} orders={scopedKdsOrders} setOrders={setKdsOrders} kotPrinter={kotPrinter} />,
-    tables: <Tables key={activeStore.id} storeId={activeStore.id} notify={notify} canManageAll={canManage} items={productItems} currentUser={currentUser} tableOrders={scopedTableOrders} onSaveOrder={saveTableOrder} onSendKot={sendTableKot} onSendReception={sendTableToReception} onCancelOrder={cancelTableOrder} onCancelItem={cancelTableOrderItem} kotPrinter={kotPrinter} cloudStateReady={cloudStateReady} />,
+        ? <POS mode="supermarket" cart={supermarketCart} setCart={setSupermarketCart} items={productItems} storeId={activeStore.id} foodStock={foodStock} onFoodStockChange={updateFoodStock} orderType="Retail" setOrderType={() => {}} online={online} notify={notify} billTemplate={billTemplate} billingPrinter={billingPrinter} onSale={recordSale} onVoidItem={recordVoidItem} onExit={exitPOS} onLogout={handleLogout} currentShift={currentShift} onCloseShift={closeShift} shiftBills={scopedSalesLedger.filter((bill) => bill.shiftId === currentShift.id)} shiftRefunds={scopedRefundLedger.filter((refund) => refund.shiftId === currentShift.id)} refundLedger={scopedRefundLedger} onRefund={recordRefund} onRefundUpdate={updateRefund} orderHistory={scopedSalesLedger} currentUser={posCashier} />
+        : <ShiftOpening online={online} onOpenShift={openShift} onExit={exitPOS} onLogout={handleLogout} cashier={posCashier} expiredShift={expiredStoreShifts[0]} />,
+    kds: <KDS storeId={activeStore.id} notify={notify} orders={scopedKdsOrders} setOrders={setKdsOrders} kotPrinter={kotPrinter} enabled={isKdsEnabled(kdsSettings)} />,
+    tables: <Tables key={activeStore.id} storeId={activeStore.id} notify={notify} canManageAll={canManage} items={productItems} currentUser={currentUser} tableOrders={scopedTableOrders} onSaveOrder={saveTableOrder} onSendKot={sendTableKot} onSendReception={sendTableToReception} onCancelOrder={cancelTableOrder} onCancelItem={cancelTableOrderItem} kotPrinter={kotPrinter} billTemplate={billTemplate} billingPrinter={billingPrinter} cloudStateReady={cloudStateReady}
+      checkoutContext={allowedModuleIds.includes("pos") ? { activeStore, cashiers: activeCashiers, cashier: posCashier, currentShift, activeStoreShift, expiredShift: expiredStoreShifts[0], onAuthenticated: authenticateTableCashier, onOpenShift: openShift, onCreateCashier: () => openAdminView("create"), items: productItems, foodStock, onFoodStockChange: updateFoodStock, online, notify, billTemplate, billingPrinter, onSale: recordSale, orderHistory: scopedSalesLedger, refundLedger: scopedRefundLedger, pendingTableOrders: scopedTableOrders.filter((order) => !["Paid", "Cancelled"].includes(order.status)), onTableOrderPaid: completeTableOrder, prepare: prepareTableCheckout } : null} />,
     menu: <MenuManagement key={activeStore.id} storeId={activeStore.id} notify={notify} canManageAll={canManage} productItems={productItems} setProductItems={setProductItems} activeView={menuView} editingItemId={menuItemEditId} onNavigate={openMenuView} />,
     inventory: <BarcodeProvider key={activeStore.id} storeId={activeStore.id} catalog={barcodeCatalogAccess} purchase={barcodePurchaseAccess} notify={notify}>
       {inventoryView === "barcodes" ? <BarcodeWorkspace /> : inventoryView === "wastage"
@@ -2863,6 +2984,7 @@ function AuthenticatedApp() {
       ? <InventoryStockCount key={`${activeStore.id}-inventory-stock-count`} storeId={activeStore.id} notify={notify} cloudStateReady={cloudStateReady} />
       : <Inventory key={activeStore.id} storeId={activeStore.id} store={activeStore} notify={notify} canManageAll={canManage} cloudStateReady={cloudStateReady} activeView={inventoryView} createProductRequest={inventoryCreateProductRequest} filterRequest={inventoryFilterRequest} onViewChange={openInventoryView} />}</BarcodeProvider>,
     production: <ProductionWorkspace key={activeStore.id} storeId={activeStore.id} salesLedger={scopedSalesLedger} notify={notify} activeView={productionView}
+      onOpenKitchen={(storeId) => { const store = stores.find((entry) => String(entry.id) === String(storeId)); if (store) { enterStore(store); setActive("production"); setProductionView("Recipes"); } }}
       activeReport={productionReportView} onReportChange={openProductionReport} availableReports={availableProductionReports}
       onViewChange={(view) => setProductionView(({ Production: "Planning", Stock: "Food Stock" })[view] || view)} />,
     "item-stock": <ProductionWorkspace key={activeStore.id} storeId={activeStore.id} notify={notify} activeView="Stock" />,
@@ -2874,7 +2996,9 @@ function AuthenticatedApp() {
         ? <FlyerDesign key={activeStore.id} storeId={activeStore.id} brand={activeStore.name} canManage={canManage} notify={notify} />
         : <PromotionsWorkspace key={activeStore.id} storeId={activeStore.id} productItems={productItems} notify={notify} canManage={canManage} initialOffers={localOfferCatalog} canAccessOption={(option) => canAccessRoleOption("offers", option)} />,
   finance: <Finance notify={notify} canManageAll={canManage} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} storeId={activeStore.id} view={financeView} reportRequest={financeReportRequest} />,
-    reports: <Reports notify={notify} storeId={activeStore.id} salesLedger={scopedSalesLedger} voidLedger={scopedVoidLedger} refundLedger={scopedRefundLedger} lastShiftClose={lastShiftClose} reportMenu={productItems} comparisonStores={comparisonStores} comparisonSalesLedger={comparisonSalesLedger} activeView={reportView} onReportChange={setReportView} availableReports={reports.filter((name) => canAccessRoleOption("reports", name))} availableFinanceReports={hasFinanceReportAccess ? financeReportNames : []} availableProductionReports={availableProductionReports} onOpenFinanceReport={openFinanceReport} onOpenProductionReport={openProductionReport} />,
+    reports: <Reports notify={notify} storeId={activeStore.id} salesLedger={scopedSalesLedger} voidLedger={scopedVoidLedger} refundLedger={scopedRefundLedger} lastShiftClose={lastShiftClose} reportMenu={productItems} comparisonStores={comparisonStores} comparisonSalesLedger={comparisonSalesLedger} activeView={reportView} initialRange={reportEntryRange}
+      onBackToDashboard={reportEntryRange ? () => openModule("dashboard") : undefined} onReportChange={(name) => { setReportEntryRange(null); setReportView(name); }}
+      availableReports={reports.filter((name) => canAccessRoleOption("reports", name))} availableFinanceReports={hasFinanceReportAccess ? financeReportNames : []} availableProductionReports={availableProductionReports} onOpenFinanceReport={openFinanceReport} onOpenProductionReport={openProductionReport} />,
     mis: <MISReports salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} notify={notify} />,
     admin: <Admin notify={notify} users={users} setUsers={setUsers} currentUser={currentUser} canManageAll={canManageAll} canManageStore={canManage} stores={stores} activeStore={activeStore} activeView={adminView} onViewChange={openAdminView} customRoles={customRoles} setCustomRoles={setCustomRoles} />,
     settings: <SettingsView notify={notify} billTemplate={billTemplate} setBillTemplate={setBillTemplate} kotPrinter={kotPrinter} setKotPrinter={setKotPrinter} billingPrinter={billingPrinter} setBillingPrinter={setBillingPrinter} canManage={canManage} canManageAll={canManageAll} activeStore={activeStore} setStores={setStores} menuItems={productItems} themeConfig={{ ...themeConfig, mode: dark ? "Dark" : "Light" }} setThemeConfig={setThemeConfig} setDark={setDark} displayScale={displayScale} setDisplayScale={(value) => setThemeConfig((current) => ({ ...current, displayScale: value }))} canManageMeta={canManageMeta} selectedSetting={selectedSetting} setSelectedSetting={setSelectedSetting} />,
@@ -2915,8 +3039,21 @@ function AuthenticatedApp() {
           <span className="navigation-label">Workspace</span>
         </div>}
         <nav aria-label="Main navigation">
-          {visibleModules.filter((item) => !sidebarOpen || `${item.label} ${item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase())).map((item) => {
+          {visibleModules.filter((item) => item.id !== "business-pulse" && (!sidebarOpen || `${item.label} ${item.id === "dashboard" ? "Business Overview" : item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase()))).map((item) => {
             const Icon = item.icon;
+            if (item.id === "dashboard") {
+              const expanded = sidebarOpen && (dashboardNavOpen || Boolean(navigationSearch.trim()));
+              return <div className="sidebar-admin-group" key={item.id}>
+                <button className={["dashboard", "business-pulse"].includes(activeModule) ? "nav active" : "nav"} title="Dashboard" aria-expanded={expanded} onClick={() => {
+                  if (activeModule !== "dashboard") openModule("dashboard");
+                  setDashboardNavOpen((open) => activeModule !== "dashboard" || !open);
+                }}><Icon size={18} />{sidebarOpen && <><span>Dashboard</span><ChevronDown size={16} className={expanded ? "sidebar-chevron open" : "sidebar-chevron"} /></>}</button>
+                {expanded && <div className="sidebar-subnav">
+                  <button type="button" className={activeModule === "dashboard" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => { setDashboardNavOpen(true); openModule("dashboard"); }}><LayoutDashboard size={15} /> Operational reports</button>
+                  <button type="button" className={activeModule === "business-pulse" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => { setDashboardNavOpen(true); openModule("business-pulse"); }}><Gauge size={15} /> Business Overview</button>
+                </div>}
+              </div>;
+            }
             if (item.id === "crm") {
               const crmActive = activeModule === "crm";
               return (
@@ -2981,7 +3118,7 @@ function AuthenticatedApp() {
                       {(barcodeCatalogAccess || barcodePurchaseAccess) && <button className={inventoryView === "barcodes" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("barcodes")}><Printer size={15} /> Barcode Printing</button>}
                       {canManage && canAccessRoleOption("inventory", "variants") && <button className={inventoryView === "variants" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("variants")}><PackageSearch size={15} /> Batches</button>}
                       {canManage && canAccessRoleOption("inventory", "repacking") && <button className={inventoryView === "repacking" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("repacking")}><Scale size={15} /> Bulk Repacking</button>}
-                      {canAccessRoleOption("inventory", "stock-count") && <button className={inventoryView === "stock-count" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("stock-count")}><ClipboardCheck size={15} /> Inventory items</button>}
+                      {canAccessRoleOption("inventory", "stock-count") && <button className={inventoryView === "stock-count" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("stock-count")}><ClipboardCheck size={15} /> Stock Taking</button>}
                       {canAccessRoleOption("inventory", "wastage") && <button className={inventoryView === "wastage" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("wastage")}><Trash2 size={15} /> Wastage entries</button>}
                       {canManage && canAccessRoleOption("inventory", "category-setup") && <button className={["category-setup", "tax-setup", "brand-setup"].includes(inventoryView) ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("category-setup")}><Boxes size={15} /> Categories &amp; masters</button>}
                     </div>}
@@ -3111,7 +3248,7 @@ function AuthenticatedApp() {
               </button>
             );
           })}
-          {sidebarOpen && navigationSearch && !visibleModules.some((item) => `${item.label} ${item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase())) && <p className="navigation-empty">No modules found. Try another name.</p>}
+          {sidebarOpen && navigationSearch && !visibleModules.some((item) => `${item.label} ${item.id === "dashboard" ? "Business Overview" : item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase())) && <p className="navigation-empty">No modules found. Try another name.</p>}
           <button className="nav sidebar-logout" onClick={handleLogout} title="Logout">
             <LogOut size={18} />
             {sidebarOpen && <span>Logout</span>}
@@ -3132,7 +3269,7 @@ function AuthenticatedApp() {
             </button>
             <div>
               <p>{storeLabel(activeStore)}</p>
-        <h1>{activeModule === "inventory" && inventoryView === "vendor-settlements" ? "Purchase - Vendor settlements" : activeModule === "inventory" && inventoryView === "purchase-order" ? "Purchase - Purchase order" : activeModule === "attendance" ? `Attendance - ${attendanceView}` : activeModule === "offers" ? `Marketing - ${["Poster Design", "Flyer Design"].includes(offersView) ? offersView : "Offers & Promotions"}` : activeModule === "finance" ? `Finance - ${financeView}` : activeModule === "crm" ? `CRM - ${crmView === "credit-customers" ? "Credit & wallet" : crmView === "loyalty-points" ? "Loyalty points" : "Customers"}` : activeModule === "inventory" ? `Inventory - ${inventoryView === "stock" ? "Stock details" : inventoryView === "barcodes" ? "Barcode Printing" : inventoryView === "plu" ? "PLU Products" : inventoryView === "variants" ? "Batches" : inventoryView === "repacking" ? "Bulk Repacking" : inventoryView === "stock-count" ? "Inventory items" : inventoryView === "wastage" ? "Wastage entries" : inventoryView === "create" ? "Product Master" : inventoryView === "category-setup" ? "Category setup" : inventoryView === "tax-setup" ? "HSN & GST setup" : inventoryView === "brand-setup" ? "Brand & manufacturer" : inventoryView === "vendors" ? "Vendor creation" : inventoryView === "purchase-return" ? "Purchase Return" : "Purchase entry"}` : modules.find((item) => item.id === activeModule)?.label}</h1>
+        <h1>{activeModule === "inventory" && inventoryView === "vendor-settlements" ? "Purchase - Vendor settlements" : activeModule === "inventory" && inventoryView === "purchase-order" ? "Purchase - Purchase order" : activeModule === "attendance" ? `Attendance - ${attendanceView}` : activeModule === "offers" ? `Marketing - ${["Poster Design", "Flyer Design"].includes(offersView) ? offersView : "Offers & Promotions"}` : activeModule === "finance" ? `Finance - ${financeView}` : activeModule === "crm" ? `CRM - ${crmView === "credit-customers" ? "Credit & wallet" : crmView === "loyalty-points" ? "Loyalty points" : "Customers"}` : activeModule === "inventory" ? `Inventory - ${inventoryView === "stock" ? "Stock details" : inventoryView === "barcodes" ? "Barcode Printing" : inventoryView === "plu" ? "PLU Products" : inventoryView === "variants" ? "Batches" : inventoryView === "repacking" ? "Bulk Repacking" : inventoryView === "stock-count" ? "Stock Taking" : inventoryView === "wastage" ? "Wastage entries" : inventoryView === "create" ? "Product Master" : inventoryView === "category-setup" ? "Category setup" : inventoryView === "tax-setup" ? "HSN & GST setup" : inventoryView === "brand-setup" ? "Brand & manufacturer" : inventoryView === "vendors" ? "Vendor creation" : inventoryView === "purchase-return" ? "Purchase Return" : "Purchase entry"}` : modules.find((item) => item.id === activeModule)?.label}</h1>
             </div>
           </div>
           <div className="topbar-actions">
@@ -4016,10 +4153,42 @@ function ExcelReportSheet({ title, range, columns, rows, columnTotals = {} }) {
   );
 }
 
-function Dashboard({ notify, salesLedger, refundLedger = [], kdsOrders, comparisonStores = [], comparisonSalesLedger = [], storeId, onNavigate, onOpenIntelligence }) {
+function BusinessPulseScreen({ store, salesLedger, refundLedger, canViewFinance, canViewInventory, canManageTargets, onOpenFinance, onOpenFinanceReport, onOpenInventory }) {
+  const storeId = store.id;
+  const [inventory] = useBusinessState(`vestora-inventory-${storeId}`, () => stripUntouchedDefaultRecords(
+    loadStoredArray(`vestora-inventory-${storeId}`), defaultInventoryItems, ["updatedAt"]));
+  const [inventoryTransactions] = useBusinessState(`vestora-inventory-transactions-${storeId}`, () => loadStoredArray(`vestora-inventory-transactions-${storeId}`));
+  const [targets, setTargets] = useBusinessState(`vestora-business-targets-${storeId}`, { months: {}, financialYears: {} });
+  const saveTargets = (values) => setTargets((current) => updateBusinessTargets(current, values));
+  if (canViewFinance) return <BusinessPulseWithFinance store={store} salesLedger={salesLedger} refundLedger={refundLedger}
+    inventory={inventory} inventoryTransactions={inventoryTransactions} targets={targets}
+    canManageTargets={canManageTargets} onSaveTargets={saveTargets}
+    canViewInventory={canViewInventory} onOpenFinance={onOpenFinance} onOpenFinanceReport={onOpenFinanceReport} onOpenInventory={onOpenInventory} />;
+  return <BusinessPulse summary={buildBusinessPulse({ sales: salesLedger, refunds: refundLedger, inventory, inventoryTransactions, targets })}
+    branchLabel={store.branch || store.name} canViewInventory={canViewInventory} onOpenInventory={onOpenInventory}
+    canManageTargets={canManageTargets} onSaveTargets={saveTargets} />;
+}
+
+function BusinessPulseWithFinance({ store, salesLedger, refundLedger, inventory, inventoryTransactions, targets, canManageTargets, onSaveTargets, canViewInventory, onOpenFinance, onOpenFinanceReport, onOpenInventory }) {
+  const storeId = store.id;
+  const [banks] = useBusinessState(`vestora-finance-bank-accounts-${storeId}`, () => loadStoredArray(`vestora-finance-bank-accounts-${storeId}`));
+  const [receipts] = useBusinessState(`vestora-finance-receipts-${storeId}`, () => loadStoredArray(`vestora-finance-receipts-${storeId}`));
+  const [expenses] = useBusinessState(`vestora-finance-expenses-${storeId}`, () => loadStoredArray(`vestora-finance-expenses-${storeId}`));
+  const [vendorPayments] = useBusinessState(`vestora-finance-vendor-payments-${storeId}`, () => loadStoredArray(`vestora-finance-vendor-payments-${storeId}`));
+  const [journals] = useBusinessState(`vestora-finance-journals-${storeId}`, () => loadStoredArray(`vestora-finance-journals-${storeId}`));
+  const summary = buildBusinessPulse({
+    sales: salesLedger, refunds: refundLedger, inventory, inventoryTransactions, targets,
+    banks, receipts, expenses, vendorPayments, journals,
+  });
+  return <BusinessPulse summary={summary} branchLabel={store.branch || store.name}
+    canViewFinance canViewInventory={canViewInventory} canManageTargets={canManageTargets} onSaveTargets={onSaveTargets}
+    onOpenFinance={onOpenFinance} onOpenFinanceReport={onOpenFinanceReport} onOpenInventory={onOpenInventory} />;
+}
+
+function Dashboard({ notify, salesLedger, refundLedger = [], kdsOrders, comparisonStores = [], comparisonSalesLedger = [], storeId, lastShiftClose, reportId, onSelectReport, canRead, onNavigate, onOpenIntelligence }) {
   const [range, setRange] = useState("Weekly");
   const [analysisUpdatedAt, setAnalysisUpdatedAt] = useState(new Date());
-  const [inventorySnapshot, setInventorySnapshot] = useBusinessState(`vestora-inventory-${storeId}`, () => {
+  const [inventorySnapshot] = useBusinessState(`vestora-inventory-${storeId}`, () => {
     const saved = loadStoredArray(`vestora-inventory-${storeId}`);
     return stripUntouchedDefaultRecords(saved, defaultInventoryItems, ["updatedAt"]);
   });
@@ -4030,17 +4199,13 @@ function Dashboard({ notify, salesLedger, refundLedger = [], kdsOrders, comparis
   const [dashboardFinanceReceipts] = useBusinessState(`vestora-finance-receipts-${storeId}`, () => loadStoredArray(`vestora-finance-receipts-${storeId}`));
   const [dashboardSupplierDocuments] = useBusinessState(`vestora-supplier-documents-${storeId}`, () => loadStoredArray(`vestora-supplier-documents-${storeId}`));
   const [dashboardShifts] = useBusinessState(`vestora-shifts-${storeId}`, () => loadStoredArray(`vestora-shifts-${storeId}`));
-  useEffect(() => {
-    const saved = loadStoredArray(`vestora-inventory-${storeId}`);
-    setInventorySnapshot(stripUntouchedDefaultRecords(saved, defaultInventoryItems, ["updatedAt"]));
-    setAnalysisUpdatedAt(new Date());
-  }, [storeId]);
-  const todayLedger = salesLedger.filter((bill) => isTodayDate(bill.createdAt));
+  const [dashboardGrns] = useBusinessState(`vestora-grn-register-${storeId}`, () => loadStoredArray(`vestora-grn-register-${storeId}`));
+  const todayLedger = salesLedger.filter((bill) => isCompletedOperationalSale(bill) && isTodayDate(bill.completedAt || bill.createdAt));
   const ledgerSales = todayLedger.reduce((sum, bill) => sum + Number(bill.total || 0), 0);
   const ledgerOrders = todayLedger.length;
   const liveKitchenOrders = kdsOrders.filter((order) => order.status !== "Completed");
   const readyKitchenOrders = kdsOrders.filter((order) => order.status === "Ready");
-  const todayRefunds = refundLedger.filter((refund) => isTodayDate(refund.createdAt)).reduce((sum, refund) => sum + Number(refund.amount || 0), 0);
+  const todayRefunds = refundLedger.filter((refund) => isCompletedOperationalSale(refund) && isTodayDate(refund.createdAt || refund.date)).reduce((sum, refund) => sum + Number(refund.amount || 0), 0);
   const todaySales = ledgerSales - todayRefunds;
   const todayOrders = ledgerOrders;
   const currentDay = new Date().toLocaleDateString("en-US", { weekday: "short" });
@@ -4076,21 +4241,22 @@ function Dashboard({ notify, salesLedger, refundLedger = [], kdsOrders, comparis
   const topItem = Object.entries(itemDemand).sort((a, b) => b[1] - a[1])[0] || null;
   const dominantPayment = Object.entries(paymentCounts).sort((a, b) => b[1] - a[1])[0];
   const lowStockItems = inventorySnapshot.filter((item) => !item.parentProductId && inventoryStockStatus(item, inventorySnapshot) === "Low stock");
-  const operationalReports = [
-    { id: "today-sales", title: "Today's sales", count: todaySales, displayValue: formatMoney(todaySales), description: `${ledgerOrders} completed bills today · Sales after refunds`, module: "reports", view: "Daily sales", category: "overview", icon: "sales", tone: "neutral" },
-    { id: "live-kitchen", title: "Live kitchen", count: liveKitchenOrders.length, description: `${readyKitchenOrders.length} ready · Active kitchen tickets`, module: "kds", category: "overview", icon: "kitchen", tone: "warning" },
-    { id: "low-stock", title: "Low stock", count: lowStockItems.length, description: "Products at or below their reorder level", module: "inventory", view: "low-stock", category: "overview", icon: "stock", tone: "critical" },
-    ...buildDashboardOperationalReports({
+  const operationalReports = buildDashboardOperationalReports({
+    storeId,
     inventory: inventorySnapshot,
-    purchaseOrders: dashboardPurchaseOrders,
-    purchaseDrafts: dashboardPurchaseDrafts,
+    purchaseOrders: canRead("inventory", "purchase-order") ? dashboardPurchaseOrders : [],
+    purchaseDrafts: canRead("inventory", "purchase") ? dashboardPurchaseDrafts : [],
     inventoryTransactions: dashboardInventoryTransactions,
     vendorPayments: dashboardVendorPayments,
     financeReceipts: dashboardFinanceReceipts,
     supplierDocuments: dashboardSupplierDocuments,
     shifts: dashboardShifts,
+    lastShiftClose,
+    goodsReceipts: dashboardGrns,
     sales: salesLedger,
-  })];
+    refunds: refundLedger,
+    kitchenTickets: kdsOrders,
+  }).filter((report) => canRead(report.module, report.view));
   const operationalReportIcons = {
     sales: BadgeIndianRupee,
     orders: ReceiptText,
@@ -4164,8 +4330,6 @@ function Dashboard({ notify, salesLedger, refundLedger = [], kdsOrders, comparis
   const priorityInsight = lowStockItems.length ? insightCards[2] : liveKitchenOrders.length > 5 ? insightCards[1] : todayOrders ? insightCards[0] : insightCards[1];
   const PriorityIcon = priorityInsight.icon;
   const refreshInsights = () => {
-    const saved = loadStoredArray(`vestora-inventory-${storeId}`);
-    setInventorySnapshot(stripUntouchedDefaultRecords(saved, defaultInventoryItems, ["updatedAt"]));
     setAnalysisUpdatedAt(new Date());
     notify("AI Intelligence updated from live branch data");
   };
@@ -4173,11 +4337,19 @@ function Dashboard({ notify, salesLedger, refundLedger = [], kdsOrders, comparis
     onNavigate?.(insight.module, insight.id === "demand" && lowStockItems.length ? "low-stock" : undefined);
     notify(insight.action);
   };
+  const selected = operationalReports.find((report) => report.id === reportId);
+  function showReport(id) {
+    onSelectReport(id);
+    window.scrollTo(0, 0);
+  }
+  if (selected) return <OperationalReportDetails key={selected.id} report={selected} inventory={inventorySnapshot}
+    bills={canRead("reports", "Daily sales") ? salesLedger : []} refunds={refundLedger} notify={notify}
+    onBack={() => showReport("")} onOpenSource={() => onNavigate(selected.module, selected.view, selected.id === "today-sales" ? "Today" : "All")} />;
   return (
     <section className="screen dashboard-screen">
       <DashboardOperationalReports reports={operationalReports} icons={operationalReportIcons} onOpen={(report) => {
-        onNavigate?.(report.module, report.view);
-        notify(`${report.title} opened`);
+        if (report.registerRange) onNavigate(report.module, report.view, report.registerRange);
+        else showReport(report.id);
       }} />
       <div className="dashboard-main-column">
           <div className="ops-grid">
@@ -4537,7 +4709,7 @@ function MISReports({ salesLedger = [], refundLedger = [], notify }) {
   );
 }
 
-function CashierLogin({ cashierLabel = "Restaurant POS", cashiers, activeStore, stores = [], currentShift, onAuthenticated, onExit, onLogout, onCreateCashier }) {
+function CashierLogin({ cashierLabel = "Restaurant POS", continueLabel = "Continue to POS", cashiers, activeStore, stores = [], currentShift, onAuthenticated, onExit, onLogout, onCreateCashier }) {
   const [selectedCashier, setSelectedCashier] = useState(null);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -4638,7 +4810,7 @@ function CashierLogin({ cashierLabel = "Restaurant POS", cashiers, activeStore, 
               </span>
             </label>
             {error && <p className="cashier-login-error" role="alert">{error}</p>}
-            <button className="cashier-login-submit" type="submit" disabled={!password}>Continue to POS <ChevronRight size={18} /></button>
+            <button className="cashier-login-submit" type="submit" disabled={!password}>{continueLabel} <ChevronRight size={18} /></button>
           </form>
         )}
             <div className="cashier-signin-note"><ShieldCheck size={16} aria-hidden="true" /><span>Your password keeps your billing session secure.</span></div>
@@ -4650,7 +4822,7 @@ function CashierLogin({ cashierLabel = "Restaurant POS", cashiers, activeStore, 
   );
 }
 
-function ShiftOpening({ online, onOpenShift, onExit, onLogout, cashier, training = false }) {
+function ShiftOpening({ online, onOpenShift, onExit, onLogout, cashier, training = false, expiredShift = null }) {
   const [openingBalance, setOpeningBalance] = useState("");
   const balance = Number(openingBalance || 0);
 
@@ -4673,6 +4845,7 @@ function ShiftOpening({ online, onOpenShift, onExit, onLogout, cashier, training
           <span className="shift-start-badge">Cash counter</span>
         </div>
         <div className="shift-open-body">
+          {expiredShift && <p className="shift-expired-notice" role="status"><strong>Previous shift expired</strong><span>{expiredShift.cashierName || "A cashier"} · {formatDateTime(expiredShift.openedAt)}. New billing can start; the old cash count still needs reconciliation in Reports.</span></p>}
           <div className="shift-cash-display">
             <span className="shift-cash-icon"><BadgeIndianRupee size={23} /></span>
             <div>
@@ -4786,7 +4959,69 @@ function BillReceiptDocument({ bill, billTemplate, className = "", hidden = fals
   );
 }
 
-function POS({ mode = "restaurant", training = false, cart, setCart, items, storeId, foodStock: legacyFoodStock = [], onFoodStockChange, orderType, setOrderType, online, notify, billTemplate, billingPrinter, onSale, onVoidItem, onExit, onLogout, currentShift, onCloseShift, shiftBills, shiftRefunds = [], refundLedger = [], onRefund, orderHistory, currentUser, pendingTableOrders = [], onTableOrderPaid, onTableOrderCancel, onTableItemCancel }) {
+function RefundReceiptDocument({ refund, billTemplate, className = "", hidden = false }) {
+  const fontSize = getBillFontSize(billTemplate.fontSize);
+  const wallet = refund.walletStatement;
+  const items = Array.isArray(refund.items) ? refund.items : [];
+  const total = Number(refund.amount || 0);
+  const methodLabel = refund.payment === "Store wallet" ? "Customer Wallet"
+    : ["Original Payment Method", "Split Payment"].includes(refund.payment)
+      ? (refund.sourceAllocations || []).map((part) => `${part.method} ${formatPreciseMoney(part.amount)}`).join(" + ") || refund.payment
+      : refund.payment;
+  const totalRow = (label, value, grand = false) => <div className={`receipt-total-row${grand ? " receipt-grand-total" : ""}`} key={label}><span>{label}</span><strong>{value}</strong></div>;
+  return <div className={`bill-paper print-bill receipt-document refund-receipt-document bill-paper-size-${billTemplate.printerSize === "58mm" ? "58" : "80"} ${className}`} style={{ ...getBillPaperStyle(billTemplate), fontSize: `${fontSize}px` }} data-receipt-font-size={fontSize} aria-hidden={hidden || undefined}>
+    <BillReceiptHeader billTemplate={billTemplate} />
+    <div className="refund-receipt-title">REFUND RECEIPT</div>
+    <BillReceiptMeta rows={[
+      ["Refund No", refund.receiptNumber || refund.id], ["Original Invoice", refund.orderNumber || refund.billId],
+      ["Date", formatDateTime(refund.createdAt)], ["Customer", refund.customerName || "Walk-in"],
+      refund.customerMobile ? ["Mobile", refund.customerMobile] : null, ["Cashier", refund.cashierName || "POS User"],
+      refund.approverName ? ["Approved by", refund.approverName] : null, ["Method", methodLabel],
+      refund.reason ? ["Reason", refund.reason] : null,
+      refund.sourceAllocations?.length > 1 ? ["Original payment split", refund.sourceAllocations.map((part) => `${part.method} ${formatPreciseMoney(part.amount)}`).join(" + ")] : null,
+      ["Status", refund.status || "Completed"],
+    ].filter(Boolean)} />
+    <div className="refund-receipt-table"><div className="refund-receipt-row refund-receipt-columns"><strong>ITEM</strong><strong>QTY</strong><strong>RATE</strong><strong>AMOUNT</strong></div>
+      {items.map((item, index) => <div className="refund-receipt-row" key={`${item.lineIndex}-${index}`}><span>{item.name}{item.reason && <small>{item.reason}</small>}{Number(item.discountAmount || 0) > 0 && <small>Discount {formatPreciseMoney(item.discountAmount)}</small>}</span><span>{item.qty}</span><span>{formatPreciseMoney(item.originalUnitPrice)}</span><strong>{formatPreciseMoney(item.amount)}</strong></div>)}
+    </div>
+    <div className="receipt-totals">{totalRow("Tax adjustment", formatPreciseMoney(items.reduce((sum, item) => sum + Number(item.taxAmount || 0), 0)))}{totalRow("Total refund", formatPreciseMoney(total), true)}</div>
+    {wallet && <section className="refund-wallet-statement"><strong>WALLET TRANSACTION DETAILS</strong>
+      {totalRow("Opening wallet balance", formatPreciseMoney(wallet.openingWalletBalance))}{totalRow("Refund credited", formatPreciseMoney(wallet.refundCredited))}
+      {wallet.creditSettlementAmount > 0 && totalRow("Credit settlement", formatPreciseMoney(wallet.creditSettlementAmount))}
+      {wallet.cashOutflow > 0 && totalRow("Cash refunded", formatPreciseMoney(wallet.cashOutflow))}
+      {totalRow("Available wallet balance", formatPreciseMoney(wallet.availableWalletBalance), true)}
+      {wallet.originalCreditDue > 0 && totalRow("Original credit due", formatPreciseMoney(wallet.originalCreditDue))}
+      {totalRow("Remaining credit dues", formatPreciseMoney(wallet.remainingCreditDue))}
+    </section>}
+    {refund.creditStatement && <section className="refund-wallet-statement"><strong>CREDIT ADJUSTMENT</strong>
+      {totalRow("Original outstanding", formatPreciseMoney(refund.creditStatement.originalOutstanding))}
+      {totalRow("Credit adjusted", formatPreciseMoney(refund.creditStatement.adjusted))}
+      {totalRow("Remaining dues", formatPreciseMoney(refund.creditStatement.remaining))}
+    </section>}
+    <div className="receipt-footer"><p>{wallet ? "Wallet credit has been reconciled with outstanding customer dues. Any remaining balance is available for future purchases." : "Thank you for visiting!"}</p><BillReceiptFooter billTemplate={billTemplate} /></div>
+  </div>;
+}
+
+function TableBillCheckout({ order, onClose, onComplete, activeStore, cashiers, cashier, currentShift, activeStoreShift, onAuthenticated, onOpenShift, onCreateCashier, prepare, ...checkoutProps }) {
+  const [tableCart, setTableCart] = useState(() => (order.items || []).map((item) => ({ ...item })));
+  const gateCloseRef = useRef(null);
+  useEffect(() => { if (!cashier || !currentShift) gateCloseRef.current?.focus({ preventScroll: true }); }, [cashier, currentShift]);
+  function handleGateKeys(event) {
+    if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+    if (event.key !== "Tab") return;
+    const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)')].filter((control) => control.getClientRects().length);
+    if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
+    else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
+  }
+  if (!cashier || !currentShift) return <div className="table-checkout-gate"><section role="dialog" aria-modal="true" aria-label={`Settle ${order.tableName} bill`} onKeyDown={handleGateKeys}>
+    <header className="table-checkout-gate-head"><h2>Settle {order.tableName} · {order.orderNumber}</h2><button ref={gateCloseRef} type="button" onClick={onClose}>Back to bill</button></header>
+    {!cashier ? <CashierLogin cashierLabel="table payment" continueLabel="Continue to payment" cashiers={cashiers} activeStore={activeStore} currentShift={activeStoreShift} onAuthenticated={onAuthenticated} onExit={onClose} onLogout={onClose} onCreateCashier={onCreateCashier} />
+      : <ShiftOpening online={checkoutProps.online} onOpenShift={onOpenShift} onExit={onClose} onLogout={onClose} cashier={cashier} expiredShift={checkoutProps.expiredShift} />}
+  </section></div>;
+  return <POS {...checkoutProps} cart={tableCart} setCart={setTableCart} storeId={activeStore.id} orderType="Dine-in" setOrderType={() => {}} currentShift={currentShift} currentUser={cashier} tableCheckout={{ order, onClose, onComplete, prepare }} />;
+}
+
+function POS({ mode = "restaurant", training = false, cart, setCart, items, storeId, foodStock: legacyFoodStock = [], onFoodStockChange, orderType, setOrderType, online, notify, billTemplate, billingPrinter, onSale, onVoidItem, onExit, onLogout, currentShift, onCloseShift, shiftBills, shiftRefunds = [], refundLedger = [], onRefund, onRefundUpdate, orderHistory, currentUser, pendingTableOrders = [], onTableOrderPaid, onTableOrderCancel, onTableItemCancel, tableCheckout = null }) {
   const localStorage = useBusinessStorage();
   // Legacy customer reads and offline writes must use the same scoped adapter
   // as the hooks. In training it never reads/writes the live business storage.
@@ -4797,10 +5032,11 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   const stockLocation = (kitchenState?.locations?.some((l) => String(l.id) === String(selectedStockLocation)) ? selectedStockLocation : "") || kitchenState?.locations?.find((l) => l.name === (isSupermarket ? "Main store" : "Kitchen"))?.id || "";
   const foodStock = !training && kitchenState?.enabled ? [] : legacyFoodStock;
   const checkoutBusy = useRef(false);
+  const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
   const [terminalProgress, setTerminalProgress] = useState("");
-  const checkoutStorageKey = `uvpro-pos-confirmation:${storeId}:${currentUser?.id || currentUser?.email || "cashier"}:${mode}`;
+  const checkoutStorageKey = tableCheckout ? `uvpro-table-confirmation:${storeId}:${tableCheckout.order.id}` : `uvpro-pos-confirmation:${storeId}:${currentUser?.id || currentUser?.email || "cashier"}:${mode}`;
   const legacyCheckoutKey = `uvpro-pos-confirmation:${storeId}:${currentUser?.id || currentUser?.email || "cashier"}`;
-  const checkoutBill = useRef(training ? null : loadStoredObject(checkoutStorageKey) || (!isSupermarket ? loadStoredObject(legacyCheckoutKey) : null));
+  const checkoutBill = useRef(training ? null : loadStoredObject(checkoutStorageKey) || (!isSupermarket && !tableCheckout ? loadStoredObject(legacyCheckoutKey) : null));
   const posDraftStateKey = `vestora-pos-drafts-${storeId}`;
   const draftOwnerKey = `${mode}:${currentUser?.id || "pos"}`;
   const [posDraftState, setPosDraftState] = useBusinessState(posDraftStateKey, () => ({}));
@@ -4893,7 +5129,14 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   const [priceCheckQuery, setPriceCheckQuery] = useState("");
   const [showOrderHistory, setShowOrderHistory] = useState(false);
   const [showRefund, setShowRefund] = useState(false);
-  const [refundDraft, setRefundDraft] = useState({ billId: "", payment: "", amount: "", reason: "" });
+  const [completedRefund, setCompletedRefund] = useState(null);
+  const [showRefundWalletDetails, setShowRefundWalletDetails] = useState(false);
+  const [autoPrintRefundId, setAutoPrintRefundId] = useState("");
+  const autoPrintRefundAttempt = useRef("");
+  const [refundDraft, setRefundDraft] = useState({ returnType: "", billId: "", payment: "", amount: "", reason: "", customerMobile: "", quantities: {}, itemReasons: {} });
+  const [refundBillQuery, setRefundBillQuery] = useState("");
+  const [refundStep, setRefundStep] = useState(1);
+  const [exchangeDraft, setExchangeDraft] = useState(null);
   const [showReceptionQueue, setShowReceptionQueue] = useState(false);
   const [selectedReceptionOrderId, setSelectedReceptionOrderId] = useState("");
   const [expandedReceptionOrderId, setExpandedReceptionOrderId] = useState("");
@@ -4926,18 +5169,23 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
       .catch(error => setAutoPrintStatus(error.message))
       .finally(() => setAutoPrintBusy(false));
   }, [completedBill, savedForAutoPrint, billingPrinter, training]);
+  useEffect(() => {
+    if (training || !billingPrinter.autoPrintRefund || !autoPrintRefundId || completedRefund?.id !== autoPrintRefundId || autoPrintRefundAttempt.current === autoPrintRefundId) return;
+    autoPrintRefundAttempt.current = autoPrintRefundId;
+    setAutoPrintRefundId("");
+    printRefundReceipt(false);
+  }, [autoPrintRefundId, completedRefund, billingPrinter.autoPrintRefund, training]);
   const [historyScope, setHistoryScope] = useState("All orders");
   const [historySearch, setHistorySearch] = useState("");
   const [selectedHistoryId, setSelectedHistoryId] = useState("");
   const [recentlyAddedKey, setRecentlyAddedKey] = useState("");
-  const [posOtpDialog, setPosOtpDialog] = useState(null);
-  const [posOtpCode, setPosOtpCode] = useState("");
-  const [posOtpBusy, setPosOtpBusy] = useState(false);
-  const posOtpContinuation = useRef(null);
+  const voidApproval = useVoidApproval({ storeId, training, notify });
   const billPanelRef = useRef(null);
   const billItemsRef = useRef(null);
   const [orderNumber, setOrderNumber] = useState(() => `${training ? "TRAIN" : "ORD"}-${Date.now().toString().slice(-6)}`);
   const [orderCreatedAt, setOrderCreatedAt] = useState(() => new Date());
+  const posBillRef = useRef(null);
+  posBillRef.current = { orderNumber, orderCreatedAt, cart };
 
   function applySavedPosDraft(draft) {
     if (!draft) return;
@@ -4945,7 +5193,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     if (!isSupermarket) setOrderType(draft.orderType || "Dine-in");
     setCustomerName(String(draft.customerName || ""));
     setCustomerMobile(String(draft.customerMobile || ""));
-    setWhatsAppReceiptOptIn(false);
+    setWhatsAppReceiptOptIn(wantsWhatsAppReceipt({ mobile: String(draft.customerMobile || ""), requested: draft.whatsappReceiptOptIn === true, training, configured: cloudConfigured }));
     setCustomerLocation(String(draft.customerLocation || ""));
     setDiscount(Number(draft.discount || 0));
     setLoyaltyRedemption(Number(draft.loyaltyRedemption || 0));
@@ -4960,11 +5208,16 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
 
   useEffect(() => {
     const pending = checkoutBill.current;
-    if (!pending) return;
-    if ((orderHistory || []).some((bill) => bill.id === pending.id)) { checkoutBill.current = null; localStorage.removeItem(checkoutStorageKey); return; }
+    if (!pending) {
+      if (tableCheckout) { loadReceptionOrder(tableCheckout.order); setShowPaymentMethods(true); }
+      return;
+    }
+    const recorded = (orderHistory || []).find((bill) => bill.id === pending.id);
+    if (recorded) { checkoutBill.current = null; localStorage.removeItem(checkoutStorageKey); tableCheckout?.onComplete(recorded); return; }
     applySavedPosDraft(pending);
+    if (pending.exchangeReturnDraft) setExchangeDraft(pending.exchangeReturnDraft);
     setPaymentMode(pending.payment);
-    if (pending.tableOrderId) setSourceTableOrder(pendingTableOrders.find((order) => order.id === pending.tableOrderId) || { id: pending.tableOrderId });
+    if (pending.tableOrderId) setSourceTableOrder(pending.tableOrderSnapshot || pendingTableOrders.find((order) => order.id === pending.tableOrderId) || { id: pending.tableOrderId });
     notify(`Recovering ${pending.orderNumber}: retry the saved checkout before starting another bill.`);
   }, []);
 
@@ -4976,6 +5229,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
       orderType: posOrderType,
       customerName,
       customerMobile,
+      whatsappReceiptOptIn,
       customerLocation,
       discount,
       loyaltyRedemption,
@@ -5011,30 +5265,25 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
 
   function holdCurrentBill() {
     if (!cart.length) return notify("Add items before holding a bill.");
+    if (voidApproval.pending || checkoutBusy.current) return notify("Finish the pending bill action before holding this bill.");
     const held = makePosDraft("held");
-    setPosDraftState((current) => {
-      const bucket = current?.[draftOwnerKey] || {};
-      return { ...current, [draftOwnerKey]: { ...bucket, held: [held, ...(bucket.held || [])] } };
-    });
+    setPosDraftState((current) => holdPosDraft(current, draftOwnerKey, held));
     resetOpenBill();
     setShowHeldBills(false);
     notify(`${held.orderNumber} moved to held drafts.`);
   }
 
   function restoreHeldBill(draft) {
+    if (voidApproval.pending || checkoutBusy.current) return notify("Finish the pending bill action before resuming another bill.");
     const currentHeld = cart.length ? makePosDraft("held") : null;
-    setPosDraftState((current) => {
-      const bucket = current?.[draftOwnerKey] || {};
-      const held = (bucket.held || []).filter((entry) => entry.id !== draft.id);
-      return { ...current, [draftOwnerKey]: { ...bucket, held: currentHeld ? [currentHeld, ...held] : held } };
-    });
+    setPosDraftState((current) => resumePosDraft(current, draftOwnerKey, draft, currentHeld));
     applySavedPosDraft(draft);
     setShowHeldBills(false);
     notify(`${draft.orderNumber || "Held bill"} restored.`);
   }
 
   useEffect(() => {
-    if (draftsRestored.current || checkoutBill.current) return;
+    if (tableCheckout || draftsRestored.current || checkoutBill.current) return;
     draftsRestored.current = true;
     const savedActive = posDraftState?.[draftOwnerKey]?.active;
     if (!cart.length && savedActive?.items?.length) {
@@ -5045,14 +5294,28 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   }, [posDraftState, draftOwnerKey, cart.length]);
 
   useEffect(() => {
-    if (!draftsReady) return;
+    if (tableCheckout || training) return;
+    const restore = (event) => {
+      if (event.detail?.key !== posDraftStateKey) return;
+      const draft = event.detail.value?.[draftOwnerKey]?.active;
+      if (!cart.length && draft?.items?.length && !checkoutBill.current) {
+        applySavedPosDraft(draft);
+        notify(`Saved bill ${draft.orderNumber || "draft"} restored. Request a new code before removing items.`);
+      }
+    };
+    window.addEventListener("vestora-pos-draft-restored", restore);
+    return () => window.removeEventListener("vestora-pos-draft-restored", restore);
+  }, [posDraftStateKey, draftOwnerKey, cart.length, tableCheckout, training]);
+
+  useEffect(() => {
+    if (tableCheckout || !draftsReady) return;
     const active = cart.length ? makePosDraft("active") : null;
     setPosDraftState((current) => {
       const bucket = current?.[draftOwnerKey] || {};
       if (JSON.stringify(bucket.active || null) === JSON.stringify(active)) return current;
       return { ...current, [draftOwnerKey]: { ...bucket, active } };
     });
-  }, [draftsReady, cart, orderType, customerName, customerMobile, customerLocation, discount, loyaltyRedemption, walletRedemption, couponInput, appliedCouponCode, pricingMode, sourceTableOrder, orderNumber, orderCreatedAt, draftOwnerKey]);
+  }, [draftsReady, cart, orderType, customerName, customerMobile, whatsappReceiptOptIn, customerLocation, discount, loyaltyRedemption, walletRedemption, couponInput, appliedCouponCode, pricingMode, sourceTableOrder, orderNumber, orderCreatedAt, draftOwnerKey]);
 
   function openSystemPrintDialog(bodyClass, message, onAfterPrint) {
     const cleanup = () => {
@@ -5063,6 +5326,27 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     window.addEventListener("afterprint", cleanup, { once: true });
     notify(message);
     window.setTimeout(() => window.print(), 80);
+  }
+
+  async function printRefundReceipt(saveAsPdf = false) {
+    if (!completedRefund) return;
+    if (saveAsPdf) {
+      const cleanup = () => document.body.classList.remove("refund-receipt-a4");
+      document.body.classList.add("refund-receipt-a4");
+      window.addEventListener("afterprint", cleanup, { once: true });
+      return openSystemPrintDialog("printing-refund-receipt", "Choose Save as PDF in the print dialog.", cleanup);
+    }
+    const options = billingPrintOptions(billingPrinter);
+    if (options?.transport === "rawbt") {
+      if (!isAndroidPrintingDevice()) return notify("Android / RawBT printing needs an Android phone or tablet");
+      setRawBtPrintRequest({ ...options, selector: ".refund-print-receipt", bodyClass: "printing-refund-receipt" });
+      return;
+    }
+    if (options) {
+      try { await printReceiptWithQz({ ...options, selector: ".refund-print-receipt" }); return; }
+      catch (error) { return openSystemPrintDialog("printing-refund-receipt", `Direct printer unavailable; opening print dialog (${error?.message || "check QZ Tray"})`); }
+    }
+    openSystemPrintDialog("printing-refund-receipt", "Opening refund receipt print preview.");
   }
 
   const visibleMenuItems = filterPosCatalog(saleCatalogItems, searchableCatalogItems, "", category);
@@ -5086,9 +5370,10 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   const appliedLoyaltyRedemption = Math.min(Math.max(0, Number(loyaltyRedemption || 0)), availableAfterOfferAndDiscount);
   const { totalDiscount, taxableSubtotal, tax, cgst, sgst, total } = calculateInclusiveBill(cart, Number(discount || 0) + appliedLoyaltyRedemption, offerCalculation);
   const appliedWalletRedemption = Math.min(Math.max(0, Number(walletRedemption || 0)), total);
-  const amountDueBeforeRoundOff = Math.max(0, total - appliedWalletRedemption);
+  const exchangeAmount = Number(exchangeDraft?.amount || 0);
+  const amountDueBeforeRoundOff = Math.max(0, total - appliedWalletRedemption - exchangeAmount);
   const { payableTotal: checkoutTotal, adjustment: roundOffAdjustment } = calculatePosRoundOff(amountDueBeforeRoundOff, roundOffEnabled);
-  const billTotal = Math.round((appliedWalletRedemption + checkoutTotal + Number.EPSILON) * 100) / 100;
+  const billTotal = Math.round((appliedWalletRedemption + exchangeAmount + checkoutTotal + Number.EPSILON) * 100) / 100;
   const productOfferRate = (item) => {
     if (appliedCouponCode) return null;
     const result = selectAutomaticOffer(posOffers.filter(offer => offer.template === "product-discounts"), [{ ...item, qty: 1 }], calculatePosOffer, { customerMobile, orderHistory, customerOfferHistory, orderType: posOrderType, now: offerNow });
@@ -5131,25 +5416,23 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   const selectedHistoryTax = Number(selectedHistoryBill?.tax || 0);
   const selectedHistoryCgst = Number(selectedHistoryBill?.cgst ?? Math.round(selectedHistoryTax / 2));
   const selectedHistorySgst = Number(selectedHistoryBill?.sgst ?? selectedHistoryTax - selectedHistoryCgst);
+  const refundableBills = refundBillsForPos(orderHistory, mode);
   const refundBill = refundDraft.billId
-    ? (orderHistory || []).find((bill) => bill.id === refundDraft.billId || bill.orderNumber === refundDraft.billId) || null
+    ? refundableBills.find((bill) => bill.id === refundDraft.billId || bill.orderNumber === refundDraft.billId) || null
     : null;
-  const refundPaymentOptions = refundBill
-    ? (refundBill.payment === "Split"
-      ? (refundBill.splitPayments || []).filter((entry) => Number(entry.amount || 0) > 0).map((entry) => entry.method)
-      : [refundBill.payment].filter(Boolean))
-    : [];
-  const refundOriginalAmount = refundBill
-    ? (refundBill.payment === "Split"
-      ? Number((refundBill.splitPayments || []).find((entry) => entry.method === refundDraft.payment)?.amount || 0)
-      : refundBill.payment === refundDraft.payment ? Number(refundBill.total || 0) : 0)
-    : 0;
-  const refundAlreadyRecorded = refundBill
-    ? refundLedger
-      .filter((entry) => (entry.billId === refundBill.id || entry.billId === refundBill.orderNumber) && entry.payment === refundDraft.payment)
-      .reduce((sum, entry) => sum + Number(entry.amount || 0), 0)
-    : 0;
-  const refundRemaining = Math.max(0, refundOriginalAmount - refundAlreadyRecorded);
+  const refundableItems = refundableBillItems(refundBill, refundLedger);
+  const selectedRefund = selectedBillRefund(refundableItems, refundDraft.quantities);
+  const returnSources = remainingReturnSources(refundBill, refundLedger);
+  const refundDestination = refundDraft.returnType === "Refund" ? refundDraft.payment : refundDraft.returnType === "Wallet" ? "Wallet" : "Exchange";
+  const returnPaidRemaining = returnSources.filter((entry) => entry.method !== "Credit").reduce((sum, entry) => sum + entry.amount, 0);
+  const returnCreditRemaining = returnSources.filter((entry) => entry.method === "Credit").reduce((sum, entry) => sum + entry.amount, 0);
+  const refundRemaining = refundDestination === "Credit" ? returnCreditRemaining
+    : ["Original Payment Method", "Split Payment"].includes(refundDestination)
+      ? returnSources.reduce((sum, source) => sum + source.amount, 0)
+      : returnPaidRemaining;
+  const refundBillRemaining = Math.max(0, Number(refundBill?.total || 0) - refundLedger
+    .filter((entry) => entry.billId === refundBill?.id || entry.billId === refundBill?.orderNumber)
+    .reduce((sum, entry) => sum + Number(entry.amount || 0), 0));
   const selectedReceptionOrder = pendingTableOrders.find((order) => String(order.id) === String(selectedReceptionOrderId)) || null;
   const splitPaidTotal = Object.values(splitAmounts).reduce((sum, amount) => sum + Math.max(Number(amount || 0), 0), 0);
   const splitMethodCount = Object.values(splitAmounts).filter((amount) => Number(amount || 0) > 0).length;
@@ -5195,59 +5478,17 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     return `${String(item.id ?? "item")}::${String(item.name ?? "").trim().toLowerCase()}`;
   }
 
-  async function requirePosActionOtp(action, continuation) {
-    const settingKey = action === "pos_item_add" ? "posItemAdd" : action === "pos_item_delete" ? "posItemDelete" : "";
-    const otpExplicitlyDisabled = settingKey
-      && loadStoredObject(`vestora-security-controls-${storeId}`)?.[settingKey]?.requireOtp === false;
-    // Adding a product is a normal cashier workflow and must never be blocked
-    // by OTP; retain OTP checks for protected actions such as item removal.
-    if (action === "pos_item_add" || training || otpExplicitlyDisabled) { continuation(); return; }
-    if (posOtpContinuation.current) return notify("Finish the pending OTP verification first.");
-    posOtpContinuation.current = continuation;
-    setPosOtpCode("");
-    try {
-      const result = await cloudApiRequest("action-otp/request", { method: "POST", body: JSON.stringify({ storeId: String(storeId), action }) });
-      if (result.otpRequired === false) {
-        posOtpContinuation.current = null;
-        continuation();
-        return;
-      }
-      setPosOtpDialog({ action, challengeId: result.challengeId, maskedPhone: result.maskedPhone, error: "" });
-    } catch (error) {
-      posOtpContinuation.current = null;
-      const message = error.status === 403
-        ? "The store API denied this POS OTP request. Check this account’s access to the active store, or turn off this action’s OTP in Settings → OTP & access controls."
-        : error.status === 503
-          ? "WhatsApp OTP setup is incomplete. This item removal requires staff approval. Ask your administrator to connect Meta Cloud API in UVPRO."
-          : error.message || "Could not request the WhatsApp approval code.";
-      notify(message, 9000);
-    }
-  }
-
-  async function verifyPosActionOtp(event) {
-    event.preventDefault();
-    if (!posOtpDialog || posOtpBusy || posOtpCode.length !== 6) return;
-    setPosOtpBusy(true);
-    try {
-      await cloudApiRequest("action-otp/verify", { method: "POST", body: JSON.stringify({ storeId: String(storeId), action: posOtpDialog.action, challengeId: posOtpDialog.challengeId, code: posOtpCode }) });
-      const continuation = posOtpContinuation.current;
-      posOtpContinuation.current = null;
-      setPosOtpDialog(null);
-      setPosOtpCode("");
-      continuation?.();
-    } catch (error) {
-      setPosOtpDialog((current) => current ? { ...current, error: error.message || "The code could not be verified." } : current);
-      setPosOtpCode("");
-    } finally { setPosOtpBusy(false); }
-  }
-
-  function cancelPosActionOtp() {
-    posOtpContinuation.current = null;
-    setPosOtpDialog(null);
-    setPosOtpCode("");
+  async function requirePosActionOtp(action, continuation, summary, target) {
+    if (action === "pos_item_add") return continuation();
+    return voidApproval.run(continuation, summary, target, {
+      prepare: !training && !sourceTableOrder
+        ? () => saveActivePosDraft(posDraftStateKey, draftOwnerKey, makePosDraft("active"))
+        : undefined,
+    });
   }
 
   function changePricingMode(mode) {
+    if (voidApproval.pending) return;
     if (!["Retail", "Wholesale"].includes(mode)) return;
     setPricingMode(mode);
     setCart((current) => repriceCart(current, baseCatalogItems, mode));
@@ -5391,6 +5632,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   }
 
   function add(item) {
+    if (voidApproval.pending) return notify("Finish the pending OTP approval before changing bill items.");
     if (sourceTableOrder) { notify("Add items from Tables so the kitchen receives a linked add-on ticket."); return; }
     item = withBillingPrice(item, pricingMode);
     requirePosActionOtp("pos_item_add", () => {
@@ -5424,7 +5666,16 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     }
     if (event.key !== "Enter") return;
     event.preventDefault();
-    const selected = findPosBarcodeMatch(catalogItems, query)
+    const barcodeMatch = findPosBarcodeMatch(catalogItems, query);
+    if (barcodeMatch === null) {
+      notify("This SKU belongs to more than one product. Set a unique SKU in Product Master before scanning.");
+      return;
+    }
+    if (barcodeMatch === false) {
+      notify("No product in this store uses this SKU. Check the product or switch to its store.");
+      return;
+    }
+    const selected = barcodeMatch
       || posSearchSuggestions[Math.min(activePosSuggestionIndex, posSearchSuggestions.length - 1)];
     if (selected) {
       add(selected);
@@ -5435,9 +5686,10 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   }
 
   function changeQty(cartItemKey, delta) {
+    if (voidApproval.pending) return;
+    if (delta < 0) return removeItem(cartItemKey, -delta);
     if (sourceTableOrder) {
-      if (delta < 0) removeItem(cartItemKey, 1);
-      else notify("Add items from Tables so the kitchen receives a linked add-on ticket.");
+      notify("Add items from Tables so the kitchen receives a linked add-on ticket.");
       return;
     }
     setCart((current) => consolidateProductUnitCart(
@@ -5447,11 +5699,13 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   }
 
   function showProductAsPieces(item, smallestUnit) {
+    if (voidApproval.pending) return;
     setCart((current) => expandProductUnitCartToBase(current, catalogItems, item.unitPricingGroupId || item.productMasterId));
     notify(`${item.baseProductName || item.name} changed to ${smallestUnit?.salesUnit || "smallest unit"} pricing`);
   }
 
   function showProductAsBoxes(item, alternateUnit) {
+    if (voidApproval.pending) return;
     setCart((current) => groupProductUnitCart(current, catalogItems, item.unitPricingGroupId || item.productMasterId));
     notify(`${item.baseProductName || item.name} changed to ${alternateUnit?.salesUnit || "box"} price`);
   }
@@ -5470,29 +5724,43 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
 
   async function removeItem(cartItemKey, quantity) {
     const removed = cart.find((item) => getCartItemKey(item) === cartItemKey);
+    if (!removed) return;
+    const removeQuantity = quantity === undefined ? Number(removed.qty) : Number(quantity);
+    if (!Number.isFinite(removeQuantity) || removeQuantity <= 0 || removeQuantity > Number(removed.qty)) return;
+    const expectedBill = JSON.stringify({ orderNumber, orderCreatedAt, cart });
+    const assertBillUnchanged = () => {
+      if (JSON.stringify(posBillRef.current) !== expectedBill) throw new Error("This bill changed while waiting for approval. Review it and request a new code.");
+    };
+    const summary = `Remove ${removeQuantity} × ${removed.name} from bill ${sourceTableOrder?.orderNumber || orderNumber}`;
     if (sourceTableOrder && removed) {
       if (tableActionBusyRef.current) return;
       const reason = window.prompt(`Reason for cancelling ${quantity || removed.qty} × ${removed.name} from bill ${sourceTableOrder.orderNumber} (at least 5 characters)`);
       if (reason === null) return;
       if (reason.trim().length < 5) return notify("Enter a cancellation reason of at least 5 characters");
-      return requirePosActionOtp("pos_item_delete", async () => {
+      const planned = cancelTableLine(sourceTableOrder, getTableLineKey(removed), { qty: removeQuantity, reason: reason.trim(), cancelledAt: new Date().toISOString() });
+      return requirePosActionOtp("pos_item_delete", async (approvalToken) => {
+      assertBillUnchanged();
       if (tableActionBusyRef.current) return;
       tableActionBusyRef.current = true;
       setTableActionBusy(true);
       try {
-        const updated = await onTableItemCancel(sourceTableOrder, removed, reason.trim(), quantity || removed.qty);
+        const updated = await onTableItemCancel(sourceTableOrder, removed, reason.trim(), removeQuantity, false, approvalToken);
         if (updated.status === "Cancelled") clearCancelledTableBill();
         else loadReceptionOrder(updated);
       } catch (error) { notify(error?.message || "Could not cancel this item. Reopen the latest table bill."); }
       finally { tableActionBusyRef.current = false; setTableActionBusy(false); }
-      });
+      }, summary, billVoidTarget(sourceTableOrder, planned.order));
     }
-    if (!removed) return;
-    requirePosActionOtp("pos_item_delete", () => {
-      onVoidItem(removed, posOrderType);
-      setCart((current) => current.filter((item) => getCartItemKey(item) !== cartItemKey));
-      notify(`${removed.name} voided`);
-    });
+    const nextCart = cart.map((item) => getCartItemKey(item) === cartItemKey
+      ? { ...item, qty: Number(item.qty) - removeQuantity } : item).filter((item) => item.qty > 0);
+    return requirePosActionOtp("pos_item_delete", async (approvalToken) => {
+      assertBillUnchanged();
+      if (!training) await saveActivePosDraft(posDraftStateKey, draftOwnerKey,
+        nextCart.length ? { ...makePosDraft("active"), items: nextCart } : null, approvalToken);
+      onVoidItem({ ...removed, qty: removeQuantity }, posOrderType);
+      setCart(nextCart);
+      notify(`${removeQuantity} × ${removed.name} voided`);
+    }, summary, billVoidTarget({ id: posDraftBillId(orderNumber, orderCreatedAt), items: cart }, nextCart.length ? { items: nextCart } : null));
   }
 
   function clearCancelledTableBill() {
@@ -5507,40 +5775,61 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
 
   async function cancelLoadedTableBill() {
     if (!sourceTableOrder || tableActionBusyRef.current) return;
+    const expectedBill = JSON.stringify({ orderNumber, orderCreatedAt, cart });
     const reason = window.prompt(`Reason for cancelling full bill ${sourceTableOrder.orderNumber} / ${sourceTableOrder.tableName} (at least 5 characters)`);
     if (reason === null) return;
     if (reason.trim().length < 5) return notify("Enter a cancellation reason of at least 5 characters");
-    return requirePosActionOtp("pos_item_delete", async () => {
+    return requirePosActionOtp("pos_item_delete", async (approvalToken) => {
+    if (JSON.stringify(posBillRef.current) !== expectedBill) throw new Error("This bill changed while waiting for approval. Review it and request a new code.");
     if (tableActionBusyRef.current) return;
     tableActionBusyRef.current = true;
     setTableActionBusy(true);
-    try { await onTableOrderCancel(sourceTableOrder, reason.trim()); clearCancelledTableBill(); }
+    try { await onTableOrderCancel(sourceTableOrder, reason.trim(), false, approvalToken); clearCancelledTableBill(); }
     catch (error) { notify(error?.message || "Could not cancel this bill. Reopen the latest table bill."); }
     finally { tableActionBusyRef.current = false; setTableActionBusy(false); }
-    });
+    }, `Cancel full bill ${sourceTableOrder.orderNumber} / ${sourceTableOrder.tableName}`, billVoidTarget(sourceTableOrder, null));
   }
 
   function rejectPayment(message) {
+    setCheckoutSubmitting(false);
     setPaymentError(message);
     notify(message);
     return false;
   }
 
   async function completeCheckout(selectedPayment, splitPayments = [], cashDetails = {}) {
+    const activeExchangeDraft = typeof exchangeDraft === "undefined" ? null : exchangeDraft;
     if (checkoutBusy.current || tableActionBusyRef.current) return false;
     if (sourceTableOrder) {
       const latest = pendingTableOrders.find((order) => String(order.id) === String(sourceTableOrder.id));
       if (!latest || Number(latest.revision || 0) !== Number(sourceTableOrder.revision || 0) || latest.publicUpdatedAt !== sourceTableOrder.publicUpdatedAt || JSON.stringify(latest.items) !== JSON.stringify(sourceTableOrder.items)) {
-        notify("This table bill changed or was cancelled. Reload it from Reception before taking payment.");
+        if (tableCheckout) setPaymentError("This bill changed or was cancelled. Close payment and reopen the table bill to review it.");
+        notify(`This table bill changed or was cancelled. Reload it from ${tableCheckout ? "Tables" : "Reception"} before taking payment.`);
         return false;
       }
     }
     if (!training && !kitchenState) return rejectPayment("Waiting for the server to verify this branch's stock workflow.");
     if (!training && kitchenState?.enabled && !online) return rejectPayment("Stock confirmation requires a connection. Keep the bill as a draft and retry online.");
     let bill = checkoutBill.current;
+    if (tableCheckout && !bill) {
+      const pending = loadStoredObject(checkoutStorageKey);
+      if (pending) return rejectPayment("A saved payment already exists for this table bill. Close and reopen it to resume that payment.");
+    }
     if (!bill) {
     if (!cart.length) return false;
-    if (!["Cash", "UPI", "Card", "Credit", "Split", "Wallet"].includes(selectedPayment)) return rejectPayment("Choose a payment method");
+    let exchangeSourceAllocations = [];
+    if (activeExchangeDraft) {
+      const sourceBill = refundableBills.find((entry) => entry.id === activeExchangeDraft.billId);
+      const available = allocateReturnSources(sourceBill, refundLedger, exchangeAmount, "Exchange");
+      const availableItems = refundableBillItems(sourceBill, refundLedger);
+      if (available.error || activeExchangeDraft.items.some((item) => Number(availableItems[item.lineIndex]?.available || 0) < Number(item.qty || 0))) return rejectPayment("The original bill changed. Cancel the exchange and select returned items again.");
+      if (total - appliedWalletRedemption + 0.005 < exchangeAmount) return rejectPayment("Add replacement items worth at least the exchange credit or cancel the exchange.");
+      exchangeSourceAllocations = available.sourceAllocations;
+    }
+    if (!["Cash", "UPI", "Card", "Credit", "Split", "Wallet", "Exchange"].includes(selectedPayment)) return rejectPayment("Choose a payment method");
+    if (tableCheckout && !["Cash", "UPI", "Card", "Split"].includes(selectedPayment)) return rejectPayment("Choose Cash, UPI, Card or Split to settle this table bill.");
+    if (tableCheckout && selectedPayment === "Split" && (splitPayments.length < 2 || splitPayments.some((entry) => !["Cash", "UPI", "Card"].includes(entry.method) || !Number.isFinite(Number(entry.amount)) || Number(entry.amount) <= 0) || Math.abs(splitPayments.reduce((sum, entry) => sum + Number(entry.amount), 0) - checkoutTotal) >= 0.01)) return rejectPayment("Split amounts must match the bill total using at least two payment methods.");
+    if (selectedPayment === "Exchange" && (!activeExchangeDraft || checkoutTotal > 0.005)) return rejectPayment("Exchange credit must cover the replacement bill");
     if (selectedPayment === "Wallet" && (checkoutTotal > 0.005 || appliedWalletRedemption <= 0)) return rejectPayment("Customer wallet does not cover this bill");
     setPaymentError("");
     const checkoutPromotionContext = { customerMobile, orderHistory, customerOfferHistory, orderType: posOrderType, now: new Date() };
@@ -5550,7 +5839,6 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     if (appliedCouponCode && latestOffer.couponError) return rejectPayment(latestOffer.couponError);
     if (latestOffer.appliedOffer?.id !== appliedOffer?.id || Math.abs(latestOffer.amount - offerDiscount) > 0.005 || cart.some((_, index) => Math.abs(Number(latestOffer.lineDiscounts?.[index] || 0) - Number(offerCalculation.lineDiscounts?.[index] || 0)) > 0.005)) {
       refreshOfferNow();
-      setOrderCreatedAt(new Date());
       return rejectPayment("Offer eligibility changed. Review the updated bill before payment.");
     }
     if (customerName && !customerNameValid) {
@@ -5585,14 +5873,19 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
       return rejectPayment("Split payment was not confirmed");
     }
     const walletChangeCredit = shouldCreditCashChange ? Math.max(0, Math.round((cashReceived - checkoutTotal + Number.EPSILON) * 100) / 100) : 0;
-    const paidAmount = selectedPayment === "Credit" ? 0 : selectedPayment === "Split" ? splitPayments.filter((entry) => entry.method !== "Credit").reduce((sum, entry) => sum + Number(entry.amount || 0), 0) : checkoutTotal;
-    bill = { id: `BILL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, orderNumber, cashier: currentUser?.name || "POS User", customerName: customerName.trim(), customerMobile, customerLocation: customerLocation.trim(), orderType: posOrderType, salesChannel: isSupermarket ? "Supermarket POS" : "Restaurant POS", pricingMode, tableOrderId: sourceTableOrder?.id || "", tableName: sourceTableOrder?.tableName || "", waiter: sourceTableOrder?.waiterName || "", guestCount: Number(sourceTableOrder?.guestCount || 0), customerNote: sourceTableOrder?.customerNote || "", orderBatches: sourceTableOrder?.kotBatches || [], tableCancellations: sourceTableOrder?.cancellations || [], items: cart.map((item) => sourceTableOrder ? { ...item, orderBatchLabel: tableLineBatchLabel(sourceTableOrder, item) } : item), subtotal, taxInclusive: true, taxableSubtotal, cgst, sgst, tax, discount: totalDiscount, loyaltyRedemption: appliedLoyaltyRedemption, walletRedemption: appliedWalletRedemption, walletChangeCredit, cashReceived, paidAmount, appliedOffer, unroundedTotal: total, roundOffEnabled, roundOff: roundOffAdjustment, total: billTotal, payment: selectedPayment, paymentStatus: creditAmount > 0 ? "Outstanding" : selectedPayment === "Cash" ? "Recorded" : "Manually confirmed", creditAmount, splitPayments, itemCount: cart.reduce((sum, item) => sum + item.qty, 0), syncStatus: online ? "Synced" : "Pending sync", completedAt: new Date().toISOString() };
+    const paidAmount = ["Credit", "Exchange"].includes(selectedPayment) ? 0 : selectedPayment === "Split" ? splitPayments.filter((entry) => entry.method !== "Credit").reduce((sum, entry) => sum + Number(entry.amount || 0), 0) : checkoutTotal;
+    const tenderLines = selectedPayment === "Split" ? [...splitPayments] : checkoutTotal > 0.005 ? [{ method: selectedPayment, amount: checkoutTotal }] : [];
+    if (exchangeAmount > 0) tenderLines.push({ method: "Exchange", amount: exchangeAmount });
+    const settledPayment = tenderLines.length > 1 ? "Split" : tenderLines[0]?.method || selectedPayment;
+    bill = { id: `BILL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, orderNumber, cashier: currentUser?.name || "POS User", customerName: customerName.trim(), customerMobile, customerLocation: customerLocation.trim(), orderType: posOrderType, salesChannel: isSupermarket ? "Supermarket POS" : "Restaurant POS", pricingMode, tableOrderId: sourceTableOrder?.id || "", tableName: sourceTableOrder?.tableName || "", waiter: sourceTableOrder?.waiterName || "", guestCount: Number(sourceTableOrder?.guestCount || 0), customerNote: sourceTableOrder?.customerNote || "", orderBatches: sourceTableOrder?.kotBatches || [], tableCancellations: sourceTableOrder?.cancellations || [], items: cart.map((item) => sourceTableOrder ? { ...item, orderBatchLabel: tableLineBatchLabel(sourceTableOrder, item) } : item), subtotal, taxInclusive: true, taxableSubtotal, cgst, sgst, tax, discount: totalDiscount, loyaltyRedemption: appliedLoyaltyRedemption, walletRedemption: appliedWalletRedemption, walletChangeCredit, cashReceived, paidAmount, appliedOffer, unroundedTotal: total, roundOffEnabled, roundOff: roundOffAdjustment, total: billTotal, payment: settledPayment, exchangeAmount, exchangeBillId: activeExchangeDraft?.billId || "", exchangeReturnDraft: activeExchangeDraft, exchangeSourceAllocations, paymentStatus: creditAmount > 0 ? "Outstanding" : selectedPayment === "Cash" ? "Recorded" : "Manually confirmed", creditAmount, splitPayments: settledPayment === "Split" ? tenderLines : [], itemCount: cart.reduce((sum, item) => sum + item.qty, 0), syncStatus: online ? "Synced" : "Pending sync", completedAt: new Date().toISOString() };
     bill.storeId = storeId;
+    bill.orderCreatedAt = orderCreatedAt instanceof Date ? orderCreatedAt.toISOString() : new Date(orderCreatedAt).toISOString();
+    if (tableCheckout) bill.tableOrderSnapshot = sourceTableOrder;
     bill.stockLocation = stockLocation;
     bill.pineLabsRequired = terminalMethods.includes(selectedPayment) || externalSplitPayments.some(entry => terminalMethods.includes(entry.method));
     if (bill.pineLabsRequired) bill.pineLabsTransport = cloudUpi ? "cloud" : "android";
     if (bill.pineLabsRequired) bill.paymentStatus = "Terminal pending";
-    if (!training && customerMobile && whatsappReceiptOptIn) bill.whatsappReceiptOptIn = true;
+    if (wantsWhatsAppReceipt({ mobile: customerMobile, requested: whatsappReceiptOptIn, training, configured: cloudConfigured })) bill.whatsappReceiptOptIn = true;
     bill.lineDiscounts = (latestOffer.lineDiscounts || []).map((amount) => Number(amount) || 0);
     bill.appliedOffers = latestOffer.appliedOffers || (latestOffer.appliedOffer ? [latestOffer.appliedOffer] : []);
     bill.offerUsage = latestOffer.offerUsage || [];
@@ -5604,10 +5897,12 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     checkoutBill.current = bill;
     localStorage.setItem(checkoutStorageKey, JSON.stringify(bill));
     checkoutBusy.current = true;
+    setCheckoutSubmitting(true);
     let stockOrder = null;
     let managedStock = !training && Boolean(kitchenState?.enabled);
     try {
       if (!training) {
+        if (tableCheckout) await tableCheckout.prepare(sourceTableOrder);
         if (!bill.tableOrderId) stockOrder = await confirmKitchenOrder(storeId, bill);
         else managedStock = (await loadKitchen(storeId)).enabled;
         if (stockOrder) {
@@ -5631,7 +5926,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
       tableActionBusyRef.current = true;
       setTableActionBusy(true);
       try { await onTableOrderPaid?.(sourceTableOrder, bill); }
-      catch (error) { checkoutBusy.current = false; notify(error?.message || "The table bill could not be closed. Please reload it before retrying payment."); return false; }
+      catch (error) { checkoutBusy.current = false; return rejectPayment(error?.message || "The table bill could not be closed. Please reload it before retrying payment."); }
       finally { tableActionBusyRef.current = false; setTableActionBusy(false); }
     }
     setTerminalProgress("");
@@ -5663,13 +5958,25 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     const savedBill = Promise.resolve(onSale(bill));
     setSavedForAutoPrint(null);
     setAutoPrintStatus("");
-    if (!training && bill.pineLabsTransport === "cloud" && billingPrinter.autoPrintUpi) {
+    if (!training && !tableCheckout && bill.pineLabsTransport === "cloud" && billingPrinter.autoPrintUpi) {
       setAutoPrintBusy(true);
       setAutoPrintStatus("Saving the paid bill before printing…");
       savedBill.then(() => setSavedForAutoPrint(bill.id))
         .catch(() => { setAutoPrintBusy(false); setAutoPrintStatus("Payment confirmed. Bill synchronization must finish before automatic printing; use order history to print after sync."); });
     }
     savedBill.catch((error) => notify(error.message || "Bill saved locally. Cloud synchronization will retry."));
+    if (!training && !tableCheckout) {
+      try { await savedBill; }
+      catch (error) {
+        checkoutBusy.current = false;
+        return rejectPayment("Payment is recorded locally. Keep this bill open and retry saving before starting another bill.");
+      }
+    }
+    const exchangeToSave = bill.exchangeReturnDraft || activeExchangeDraft;
+    if (exchangeToSave && bill.exchangeBillId && !refundLedger.some((entry) => entry.replacementBillId === bill.id)) {
+      const sourceAllocations = bill.exchangeSourceAllocations || exchangeToSave.sourceAllocations;
+      onRefund?.({ ...exchangeToSave, sourceAllocations, originalPayment: sourceAllocations.length === 1 ? sourceAllocations[0].method : "Split", replacementBillId: bill.id, replacementOrderNumber: bill.orderNumber });
+    }
     if (!managedStock && unitStockRequirements.size) {
       setInventoryProducts((current) => applyUnitStockSale(current, cart));
     }
@@ -5703,18 +6010,23 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     setDiscount(0);
     setLoyaltyRedemption(0);
     setWalletRedemption(0);
+    setExchangeDraft(null);
     setSourceTableOrder(null);
     setOrderNumber(`${training ? "TRAIN" : "ORD"}-${Date.now().toString().slice(-6)}`);
     setOrderCreatedAt(new Date());
     checkoutBill.current = null;
     localStorage.removeItem(checkoutStorageKey);
-    if (!training && !isSupermarket) localStorage.removeItem(legacyCheckoutKey);
-    checkoutBusy.current = false;
+    if (!training && !isSupermarket && !tableCheckout) localStorage.removeItem(legacyCheckoutKey);
+    checkoutBusy.current = Boolean(tableCheckout);
+    setCheckoutSubmitting(false);
+    tableCheckout?.onComplete(bill);
+    return bill;
   }
 
   function checkout() {
     if (!cart.length) return;
     setPaymentError("");
+    if (exchangeDraft && checkoutTotal <= 0.005) { completeCheckout("Exchange"); return; }
     if (checkoutTotal <= 0.005 && appliedWalletRedemption > 0) {
       completeCheckout("Wallet");
       return;
@@ -5738,9 +6050,10 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
       notify("Add items before splitting payment");
       return;
     }
+    if (exchangeDraft && checkoutTotal <= 0.005) { completeCheckout("Exchange"); return; }
     const cashShare = Math.floor(checkoutTotal / 2);
     setPaymentMode("Split");
-    setSplitAmounts({ Cash: String(cashShare), UPI: String(Number((checkoutTotal - cashShare).toFixed(2))), Card: "", Credit: "" });
+    setSplitAmounts({ Cash: String(cashShare), UPI: String(Number((checkoutTotal - cashShare).toFixed(2))), Card: "", ...(!tableCheckout ? { Credit: "" } : {}) });
     setShowSplitPayment(true);
   }
 
@@ -5814,61 +6127,155 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   }
 
   function openRefund() {
-    setRefundDraft({ billId: "", payment: "", amount: "", reason: "" });
+    setRefundDraft({ returnType: "", billId: "", payment: "", amount: "", reason: "", customerMobile: "", quantities: {}, itemReasons: {} });
+    setRefundBillQuery("");
+    setRefundStep(1);
     setShowRefund(true);
   }
 
   function selectRefundBill(billId) {
-    const bill = (orderHistory || []).find((entry) => entry.id === billId || entry.orderNumber === billId);
-    const methods = bill
-      ? (bill.payment === "Split"
-        ? (bill.splitPayments || []).filter((entry) => Number(entry.amount || 0) > 0).map((entry) => entry.method)
-        : [bill.payment].filter(Boolean))
-      : [];
-    setRefundDraft({ billId, payment: methods[0] || "", amount: "", reason: "" });
+    const bill = refundableBills.find((entry) => entry.id === billId || entry.orderNumber === billId);
+    const payment = refundPayoutMethods.includes(bill?.payment) ? bill.payment : "Cash";
+    setRefundBillQuery(bill ? String(bill.orderNumber || bill.id) : "");
+    if (bill) setRefundStep(2);
+    setRefundDraft((current) => ({ returnType: current.returnType, billId, payment, amount: "", reason: "", customerMobile: String(bill?.customerMobile || "").replace(/\D/g, "").slice(-10), quantities: {}, itemReasons: {} }));
   }
 
-  function savePosRefund(event) {
+  function searchRefundBill(value) {
+    setRefundBillQuery(value);
+    const query = value.trim().toLowerCase();
+    const match = refundableBills.find((bill) => String(bill.orderNumber || "").toLowerCase() === query || String(bill.id || "").toLowerCase() === query);
+    if (match) selectRefundBill(match.id);
+    else setRefundDraft((current) => ({ ...current, billId: "", payment: "", amount: "", quantities: {}, itemReasons: {} }));
+  }
+
+  function selectRefundQuantity(lineIndex, value) {
+    setRefundDraft((current) => {
+      const quantities = { ...current.quantities, [lineIndex]: value };
+      const itemReasons = { ...current.itemReasons };
+      if (!Number(value)) delete itemReasons[lineIndex];
+      return { ...current, quantities, itemReasons, amount: selectedBillRefund(refundableItems, quantities).amount.toFixed(2) };
+    });
+  }
+
+  async function savePosRefund(event) {
     event.preventDefault();
     const amount = Number(refundDraft.amount);
+    if (!refundDraft.returnType) { notify("Choose Exchange, Refund, or Add to Wallet"); return; }
     if (!refundBill) {
-      notify("Select a completed bill before recording a refund");
+      notify("Select a completed bill before recording a return");
       return;
     }
-    if (!refundDraft.payment) {
-      notify("Select the payment method to refund");
+    if (refundDraft.returnType === "Refund" && !refundPayoutMethods.includes(refundDraft.payment)) {
+      notify("Choose a refund payment method");
       return;
     }
-    if (!Number.isFinite(amount) || amount <= 0) {
-      notify("Enter a valid refund amount");
+    if (!selectedRefund.items.length) {
+      notify("Select at least one item and quantity to refund");
       return;
     }
-    if (refundDraft.reason.trim().length < 5) {
-      notify("Enter a refund reason");
+    if (Object.entries(refundDraft.quantities).some(([index, quantity]) => Number(quantity) > 0 &&
+      !selectedRefund.items.some((item) => item.lineIndex === Number(index) && item.qty === Number(quantity)))) {
+      notify("Check the selected item quantities before saving");
       return;
     }
-    if (refundOriginalAmount <= 0) {
-      notify(`This bill has no ${refundDraft.payment} payment to refund`);
+    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
+      notify("Enter a valid return amount with up to 2 decimal places");
       return;
     }
-    if (amount > refundRemaining + 0.000001) {
-      notify(`Refund exceeds the remaining ${refundDraft.payment} payment amount`);
+    const itemsWithReasons = refundItemsWithReasons(selectedRefund.items, refundDraft.itemReasons).map((line) => {
+      const original = refundBill.items?.[line.lineIndex] || {};
+      const originalUnitPrice = Number(original.price || 0);
+      const originalLineValue = originalUnitPrice * line.qty;
+      return { ...line, originalUnitPrice, discountAmount: Number(Math.max(0, originalLineValue - line.amount).toFixed(2)), originalTaxRate: Number(original.tax ?? original.gstRate ?? original.taxRate ?? 0) };
+    });
+    if (itemsWithReasons.some((item) => item.reason.length < 5)) {
+      notify("Enter a reason of at least 5 characters for each selected item");
       return;
     }
-    onRefund?.({
+    if (amount > selectedRefund.amount + 0.000001 || amount > refundBillRemaining + 0.000001) {
+      notify("Refund exceeds the selected items or remaining bill amount");
+      return;
+    }
+    const destination = refundDraft.returnType === "Refund" ? refundDraft.payment : refundDraft.returnType === "Wallet" ? "Wallet" : "Exchange";
+    const allocation = allocateReturnSources(refundBill, refundLedger, amount, destination);
+    if (allocation.error) { notify(allocation.error); return; }
+    const mobile = String(refundDraft.customerMobile || "").replace(/\D/g, "").slice(-10);
+    if ((refundDraft.returnType === "Wallet" || destination === "Wallet") && !/^\d{10}$/.test(mobile)) { notify("Enter a valid 10-digit customer mobile number for wallet credit"); return; }
+    const returnEntry = {
+      returnType: refundDraft.returnType,
+      originalPayment: allocation.sourceAllocations.length === 1 ? allocation.sourceAllocations[0].method : "Split",
+      sourceAllocations: allocation.sourceAllocations,
+      customerName: refundBill.customerName || "Customer",
+      customerMobile: mobile,
       billId: refundBill.id,
       orderNumber: refundBill.orderNumber,
       amount,
-      payment: refundDraft.payment,
-      taxAmount: refundBill.total ? Number((Number(refundBill.tax || 0) * (amount / Number(refundBill.total))).toFixed(2)) : 0,
-      reason: refundDraft.reason.trim(),
-      status: training ? "Simulated refund" : refundDraft.payment === "Cash" ? "Refund recorded" : "External reversal required",
-    });
-    setRefundDraft({ billId: "", payment: "", amount: "", reason: "" });
+      items: itemsWithReasons,
+      payment: destination === "Wallet" ? "Store wallet" : destination,
+      taxAmount: selectedRefund.amount ? Number((selectedRefund.items.reduce((sum, item) => sum + item.taxAmount, 0) * amount / selectedRefund.amount).toFixed(2)) : 0,
+      reason: refundReasonSummary(itemsWithReasons, refundDraft.reason),
+      status: training ? "Simulated return" : destination === "Wallet" ? "Wallet pending" : destination === "Exchange" ? "Exchange completed" : destination === "Credit" ? "Credit adjusted" : ["Cash", "Original Payment Method", "Split Payment"].includes(destination) && allocation.sourceAllocations.every((source) => !["UPI", "Card", "Bank Transfer"].includes(source.method)) ? "Refund recorded" : "External reversal required",
+    };
+    if (returnEntry.returnType === "Exchange") {
+      if (tableCheckout || sourceTableOrder) { notify("Finish the table bill before starting an exchange"); return; }
+      setExchangeDraft(returnEntry);
+      setCustomerName(returnEntry.customerName);
+      setCustomerMobile(returnEntry.customerMobile);
+      notify("Choose replacement items, then complete the sale to save the exchange");
+    } else {
+      const saved = await onRefund?.(returnEntry);
+      if (!saved) return;
+      let walletStatement = null;
+      if (returnEntry.payment === "Store wallet" && !training) {
+        const normalized = normalizeCustomerStore(customerStore, loadStoredArray(`vestora-customer-master-${storeId}`), loadStoredArray(`vestora-customer-credit-settlements-${storeId}`));
+        const salesForStore = (allSalesLedger || []).filter((bill) => normalizeStoreId(bill.storeId) === normalizeStoreId(storeId));
+        const before = customerAccountBalanceFor(customerAccountBalances(normalized, salesForStore, refundLedger), mobile);
+        const credit = createWalletEntry({ customer: { name: returnEntry.customerName, mobile }, direction: "credit", amount, source: "POS return", method: "Return", orderNumber: returnEntry.orderNumber, reference: saved?.id || "" });
+        const adjustment = credit ? addCustomerWalletCredit(normalized, { ...credit, returnId: saved?.id }, salesForStore, [...refundLedger, saved].filter(Boolean)) : { store: normalized, allocations: [] };
+        setCustomerStore(() => adjustment.store);
+        localStorage.setItem(customerDetailsKey, JSON.stringify(adjustment.store));
+        if (cloudConfigured && online) {
+          try { await syncLocalStateKeyToCloud(customerDetailsKey); }
+          catch { setShowRefund(false); notify("The refund was recorded, but wallet confirmation is still syncing. No successful receipt was issued.", 9000); return; }
+        }
+        const after = customerAccountBalanceFor(customerAccountBalances(adjustment.store, salesForStore, [...refundLedger, saved].filter(Boolean)), mobile);
+        const allocation = adjustment.allocations.find((entry) => entry.customerKey === before?.key) || adjustment.allocations[0];
+        walletStatement = {
+          openingWalletBalance: Number(before?.walletBalance || 0), refundCredited: amount,
+          creditSettlementAmount: Number(allocation?.amount || 0), availableWalletBalance: Number(after?.walletBalance || 0),
+          originalCreditDue: Number(before?.balance || 0), remainingCreditDue: Number(after?.balance || 0), cashOutflow: 0,
+          walletEntryIds: adjustment.store.walletEntries.filter((entry) => entry.returnId === saved?.id).map((entry) => entry.id),
+          settlementIds: adjustment.store.settlements.filter((entry) => entry.walletDebitId && adjustment.store.walletEntries.some((wallet) => wallet.id === entry.walletDebitId && wallet.returnId === saved?.id)).map((entry) => entry.id),
+        };
+      }
+      if (saved && !training && !String(saved.status || "").toLowerCase().includes("external reversal required")) {
+        const creditApplied = allocation.sourceAllocations.filter((source) => source.method === "Credit").reduce((sum, source) => sum + Number(source.amount || 0), 0);
+        const creditStatement = creditApplied > 0 ? {
+          originalOutstanding: returnSources.filter((source) => source.method === "Credit").reduce((sum, source) => sum + source.amount, 0),
+          adjusted: creditApplied,
+          remaining: Math.max(0, returnSources.filter((source) => source.method === "Credit").reduce((sum, source) => sum + source.amount, 0) - creditApplied),
+        } : null;
+        const receiptDetails = { walletStatement, creditStatement, cashierName: currentUser?.name || "POS User", approverName: saved.approverName || "", status: walletStatement ? "Wallet credited" : saved.status };
+        const finalizedRefund = saved.id && onRefundUpdate ? await onRefundUpdate(saved.id, receiptDetails) : { ...saved, ...receiptDetails };
+        if (!finalizedRefund) {
+          setShowRefund(false);
+          notify("Refund was saved, but receipt confirmation is still syncing. Check refund history before retrying.", 9000);
+          return;
+        }
+        setCompletedRefund(finalizedRefund);
+        setShowRefundWalletDetails(false);
+        if (billingPrinter.autoPrintRefund) setAutoPrintRefundId(finalizedRefund.id);
+      } else if (saved?.status && String(saved.status).toLowerCase().includes("external reversal required")) {
+        notify("Refund recorded as pending. Confirm the provider reversal before issuing a successful receipt.");
+      }
+    }
+    setRefundDraft({ returnType: "", billId: "", payment: "", amount: "", reason: "", customerMobile: "", quantities: {}, itemReasons: {} });
     setShowRefund(false);
   }
 
   function loadReceptionOrder(order) {
+    if (voidApproval.pending || checkoutBusy.current) return notify("Finish the pending bill action before opening another bill.");
     const loadedItems = (Array.isArray(order.items) ? order.items : []).map((savedItem) => {
       const itemRecord = typeof savedItem === "string" ? { name: savedItem } : savedItem || {};
       const catalogMatch = catalogItems.find((item) => (
@@ -5887,6 +6294,12 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     if (!loadedItems.length) {
       notify(`${order.tableName || "Selected table"} has no saved bill items`);
       return;
+    }
+
+    // Opening a table bill parks the unrelated walk-in bill rather than
+    // replacing the active draft and silently discarding its entered items.
+    if (!tableCheckout && cart.length && !sourceTableOrder) {
+      setPosDraftState((current) => holdPosDraft(current, draftOwnerKey, makePosDraft("held")));
     }
 
     setCart(loadedItems);
@@ -5914,6 +6327,49 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     setSelectedReceptionOrderId("");
     setExpandedReceptionOrderId("");
     setShowReceptionQueue(true);
+  }
+
+  const paymentDialogs = <>
+      {terminalProgress && <div className="pine-checkout-progress" role="dialog" aria-modal="true" aria-label="Pine Labs payment"><div><CreditCard size={28} /><h2>{terminalProgress}</h2><p>Complete payment on the terminal. Keep this bill open; its payment reference is saved for recovery.</p></div></div>}
+      {showPaymentMethods && <PaymentMethodDialog
+        busy={checkoutSubmitting}
+        availableMethods={tableCheckout ? ["Cash", "UPI", "Card", "Split"] : undefined}
+        terminal={!training && hasPineLabsBridge()}
+        cloudUpi={cloudUpi}
+        training={training}
+        total={checkoutTotal}
+        exactTotal={amountDueBeforeRoundOff}
+        roundOffEnabled={roundOffEnabled}
+        roundOffAdjustment={roundOffAdjustment}
+        itemCount={cartItemCount}
+        orderNumber={orderNumber}
+        initialMethod={paymentMode}
+        customer={selectedBillCustomer}
+        error={paymentError}
+        couponInput={couponInput}
+        appliedCouponCode={appliedCouponCode}
+        couponMessage={couponMessage}
+        couponSavings={appliedCouponCode ? offerDiscount : 0}
+        couponName={appliedOffer?.name || ""}
+        onCouponInputChange={(value) => { setCouponInput(value.toUpperCase()); setCouponMessage(""); }}
+        onApplyCoupon={applyCouponCode}
+        onRemoveCoupon={removeCouponCode}
+        onRoundOffChange={(enabled) => { setPaymentError(""); setRoundOffEnabled(enabled); }}
+        onClose={() => { if (checkoutBusy.current) return; if (tableCheckout) tableCheckout.onClose(); else { setShowPaymentMethods(false); setPaymentMode(""); setPaymentError(""); } }}
+        onConfirm={confirmPayment}
+      />}
+      {showSplitPayment && <SplitPaymentDialog busy={checkoutSubmitting} training={training} total={checkoutTotal} amounts={splitAmounts} paidTotal={splitPaidTotal} methodCount={splitMethodCount} difference={splitDifference} valid={splitPaymentValid} orderNumber={orderNumber} error={paymentError} onAmountChange={(method, value) => { setPaymentError(""); setSplitAmounts((current) => ({ ...current, [method]: value })); }} onClose={() => { if (checkoutBusy.current) return; setShowSplitPayment(false); setPaymentError(""); setShowPaymentMethods(true); }} onSubmit={completeSplitPayment} />}
+  </>;
+
+  if (tableCheckout) {
+    const pending = checkoutBill.current;
+    return <div className="table-checkout-layer">
+      {pending && !checkoutSubmitting ? <div className="table-checkout-gate"><section role="dialog" aria-modal="true" aria-label="Resume table payment">
+        <header className="table-checkout-gate-head"><h2>Resume payment · {pending.orderNumber}</h2><button type="button" onClick={tableCheckout.onClose}>Back to bill</button></header>
+        <div className="table-checkout-recovery"><p>{pending.payment} · {formatPreciseMoney(pending.total)}</p><p>This payment is saved. Resume it to finish recording the bill.</p>{paymentError && <p role="alert">{paymentError}</p>}<button type="button" onClick={() => completeCheckout(pending.payment, pending.splitPayments)}>Resume payment</button></div>
+      </section></div> : paymentDialogs}
+      {checkoutSubmitting && !terminalProgress && <div className="pine-checkout-progress" role="status" aria-live="polite"><div><CreditCard size={28} /><h2>Recording payment…</h2><p>Keep this bill open until payment is complete.</p></div></div>}
+    </div>;
   }
 
   const billPaperClass = `bill-paper print-bill bill-paper-size-${billTemplate.printerSize === "58mm" ? "58" : "80"} bill-layout-${String(billTemplate.layout || "Detailed").toLowerCase()}`;
@@ -6001,9 +6457,10 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
               </span>
             </div>
           )}
-          <PosBillCustomer training={training} name={customerName} mobile={customerMobile} location={customerLocation} customers={billCustomers} showOnReceipt={billTemplate.showCustomer !== false} compact={!isSupermarket || Boolean(customerName || customerMobile)} onSaveCustomer={savePosCustomer} onAddWalletFunds={addPosWalletFunds} onRedeem={redeemCustomerWallet} onCredit={startCustomerCreditSale} onSettle={openCustomerSettlement} onChange={({ name, mobile, location }) => { setCustomerName(name); setCustomerMobile(mobile); setWhatsAppReceiptOptIn(false); setCustomerLocation(location || ""); setLoyaltyRedemption(0); setWalletRedemption(0); setPaymentError(""); }} />
-          {!training && cloudConfigured && customerMobile && customerMobileValid && <label className="whatsapp-receipt-consent">
-            <input type="checkbox" checked={whatsappReceiptOptIn} onChange={(event) => setWhatsAppReceiptOptIn(event.target.checked)} /> Customer agreed to receive this bill on WhatsApp
+          <PosBillCustomer training={training} whatsappBilling={cloudConfigured && !training} name={customerName} mobile={customerMobile} location={customerLocation} customers={billCustomers} showOnReceipt={billTemplate.showCustomer !== false} compact={!isSupermarket || Boolean(customerName || customerMobile)} onSaveCustomer={savePosCustomer} onAddWalletFunds={addPosWalletFunds} onRedeem={redeemCustomerWallet} onCredit={startCustomerCreditSale} onSettle={openCustomerSettlement} onChange={({ name, mobile, location }) => { setWhatsAppReceiptOptIn(receiptChoiceForCustomer({ previousMobile: customerMobile, mobile, requested: whatsappReceiptOptIn, training, configured: cloudConfigured })); setCustomerName(name); setCustomerMobile(mobile); setCustomerLocation(location || ""); setLoyaltyRedemption(0); setWalletRedemption(0); setPaymentError(""); }} />
+          {!training && cloudConfigured && customerMobile && customerMobileValid && <label className="whatsapp-receipt-choice">
+            <input type="checkbox" checked={whatsappReceiptOptIn} onChange={(event) => setWhatsAppReceiptOptIn(event.target.checked)} />
+            <span><strong>Send bill on WhatsApp after sale</strong><small>{whatsappReceiptOptIn ? `To ${customerMobile.startsWith("+") ? customerMobile : "+91 " + customerMobile} when this sale is saved` : "No WhatsApp message for this bill"}</small></span>
           </label>}
           {!customerMobile && cart.length > 0 && posOffers.some((offer) => offer.status === "Active" && (Number(offer.customerMaxUses || 0) > 0 || offer.customerQuantityLimits?.length)) && <p className="pos-customer-offer-hint">Select a customer with a mobile number to use customer-limited offers.</p>}
           <div ref={billItemsRef} className={isSupermarket ? "bill-items scrollable erp-receipt-items" : "bill-items scrollable"} tabIndex={isSupermarket ? -1 : 0} aria-label="Selected bill items">
@@ -6045,16 +6502,18 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
             {(isSupermarket || billTemplate.showTaxBreakup !== false) && <span>CGST / SGST included <strong>{formatPreciseMoney(cgst)} / {formatPreciseMoney(sgst)}</strong></span>}
             {billTemplate.showItemCount && <span className="pos-total-item-count">Items <strong>{cartItemCount}</strong></span>}
             <b>Grand total <strong>{formatPreciseMoney(billTotal)}</strong></b>
+            {exchangeDraft && <span>Exchange credit <strong>-{formatPreciseMoney(exchangeAmount)}</strong></span>}
             {appliedWalletRedemption > 0 && <span className="bill-applied-offer">Amount due now<strong>{formatPreciseMoney(checkoutTotal)}</strong></span>}
             <BillReceiptFooter billTemplate={billTemplate} />
           </div>
         </div>
+        {exchangeDraft && <div className="pos-exchange-credit" role="status"><strong>Exchange credit {formatMoney(exchangeAmount)}</strong><span>{!cart.length ? "Choose replacement items." : total - appliedWalletRedemption + 0.005 < exchangeAmount ? `Add replacements worth at least ${formatMoney(exchangeAmount)}.` : checkoutTotal > 0.005 ? `Balance to pay ${formatPreciseMoney(checkoutTotal)}. Choose a payment method at checkout.` : "No further payment needed."} The return is saved with the replacement bill.</span><button type="button" onClick={() => setExchangeDraft(null)}>Cancel exchange</button></div>}
         <div className="bill-actions">
           <button className="pos-hold-bill-button" type="button" onClick={holdCurrentBill} disabled={!cart.length}>Hold bill</button>
-          <button className={showRefund ? "refund-action active-secondary-action" : "refund-action"} onClick={openRefund}><ReceiptText size={17} /> Refund</button>
+          <button className={showRefund ? "refund-action active-secondary-action" : "refund-action"} onClick={openRefund}><ReceiptText size={17} /> Return</button>
           <button className={showOrderHistory ? "history-action active-secondary-action" : "history-action"} onClick={openOrderHistory}><History size={17} /> Order history</button>
           {sourceTableOrder && <button className="cancel-order-action" disabled={tableActionBusy} onClick={cancelLoadedTableBill}>Cancel full bill</button>}
-          <button className="primary pos-checkout-button" disabled={!cart.length || tableActionBusy} onClick={checkout}><span><CircleCheck size={19} /> Complete sale</span><strong>{formatPreciseMoney(checkoutTotal)} <ChevronRight size={18} /></strong></button>
+          <button className="primary pos-checkout-button" disabled={!cart.length || tableActionBusy || total - appliedWalletRedemption + 0.005 < exchangeAmount} onClick={checkout}><span><CircleCheck size={19} /> Complete sale</span><strong>{formatPreciseMoney(checkoutTotal)} <ChevronRight size={18} /></strong></button>
         </div>
       </div>
       {showHeldBills && (
@@ -6103,57 +6562,91 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
           </section>
         </div>
       )}
-      {posOtpDialog && (
-        <div className="shift-modal-backdrop" role="presentation">
-          <form className="shift-modal pos-refund-modal" role="dialog" aria-modal="true" aria-label="Verify POS bill action" onSubmit={verifyPosActionOtp}>
-            <div className="shift-modal-head">
-              <div><p>Security verification</p><h2>{posOtpDialog.action === "pos_item_add" ? "Add item to bill" : "Remove item from bill"}</h2></div>
-              <button type="button" onClick={cancelPosActionOtp}>Close</button>
-            </div>
-            <p>A WhatsApp verification code was sent to {posOtpDialog.maskedPhone || "the configured approver"}. Enter it to continue.</p>
-            <label>6-digit verification code
-              <input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={posOtpCode} onChange={(event) => setPosOtpCode(event.target.value.replace(/\D/g, "").slice(0, 6))} autoFocus required />
-            </label>
-            {posOtpDialog.error && <p className="pos-payment-error" role="alert">{posOtpDialog.error}</p>}
-            <div className="shift-actions pos-refund-actions">
-              <button type="button" onClick={cancelPosActionOtp}>Cancel</button>
-              <button className="primary-table-action" type="submit" disabled={posOtpBusy || posOtpCode.length !== 6}>{posOtpBusy ? "Verifying…" : "Verify and continue"}</button>
-            </div>
-          </form>
+      {voidApproval.dialog}
+      {completedRefund && <div className="shift-modal-backdrop" role="presentation"><section className="completed-bill-modal refund-success-modal" role="dialog" aria-modal="true" aria-label="Refund successful">
+        <button className="completed-bill-close" type="button" aria-label="Close refund receipt" onClick={() => setCompletedRefund(null)}><X size={19} /></button>
+        <div className="completed-bill-heading"><span className="completed-bill-check"><CircleCheck size={28} /></span><p>Refund Successful</p><h2>{completedRefund.receiptNumber}</h2><strong>{formatMoney(completedRefund.amount)}</strong><span>{completedRefund.payment === "Store wallet" ? "Customer Wallet" : completedRefund.payment}</span></div>
+        <div className="refund-success-summary"><strong>Refunded items</strong>{(completedRefund.items || []).map((item, index) => <div key={`${item.lineIndex}-${index}`}><span>{item.qty} × {item.name}</span><b>{formatMoney(item.amount)}</b></div>)}
+          {completedRefund.walletStatement && <><div><span>Credited to wallet</span><b>{formatMoney(completedRefund.walletStatement.refundCredited)}</b></div><div><span>Credit settlement</span><b>{formatMoney(completedRefund.walletStatement.creditSettlementAmount)}</b></div><div><span>Available wallet balance</span><b>{formatMoney(completedRefund.walletStatement.availableWalletBalance)}</b></div><div><span>Remaining credit dues</span><b>{formatMoney(completedRefund.walletStatement.remainingCreditDue)}</b></div></>}
+          {completedRefund.creditStatement && <><div><span>Credit adjusted</span><b>{formatMoney(completedRefund.creditStatement.adjusted)}</b></div><div><span>Remaining credit dues</span><b>{formatMoney(completedRefund.creditStatement.remaining)}</b></div></>}
         </div>
-      )}
+        {showRefundWalletDetails && completedRefund.walletStatement && <div className="refund-wallet-details" role="status"><strong>Customer wallet statement</strong><span>{completedRefund.customerName} · {completedRefund.customerMobile}</span><span>Opening balance: {formatMoney(completedRefund.walletStatement.openingWalletBalance)}</span><span>Refund credited: {formatMoney(completedRefund.walletStatement.refundCredited)}</span><span>Credit settled: {formatMoney(completedRefund.walletStatement.creditSettlementAmount)}</span><span>Available balance: {formatMoney(completedRefund.walletStatement.availableWalletBalance)}</span><span>Remaining credit dues: {formatMoney(completedRefund.walletStatement.remainingCreditDue)}</span></div>}
+        <RefundReceiptDocument refund={completedRefund} billTemplate={billTemplate} className="refund-print-receipt" hidden />
+        <div className="refund-success-actions"><button type="button" onClick={() => printRefundReceipt(false)}><Printer size={16} /> Print receipt</button><button type="button" onClick={() => printRefundReceipt(true)}><Download size={16} /> Download PDF</button><button type="button" disabled title="Refund receipt WhatsApp sending is not available in the current integration"><MessageCircle size={16} /> WhatsApp</button><button type="button" disabled={!completedRefund.walletStatement} onClick={() => setShowRefundWalletDetails((open) => !open)}>View customer wallet</button><button type="button" onClick={() => { const id = completedRefund.billId; setCompletedRefund(null); openOrderHistory(); setSelectedHistoryId(id); }}>View original invoice</button><button type="button" onClick={() => setCompletedRefund(null)}>Back to sales</button></div>
+      </section></div>}
       {showRefund && (
         <div className="shift-modal-backdrop" role="presentation">
-          <form className="shift-modal pos-refund-modal" onSubmit={savePosRefund}>
-            <div className="shift-modal-head">
-              <div><p>POS refund</p><h2>Refund completed bill</h2></div>
+          <form className="shift-modal pos-refund-modal" role="dialog" aria-modal="true" aria-label="Return completed bill" onSubmit={savePosRefund}>
+            <div className="shift-modal-head pos-refund-head">
+              <div><p>POS return</p><h2>Return completed bill</h2><span>Select returned items and how to settle their value.</span></div>
               <button type="button" onClick={() => setShowRefund(false)}>Close</button>
             </div>
-            <p className="pos-refund-help">{training ? "Practice refunds apply only to bills created in this training session. No actual money will be returned." : "Select a completed bill, enter the amount, and record the reason. Card, UPI, and wallet reversals still require the external provider."}</p>
-            <label>Completed bill
-              <select value={refundDraft.billId} onChange={(event) => selectRefundBill(event.target.value)}>
-                <option value="">Choose a bill</option>
-                {(orderHistory || []).map((bill) => <option key={bill.id} value={bill.id}>{bill.orderNumber || bill.id} · {formatMoney(Number(bill.total || 0))} · {formatDateTime(bill.createdAt)}</option>)}
-              </select>
-            </label>
-            <div className="pos-refund-fields">
-              <label>Payment method
-                <select value={refundDraft.payment} onChange={(event) => setRefundDraft((current) => ({ ...current, payment: event.target.value, amount: "" }))} disabled={!refundPaymentOptions.length}>
-                  {!refundPaymentOptions.length && <option value="">Choose bill first</option>}
-                  {refundPaymentOptions.map((method) => <option key={method}>{method}</option>)}
-                </select>
-              </label>
-              <label>Amount
-                <input type="number" min="0.01" step="0.01" max={refundRemaining || undefined} value={refundDraft.amount} onChange={(event) => setRefundDraft((current) => ({ ...current, amount: event.target.value }))} disabled={!refundBill} />
-              </label>
+            <div className="pos-return-options" role="group" aria-label="Return option">
+              {[["Exchange", "Exchange", "Use for replacement items"], ["Refund", "Refund", "Return the payment"], ["Wallet", "Add to Wallet", "Credit the customer wallet"]].map(([value, label, description]) => <button key={value} type="button" aria-label={label} aria-pressed={refundDraft.returnType === value} className={refundDraft.returnType === value ? "selected" : ""} onClick={() => setRefundDraft((current) => ({ ...current, returnType: value }))}><strong>{label}</strong><span>{description}</span></button>)}
             </div>
-            {refundBill && <div className="pos-refund-balance"><span>Refundable {refundDraft.payment || "payment"}</span><strong>{formatMoney(refundRemaining)}</strong></div>}
-            <label>Reason
-              <input value={refundDraft.reason} onChange={(event) => setRefundDraft((current) => ({ ...current, reason: event.target.value }))} placeholder="Customer refund reason" disabled={!refundBill} />
-            </label>
+            <div className="pos-refund-body">
+              <section className="pos-refund-selection" aria-label="Bill and returned items">
+                <label>Bill number
+                  <input type="search" list="pos-refundable-bills" value={refundBillQuery} onChange={(event) => searchRefundBill(event.target.value)} placeholder="Type or select a bill number" autoComplete="off" />
+                  <datalist id="pos-refundable-bills">
+                    {refundableBills.map((bill) => <option key={bill.id} value={bill.orderNumber || bill.id}>{formatMoney(Number(bill.total || 0))} · {formatDateTime(bill.createdAt)}</option>)}
+                  </datalist>
+                  {refundBillQuery.trim() && !refundBill && <small className="pos-refund-search-hint">No matching refundable bill. Check the bill number.</small>}
+                </label>
+                {refundBill && <div className="pos-return-bill-summary">
+                  <strong>{refundBill.orderNumber || refundBill.id}</strong><span>{formatDateTime(refundBill.completedAt || refundBill.createdAt)}</span>
+                  <span>{refundBill.customerName || "Walk-in customer"}</span><b>{formatMoney(Number(refundBill.total || 0))}</b>
+                </div>}
+                {refundBill ? <fieldset className="pos-refund-items">
+                  <legend>Items to refund</legend>
+                  <div className="pos-refund-item-list">
+                    {refundableItems.length > 0 && <div className="pos-return-item-columns"><span>Product</span><span>Return qty</span><span>Reason</span><span>Amount</span></div>}
+                    {refundableItems.length ? refundableItems.map((line) => <div className="pos-refund-item" key={line.lineIndex}>
+                      <div className="pos-refund-item-heading">
+                        <span className="pos-return-product"><input type="checkbox" aria-label={`Select ${line.name} for return`} checked={Number(refundDraft.quantities[line.lineIndex] || 0) > 0} disabled={!line.available} onChange={(event) => selectRefundQuantity(line.lineIndex, event.target.checked ? "1" : "0")} /><span><strong>{line.name}</strong><small>{line.available} of {line.quantity} available · {formatMoney(line.lineCents / 100)} on bill</small></span></span>
+                        <label>Return qty
+                          <select aria-label={`Refund quantity for ${line.name}, bill line ${line.lineIndex + 1}`} value={refundDraft.quantities[line.lineIndex] || "0"}
+                            onChange={(event) => selectRefundQuantity(line.lineIndex, event.target.value)} disabled={!line.available}>
+                            {Array.from({ length: line.available + 1 }, (_, qty) => <option key={qty} value={qty}>{qty}</option>)}
+                          </select>
+                        </label>
+                        <strong className="pos-return-line-amount">{formatMoney((line.lineCents / Math.max(1, line.quantity)) * Number(refundDraft.quantities[line.lineIndex] || 0) / 100)}</strong>
+                      </div>
+                      <label className="pos-refund-item-reason">Issue for {line.name}
+                        <select aria-label={`Return issue for ${line.name}, bill line ${line.lineIndex + 1}`} value={refundDraft.itemReasons[line.lineIndex] || ""}
+                          onChange={(event) => setRefundDraft((current) => ({ ...current, itemReasons: { ...current.itemReasons, [line.lineIndex]: event.target.value } }))}
+                          required={Number(refundDraft.quantities[line.lineIndex]) > 0} disabled={!Number(refundDraft.quantities[line.lineIndex])}>
+                          <option value="">Select an issue</option><option>Damaged item</option><option>Wrong item received</option><option>Expired product</option><option>Quality issue</option><option>Customer changed mind</option><option>Other return reason</option>
+                        </select>
+                      </label>
+                    </div>) : <p className="pos-refund-empty">No bill items available to refund.</p>}
+                  </div>
+                </fieldset> : <div className="pos-refund-empty pos-refund-empty-bill">Choose a completed bill to see its items.</div>}
+              </section>
+              <aside className="pos-refund-review" aria-label="Return details">
+                <div className="pos-refund-review-title"><span>{refundDraft.returnType === "Refund" ? "Refund details" : refundDraft.returnType === "Exchange" ? "Exchange details" : "Wallet credit"}</span><small>{selectedRefund.items.length} {selectedRefund.items.length === 1 ? "item" : "items"} selected</small></div>
+                <div className="pos-refund-item-total"><span>Selected item value</span><strong>{formatMoney(selectedRefund.amount)}</strong></div>
+                <div className="pos-refund-fields">
+                  {refundDraft.returnType === "Refund" && <label>Refund payment method
+                    <select value={refundDraft.payment} onChange={(event) => setRefundDraft((current) => ({ ...current, payment: event.target.value }))} disabled={!refundBill}>
+                      {refundPayoutMethods.map((method) => <option key={method} value={method}>{method === "Wallet" ? "Customer Wallet" : method}</option>)}
+                    </select>
+                  </label>}
+                  <label>Return amount
+                    <input type="number" min="0.01" step="0.01" max={Math.min(refundRemaining, selectedRefund.amount, refundBillRemaining) || undefined} value={refundDraft.amount} onChange={(event) => setRefundDraft((current) => ({ ...current, amount: event.target.value }))} disabled={!selectedRefund.items.length} />
+                  </label>
+                </div>
+                {refundBill && <div className="pos-refund-balance"><span>{refundDestination === "Credit" ? "Available credit adjustment" : "Available paid return value"}</span><strong>{formatMoney(refundRemaining)}</strong></div>}
+                {(refundDraft.returnType === "Wallet" || refundDraft.returnType === "Refund" && refundDraft.payment === "Wallet") && <label>Customer mobile<input type="tel" inputMode="numeric" maxLength={10} required value={refundDraft.customerMobile} onChange={(event) => setRefundDraft((current) => ({ ...current, customerMobile: event.target.value.replace(/\D/g, "").slice(0, 10) }))} placeholder="10-digit mobile" /></label>}
+                <label>Additional note <small>Optional, applies to the whole return</small>
+                  <input value={refundDraft.reason} onChange={(event) => setRefundDraft((current) => ({ ...current, reason: event.target.value }))} placeholder="Add a note if needed" disabled={!refundBill} />
+                </label>
+                <p className="pos-refund-help">{training ? "Practice only. No actual money will be returned." : refundDraft.returnType === "Wallet" ? "The return amount will be available in the customer wallet." : refundDraft.returnType === "Exchange" ? "Choose the payment method for any balance when completing the replacement bill." : "Card and UPI reversals must also be completed with the payment provider."}</p>
+              </aside>
+            </div>
             <div className="shift-actions pos-refund-actions">
               <button type="button" onClick={() => setShowRefund(false)}>Cancel</button>
-              <button className="primary-table-action" type="submit" disabled={!refundBill}>Save refund</button>
+              <button className="primary-table-action" type="submit" disabled={!refundDraft.returnType || !refundBill || !selectedRefund.items.length}>{refundDraft.returnType === "Exchange" ? "Start exchange" : refundDraft.returnType === "Wallet" ? "Add to wallet" : "Save refund"} · {formatMoney(Number(refundDraft.amount || 0))}</button>
             </div>
           </form>
         </div>
@@ -6190,33 +6683,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
           </form>
         </div>
       )}
-      {terminalProgress && <div className="pine-checkout-progress" role="dialog" aria-modal="true" aria-label="Pine Labs payment"><div><CreditCard size={28} /><h2>{terminalProgress}</h2><p>Complete payment on the terminal. Keep this bill open; its payment reference is saved for recovery.</p></div></div>}
-      {showPaymentMethods && <PaymentMethodDialog
-        terminal={!training && hasPineLabsBridge()}
-        cloudUpi={cloudUpi}
-        training={training}
-        total={checkoutTotal}
-        exactTotal={amountDueBeforeRoundOff}
-        roundOffEnabled={roundOffEnabled}
-        roundOffAdjustment={roundOffAdjustment}
-        itemCount={cartItemCount}
-        orderNumber={orderNumber}
-        initialMethod={paymentMode}
-        customer={selectedBillCustomer}
-        error={paymentError}
-        couponInput={couponInput}
-        appliedCouponCode={appliedCouponCode}
-        couponMessage={couponMessage}
-        couponSavings={appliedCouponCode ? offerDiscount : 0}
-        couponName={appliedOffer?.name || ""}
-        onCouponInputChange={(value) => { setCouponInput(value.toUpperCase()); setCouponMessage(""); }}
-        onApplyCoupon={applyCouponCode}
-        onRemoveCoupon={removeCouponCode}
-        onRoundOffChange={(enabled) => { setPaymentError(""); setRoundOffEnabled(enabled); }}
-        onClose={() => { setShowPaymentMethods(false); setPaymentMode(""); setPaymentError(""); }}
-        onConfirm={confirmPayment}
-      />}
-      {showSplitPayment && <SplitPaymentDialog training={training} total={checkoutTotal} amounts={splitAmounts} paidTotal={splitPaidTotal} methodCount={splitMethodCount} difference={splitDifference} valid={splitPaymentValid} orderNumber={orderNumber} error={paymentError} onAmountChange={(method, value) => { setPaymentError(""); setSplitAmounts((current) => ({ ...current, [method]: value })); }} onClose={() => { setShowSplitPayment(false); setPaymentError(""); setShowPaymentMethods(true); }} onSubmit={completeSplitPayment} />}
+      {paymentDialogs}
       {showReceptionQueue && (
         <div className="shift-modal-backdrop" role="presentation">
           <section className="shift-modal reception-queue-modal" role="dialog" aria-modal="true" aria-label="Reception billing queue">
@@ -6344,6 +6811,9 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
                   {Math.abs(Number(selectedHistoryBill.roundOff || 0)) >= 0.005 && <span>Round off<strong>{formatPreciseMoney(Number(selectedHistoryBill.roundOff || 0))}</strong></span>}
                   <b>Grand total<strong>{formatMoney(Number(selectedHistoryBill.total || 0))}</strong></b>
                 </div>
+                {refundLedger.filter((refund) => refund.billId === selectedHistoryBill.id || refund.billId === selectedHistoryBill.orderNumber).length > 0 && <section className="refund-history-receipts"><h3>Refund receipts</h3>
+                  {refundLedger.filter((refund) => refund.billId === selectedHistoryBill.id || refund.billId === selectedHistoryBill.orderNumber).map((refund) => <div key={refund.id}><span><strong>{refund.receiptNumber || refund.id}</strong><small>{formatDateTime(refund.createdAt)} · {refund.status || "Recorded"}</small></span><b>{formatMoney(refund.amount)}</b><button type="button" disabled={String(refund.status || "").toLowerCase().includes("external reversal required")} onClick={() => { setCompletedRefund({ ...refund, cashierName: refund.cashierName || currentUser?.name || "POS User" }); setShowOrderHistory(false); }}><Printer size={15} /> Reprint</button></div>)}
+                </section>}
                 <BillReceiptDocument bill={selectedHistoryBill} billTemplate={billTemplate} className="completed-receipt completed-print-receipt history-print-receipt" hidden />
               </div>
             )}
@@ -6360,11 +6830,12 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   );
 }
 
-function KDS({ storeId, notify, orders, setOrders, kotPrinter }) {
+function KDS({ storeId, notify, orders, setOrders, kotPrinter, enabled = true }) {
   const columns = ["New", "Preparing", "Ready", "Completed"];
   const busy = useRef(new Set());
 
   async function advance(id) {
+    if (!enabled) return;
     if (busy.current.has(id)) return;
     const ticket = orders.find((o) => o.id === id);
     if (!ticket) return;
@@ -6375,12 +6846,17 @@ function KDS({ storeId, notify, orders, setOrders, kotPrinter }) {
       }
     } catch (error) { notify(error.message); busy.current.delete(id); return; }
     setOrders((current) => current.map((order) => {
-      if (order.id !== id) return order;
+      if (order.id !== id || normalizeStoreId(order.storeId) !== storeId) return order;
       const next = order.isCancellation ? "Completed" : columns[Math.min(columns.indexOf(order.status) + 1, columns.length - 1)];
       notify(`${order.id} moved to ${next}`);
       return { ...order, status: next };
     }));
     busy.current.delete(id);
+  }
+
+  if (!enabled) {
+    const waiting = orders.filter((order) => order.status !== "Completed").length;
+    return <section className="screen kds-paused-screen"><div className="kds-paused-panel"><span className="kds-paused-icon"><ChefHat size={30} /></span><h2>Kitchen display is off</h2><p>An administrator paused KDS for this branch. Restaurant POS and table tickets are still saved.</p><strong>{waiting} {waiting === 1 ? "ticket" : "tickets"} waiting</strong><small>Turn on KDS in Settings → Kitchen display to continue serving tickets.</small></div></section>;
   }
 
   return (
@@ -6398,7 +6874,7 @@ function KDS({ storeId, notify, orders, setOrders, kotPrinter }) {
             {orders.filter((order) => order.status === column).map((order) => (
               <div className="ticket" key={order.id}>
                 <div className="ticket-head"><strong>{order.id}</strong><span>{order.table}<small>{order.age}</small></span></div>
-                {order.orderNumber && <span className="table-order-kot-label">Bill {order.orderNumber} · {order.isCancellation ? "CANCELLATION" : order.cancelled ? "CANCELLED" : order.isAddon ? `ADD-ON ${Math.max(1, Number(order.batchNumber || 2) - 1)}` : "ORIGINAL ORDER"}</span>}
+                {order.orderNumber && <span className="table-order-kot-label">Bill {order.orderNumber} · {order.isCancellation ? "CANCELLATION" : order.cancelled ? "CANCELLED" : order.isAddon ? `ADD-ON ${Math.max(1, Number(order.batchNumber || 2) - 1)}` : order.tableOrderId ? "TABLE ORDER" : "RESTAURANT POS"}</span>}
                 {order.cancellationNotice && <p className="table-order-notice">{order.cancellationNotice}</p>}
                 <div className="ticket-lines">{order.items.map((line) => <p key={line}>{line}</p>)}</div>
                 <div className="ticket-actions">
@@ -6413,7 +6889,8 @@ function KDS({ storeId, notify, orders, setOrders, kotPrinter }) {
   );
 }
 
-function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders = [], onSaveOrder, onSendKot, onSendReception, onCancelOrder, onCancelItem, kotPrinter, cloudStateReady = false }) {
+function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders = [], onSaveOrder, onSendKot, onSendReception, onCancelOrder, onCancelItem, kotPrinter, billTemplate, billingPrinter, checkoutContext, cloudStateReady = false }) {
+  const voidApproval = useVoidApproval({ storeId, notify });
   const [inventoryProducts] = useBusinessState(`vestora-inventory-${storeId}`, () => loadStoredArray(`vestora-inventory-${storeId}`));
   const [floors, setFloors] = useBusinessState(`vestora-floors-${storeId}`, () => {
     const saved = loadStoredArray(`vestora-floors-${storeId}`);
@@ -6451,6 +6928,7 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   const [qrTable, setQrTable] = useState(null);
   const [qrImage, setQrImage] = useState("");
   const [qrLoading, setQrLoading] = useState(false);
+  const [billPreviewTable, setBillPreviewTable] = useState(null);
   const visibleTables = tables.filter((table) => table.floor === floor);
   const selectedTable = tables.find((table) => table.id === selected);
   const catalogItems = filterSellableMenuItems(items || [], inventoryProducts || []);
@@ -6471,10 +6949,15 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   const workingSavedOrder = tableOrders.find((order) => String(order.id) === String(workingOrder?.id));
   const orderIsStale = Boolean(workingSavedOrder && (Number(workingSavedOrder.revision || 0) !== Number(workingOrder?.revision || 0) || workingSavedOrder.publicUpdatedAt !== workingOrder?.publicUpdatedAt || tableOrderFingerprint(workingSavedOrder) !== tableOrderFingerprint(workingOrder) || ["Paid", "Cancelled"].includes(workingSavedOrder.status)));
   const orderIsBilling = workingOrder?.status === "Ready for billing";
-  const canEditOrder = !orderBusy && !orderIsStale && !orderIsBilling;
+  const canEditOrder = !orderBusy && !orderIsStale && !orderIsBilling && !voidApproval.pending;
+  const orderDraftRef = useRef(null);
+  orderDraftRef.current = { selected, workingOrder, orderItems, orderNote, orderIsStale };
   const orderSubtotal = orderItems.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
   const orderItemCount = orderItems.reduce((sum, item) => sum + Number(item.qty || 0), 0);
   const pendingKitchenCount = orderItems.reduce((sum, item) => sum + Math.max(0, Number(item.qty || 0) - Number(workingOrder?.kotQuantities?.[getTableLineKey(item)] || 0)), 0);
+  const cancellationTickets = selectedTable ? tableOrders.filter((order) => String(order.tableId) === String(selectedTable.id) && String(order.storeId) === String(storeId))
+    .flatMap((order) => (order.cancellations || []).map((entry) => buildTableCancellationKot(order, entry)).filter(Boolean))
+    .sort((a, b) => String(b.kotCancelledAt).localeCompare(String(a.kotCancelledAt))) : [];
 
   useEffect(() => {
     if (orderSearchOpen) document.getElementById(`table-product-option-${activeOrderSuggestionIndex}`)?.scrollIntoView({ block: "nearest" });
@@ -6694,19 +7177,31 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
       setCancelReason("");
       setCancelQuantity(1);
       setCancelRequest({ type: "item", item });
+      setCancelUsed(false);
       return;
     }
+    if (delta < 0) return changeDraftItemWithApproval(item, -delta);
     setOrderItems((current) => current.map((entry) => getTableLineKey(entry) === String(itemId) ? { ...entry, qty: Number(entry.qty || 1) + delta } : entry).filter((entry) => entry.qty > 0));
   }
 
+  function changeDraftItemWithApproval(item, quantity) {
+    const expectedDraft = JSON.stringify(orderDraftRef.current);
+    return voidApproval.run(() => {
+      if (JSON.stringify(orderDraftRef.current) !== expectedDraft) throw new Error("This bill changed while waiting for approval. Review it and request a new code.");
+      setOrderItems((current) => current.map((entry) => getTableLineKey(entry) === getTableLineKey(item)
+        ? { ...entry, qty: Number(entry.qty) - quantity } : entry).filter((entry) => entry.qty > 0));
+    }, `Remove ${quantity} × ${item.name} from ${selectedTable.name} / ${workingOrder?.orderNumber || "new bill"}`,
+    billVoidTarget({ id: workingOrder?.id || `table:${selectedTable.id}:draft`, items: orderItems }, { items: orderItems.map((entry) => getTableLineKey(entry) === getTableLineKey(item)
+      ? { ...entry, qty: Number(entry.qty) - quantity } : entry).filter((entry) => entry.qty > 0) }));
+  }
+
   function removeOrderItem(itemId) {
-    if (orderBusy || orderIsStale) return;
+    if (orderBusy || orderIsStale || voidApproval.pending) return;
     const item = orderItems.find((entry) => getTableLineKey(entry) === String(itemId));
     const isSavedOrder = workingOrder?.items?.some((entry) => getTableLineKey(entry) === String(itemId));
     if (!item) return;
     if (!isSavedOrder) {
-      setOrderItems((current) => current.filter((entry) => getTableLineKey(entry) !== String(itemId)));
-      return;
+      return changeDraftItemWithApproval(item, Number(item.qty));
     }
     setCancelReason("");
     setCancelQuantity(item.qty);
@@ -6715,7 +7210,7 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   }
 
   function requestCancelOrder() {
-    if (!workingSavedOrder || orderBusy || orderIsStale) return;
+    if (!workingSavedOrder || orderBusy || orderIsStale || voidApproval.pending) return;
     setCancelReason("");
     setCancelRequest({ type: "order" });
     setCancelUsed(false);
@@ -6723,15 +7218,25 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
 
   async function confirmCancellation(event) {
     event.preventDefault();
+    if (!cancelRequest || orderBusy || orderIsStale) return;
     const reason = cancelReason.trim();
     if (reason.length < 5) {
       notify("Enter a cancellation reason of at least 5 characters");
       return;
     }
-    await performOrderAction(async () => {
+    const order = buildTableOrder();
+    const expectedDraft = JSON.stringify(orderDraftRef.current);
+    const summary = cancelRequest.type === "item"
+      ? `Cancel ${Number(cancelQuantity)} × ${cancelRequest.item.name} from bill ${order.orderNumber}`
+      : `Cancel full bill ${order.orderNumber} / ${order.tableName}`;
+    const planned = cancelRequest.type === "item"
+      ? cancelTableLine(order, getTableLineKey(cancelRequest.item), { qty: Number(cancelQuantity), reason, physicallyUsed: cancelUsed, cancelledAt: new Date().toISOString() })
+      : cancelTableBill(order, { reason, physicallyUsed: cancelUsed, cancelledAt: new Date().toISOString() });
+    return voidApproval.run((approvalToken) => performOrderAction(async () => {
+      if (JSON.stringify(orderDraftRef.current) !== expectedDraft) throw new Error("This bill changed while waiting for approval. Review it and request a new code.");
       const updated = cancelRequest.type === "item"
-        ? await onCancelItem(buildTableOrder(), cancelRequest.item, reason, Number(cancelQuantity), cancelUsed)
-        : await onCancelOrder(buildTableOrder(), reason, cancelUsed);
+        ? await onCancelItem(order, cancelRequest.item, reason, Number(cancelQuantity), cancelUsed, approvalToken)
+        : await onCancelOrder(order, reason, cancelUsed, approvalToken);
       setOrderItems(updated.items || []);
       setWorkingOrder(updated);
       if (updated.status === "Cancelled") {
@@ -6744,7 +7249,9 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
       setCancelRequest(null);
       setCancelReason("");
       setCancelUsed(false);
-    });
+      const cancellationKot = buildTableCancellationKot(updated, updated.cancellations?.at(-1));
+      if (cancellationKot) printTableSlip("kot", cancellationKot);
+    }), summary, billVoidTarget(workingOrder || order, planned.order));
   }
 
   function buildTableOrder(status = workingOrder?.status || "Taking order") {
@@ -6796,10 +7303,13 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
 
   function printTableSlip(type, order) {
     setPrintSlip({ type, order });
+    const ticketLabel = order.kotIsCancellation ? "Cancellation KOT" : "KOT";
     if (type === "kot" && kotPrinter?.type === "QZ Tray") {
       printKotWithQz({ printerName: kotPrinter.name, paper: kotPrinter.paper, copies: kotPrinter.copies, order })
-        .then(() => notify(`KOT printed on ${kotPrinter.name}`))
-        .catch((error) => notify(`QZ Tray print failed: ${error?.message || "Check QZ Tray and printer connection"}`));
+        .then(() => notify(`${ticketLabel} printed on ${kotPrinter.name}`))
+        .catch((error) => notify(order.kotIsCancellation
+          ? `Cancellation saved, but the KOT could not print: ${error?.message || "Check the printer connection"}. Use Reprint cancellation KOT.`
+          : `QZ Tray print failed: ${error?.message || "Check QZ Tray and printer connection"}`));
       return;
     }
     window.setTimeout(() => window.print(), 100);
@@ -6937,14 +7447,6 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
           {canManageAll && <button className="add-floor-button" type="button" onClick={() => { setShowFloorSetup(true); setNewFloorName(""); }}><Plus size={16} /> Add floor</button>}
           {canManageAll && <button className="delete-floor-button" type="button" onClick={deleteCurrentFloor} title={`Delete ${floor} floor`}><Trash2 size={16} /> Delete floor</button>}
         </div>
-        <dl className="tables-floor-summary" aria-label={`${floor} table status summary`}>
-          {tableStatuses.map((status) => (
-            <div key={status} className={`tables-summary-stat ${status.toLowerCase().replaceAll(" ", "-")}`}>
-              <dt><i aria-hidden="true" />{status}</dt>
-              <dd>{visibleTables.filter((table) => table.status === status).length}</dd>
-            </div>
-          ))}
-        </dl>
         <div className="tables-floor-header">
           <div><h3>{floor} floor</h3><p>{visibleTables.length} {visibleTables.length === 1 ? "table" : "tables"} · {visibleTables.reduce((total, table) => total + Number(table.seats || 0), 0)} seats</p></div>
           {canManageAll && <button className="tables-add-table" type="button" onClick={startAddTable}><Plus size={17} /> Add table</button>}
@@ -6995,6 +7497,15 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
           </div>
         </div>}
       </div>
+      {!!cancellationTickets.length && <details className="table-order-cancelled-lines table-cancellation-tickets">
+        <summary>{selectedTable.name} cancellation KOTs · {cancellationTickets.length}</summary>
+        <ol>{cancellationTickets.map((ticket) => <li key={ticket.kotCancellationId}>
+          <strong>{ticket.orderNumber} · {ticket.kotCancellationType === "order" ? "Full bill cancelled" : "Item cancelled"}</strong>
+          <span>{ticket.kotPrintItems.map((item) => `${item.qty} × ${item.name}${item.notes ? ` (${item.notes})` : ""}`).join(", ")}</span>
+          <span>{ticket.kotCancellationReason} · {new Date(ticket.kotCancelledAt).toLocaleString("en-IN")}</span>
+          <button type="button" disabled={orderBusy} onClick={() => printTableSlip("kot", { ...ticket, kotIsReprint: true })}>Reprint cancellation KOT</button>
+        </li>)}</ol>
+      </details>}
       {canManageAll && showFloorSetup && (
         <form className="floor-create-form" onSubmit={createFloor}>
           <div className="floor-create-copy"><strong>Create floor</strong><span>Add another dining area for this branch.</span></div>
@@ -7038,6 +7549,7 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
         {visibleTables.map((table, index) => (
           <div className={`table-layout-card ${reorderMode ? "reordering" : ""}`} key={table.id}>
             {reorderMode && <span className="table-position-badge" aria-label={`Position ${index + 1}`}>{index + 1}</span>}
+            {!reorderMode && <button type="button" className="table-bill-open" aria-label={`View and print bill for ${table.name}`} title="View and print bill" onClick={() => setBillPreviewTable(table)}><ReceiptText size={20} aria-hidden="true" /></button>}
             <button type="button" aria-pressed={selected === table.id} className={`table ${table.status.toLowerCase().replaceAll(" ", "-")} ${selected === table.id ? "selected-table" : ""}`} onClick={() => selectTable(table)}>
               <strong>{table.name}</strong>
               <span className="tables-status-pill"><i aria-hidden="true" />{table.status}</span>
@@ -7055,11 +7567,12 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
           </div>
         ))}
       </div>
+      {billPreviewTable && <TableBillDialog table={billPreviewTable} orders={openBillsForTable(tableOrders, billPreviewTable.id, storeId)} billTemplate={billTemplate} billingPrinter={billingPrinter} notify={notify} onClose={() => setBillPreviewTable(null)} printReceipt={printReceiptWithQz} renderReceipt={(bill, template) => <BillReceiptDocument bill={bill} billTemplate={template} className="table-bill-print-receipt" />} renderCheckout={checkoutContext ? (request) => <TableBillCheckout {...checkoutContext} {...request} /> : undefined} />}
       {showWaiterOrder && selectedTable && (
         <div className="shift-modal-backdrop waiter-order-backdrop" role="presentation">
           <section className="waiter-order-modal" role="dialog" aria-modal="true" aria-label={`Order for ${selectedTable.name}`}>
             <div className="waiter-order-head">
-              <div><p>Waiter ordering · {selectedTable.floor} floor</p><h2>{selectedTable.name} order</h2><span>{guestCount} seats · {workingOrder?.waiterName || currentUser?.name || "Waiter"}<br />Bill / Order {workingOrder?.orderNumber}</span></div>
+              <div><p>Waiter ordering · {selectedTable.floor} floor</p><h2>{selectedTable.name} order</h2><span>{guestCount} seats · {workingOrder?.waiterName || currentUser?.name || "Waiter"} · Bill / Order {workingOrder?.orderNumber}</span></div>
               <button type="button" disabled={orderBusy} onClick={() => setShowWaiterOrder(false)}>Close</button>
             </div>
             <div className="waiter-order-body">
@@ -7080,6 +7593,7 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
               <div className="waiter-cart-panel">
                 <div className="waiter-cart-head"><div><span>Table order</span><strong>{orderItemCount} items</strong></div><span className={`table-order-status ${String(workingOrder?.status || "taking-order").toLowerCase().replaceAll(" ", "-")}`}>{workingOrder?.status || "Taking order"}</span></div>
                 <div className="table-order-bill-ref"><div><small>Bill / order reference</small><strong>{workingOrder?.orderNumber}</strong><span>{selectedTable.name} · {orderIsBilling ? "Ready for payment" : (workingOrder?.kotIds || []).length ? `Next kitchen send: Add-on ${Math.max(1, Number(workingOrder?.kotBatchNumber || workingOrder?.kotIds?.length || 1))}` : "Original order"}</span></div></div>
+                <div className="waiter-cart-scroll">
                 {openTableBills.length > 1 && <label className="table-order-bill-picker">Open bill for this table<select disabled={orderBusy} value={workingOrder?.id || ""} onChange={(event) => { const bill = openTableBills.find((entry) => String(entry.id) === event.target.value); if (bill) openTableBill(bill); }}>{openTableBills.map((bill) => <option key={bill.id} value={bill.id}>{bill.orderNumber} · {bill.customerName || bill.waiterName || "Guest"} · {bill.status}</option>)}</select></label>}
                 {orderIsStale && <p className="table-order-notice" role="alert">This bill changed on another screen or was closed. Close and reopen it to load the latest items.</p>}
                 {orderIsBilling && <p className="table-order-notice">Waiting for payment. You can cancel items or the full bill here; reception will receive the updated total.</p>}
@@ -7088,18 +7602,26 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
                   {orderItems.map((item) => {
                     const lineKey = getTableLineKey(item);
                     const sentQty = Number(workingOrder?.kotQuantities?.[lineKey] || 0);
-                    return <div className="waiter-cart-line" key={lineKey}><div><strong>{item.name}</strong><small>{formatMoney(item.price)} each</small><span className="table-order-line-badge">{tableLineBatchLabel({ ...workingOrder, items: orderItems }, item)}</span><small className="table-order-sent-hint">{sentQty} sent · {Math.max(0, Number(item.qty) - sentQty)} not sent</small></div><div className="waiter-qty"><button type="button" aria-label={`Reduce ${item.name}`} disabled={!canEditOrder} onClick={() => changeOrderQty(lineKey, -1)}><Minus size={14} /></button><strong>{item.qty}</strong><button type="button" aria-label={`Add ${item.name}`} disabled={!canEditOrder} onClick={() => changeOrderQty(lineKey, 1)}><Plus size={14} /></button><button className="remove" type="button" aria-label={`Cancel ${item.name}`} disabled={orderBusy || orderIsStale} onClick={() => removeOrderItem(lineKey)}><Trash2 size={14} /></button></div><strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 0))}</strong><label className="table-order-item-note">Note for {item.name}<textarea aria-label={`Note for ${item.name}`} value={item.notes || ""} readOnly={sentQty > 0 || !canEditOrder} maxLength={240} onChange={(event) => setOrderItems((current) => current.map((line) => getTableLineKey(line) === lineKey ? { ...line, notes: event.target.value } : line))} placeholder="e.g. Less sugar, no ice" />{sentQty > 0 && <small>Already sent to kitchen. Cancel and add a replacement to change these instructions.</small>}</label></div>;
+                    return <div className="waiter-cart-line" key={lineKey}>
+                      <div><strong>{item.name}</strong><div className="waiter-item-meta"><small>{formatMoney(item.price)} each</small><span className="table-order-line-badge">{tableLineBatchLabel({ ...workingOrder, items: orderItems }, item)}</span><small className="table-order-sent-hint">{sentQty} sent · {Math.max(0, Number(item.qty) - sentQty)} not sent</small></div></div>
+                      <div className="waiter-qty"><button type="button" aria-label={`Reduce ${item.name}`} disabled={!canEditOrder} onClick={() => changeOrderQty(lineKey, -1)}><Minus size={14} /></button><strong>{item.qty}</strong><button type="button" aria-label={`Add ${item.name}`} disabled={!canEditOrder} onClick={() => changeOrderQty(lineKey, 1)}><Plus size={14} /></button><button className="remove" type="button" aria-label={`Cancel ${item.name}`} disabled={orderBusy || orderIsStale} onClick={() => removeOrderItem(lineKey)}><Trash2 size={14} /></button></div>
+                      <strong>{formatMoney(Number(item.price || 0) * Number(item.qty || 0))}</strong>
+                      {(item.notes || sentQty === 0 && canEditOrder) && <details className="table-item-note-editor"><summary>{item.notes ? `Note: ${item.notes}` : "Add item note"}</summary><label className="table-order-item-note">Note for {item.name}<textarea aria-label={`Note for ${item.name}`} rows={2} value={item.notes || ""} readOnly={sentQty > 0 || !canEditOrder} maxLength={240} onChange={(event) => setOrderItems((current) => current.map((line) => getTableLineKey(line) === lineKey ? { ...line, notes: event.target.value } : line))} placeholder="e.g. Less sugar, no ice" />{sentQty > 0 && <small>Already sent to kitchen. Cancel and add a replacement to change these instructions.</small>}</label></details>}
+                    </div>;
                   })}
                 </div>
-                <label className="table-order-item-note">Note for this bill<textarea value={orderNote} readOnly={!canEditOrder} maxLength={240} onChange={(event) => setOrderNote(event.target.value)} placeholder="General instructions for this table" /></label>
+                <details className="table-item-note-editor table-bill-note-editor"><summary>{orderNote ? `Bill note: ${orderNote}` : "Add a note for this bill"}</summary><label className="table-order-item-note">Note for this bill<textarea rows={2} value={orderNote} readOnly={!canEditOrder} maxLength={240} onChange={(event) => setOrderNote(event.target.value)} placeholder="General instructions for this table" /></label></details>
                 {!!workingOrder?.kotBatches?.length && <details className="table-order-batches"><summary>Kitchen sends · {workingOrder.kotBatches.length}</summary><ol>{workingOrder.kotBatches.map((batch) => <li key={batch.id}><strong>{batch.kind === "add-on" ? `Add-on ${batch.number - 1}` : "Original order"} · {workingOrder.orderNumber}</strong><span>{batch.items.map((item) => `${item.qty} × ${item.name}${item.notes ? ` (${item.notes})` : ""}`).join(", ")}</span><button type="button" disabled={orderBusy} onClick={() => printTableSlip("kot", { ...workingOrder, kotId: batch.id, kotPrintItems: batch.items, kotIsAddon: batch.kind === "add-on", kotBatchNumber: batch.number })}>Reprint kitchen ticket</button></li>)}</ol></details>}
-                {!!workingOrder?.cancellations?.length && <details className="table-order-cancelled-lines"><summary>Cancellation history · {workingOrder.cancellations.length}</summary><ol>{workingOrder.cancellations.map((entry, index) => <li key={`${entry.createdAt}-${index}`}><strong>{entry.type === "order" ? "Full bill" : `${entry.qty} × ${entry.name}`}</strong><span>{entry.reason} · {entry.actor || "Staff"}</span></li>)}</ol></details>}
+                {!!workingOrder?.cancellations?.length && <details className="table-order-cancelled-lines"><summary>Cancellation history · {workingOrder.cancellations.length}</summary><ol>{workingOrder.cancellations.map((entry, index) => <li key={`${entry.createdAt}-${index}`}><strong>{entry.type === "order" ? "Full bill" : `${entry.qty} × ${entry.name}`}</strong><span>{entry.reason} · {entry.actor || "Staff"}</span>{buildTableCancellationKot(workingOrder, entry) && <button type="button" disabled={orderBusy} onClick={() => printTableSlip("kot", { ...buildTableCancellationKot(workingOrder, entry), kotIsReprint: true })}>Reprint cancellation KOT</button>}</li>)}</ol></details>}
+                </div>
+                <div className="waiter-cart-footer">
                 <div className="waiter-order-total"><span>Estimated subtotal</span><strong>{formatMoney(orderSubtotal)}</strong></div>
                 <div className="waiter-order-actions">
                   {workingSavedOrder && <button className="cancel-order-action" type="button" disabled={orderBusy || orderIsStale} onClick={requestCancelOrder}><Trash2 size={16} /> Cancel full bill</button>}
                   <button className="save-order-action" type="button" onClick={saveOrderDraft} disabled={!orderItems.length || !canEditOrder}>{orderBusy ? "Saving…" : (workingOrder?.kotIds || []).length ? "Save add-on" : "Save order"}</button>
                   <button className="kot-action" type="button" onClick={printAndSendKot} disabled={!pendingKitchenCount || !canEditOrder}><Printer size={17} /> {(workingOrder?.kotIds || []).length ? "Send add-on KOT" : "Send KOT"}</button>
-                  <button className="reception-action" type="button" onClick={finishDining} disabled={!orderItems.length || !canEditOrder || pendingKitchenCount > 0}><ReceiptText size={17} /> Dining complete · Send reception</button>
+                  <button className="reception-action" type="button" onClick={finishDining} disabled={!orderItems.length || !canEditOrder || pendingKitchenCount > 0}><ReceiptText size={17} /> Send to reception</button>
+                </div>
                 </div>
               </div>
             </div>
@@ -7127,35 +7649,20 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
           </section>
         </div>
       )}
-      {cancelRequest && (
-        <div className="shift-modal-backdrop order-cancel-backdrop" role="presentation">
-          <form className="shift-modal order-cancel-modal" onSubmit={confirmCancellation}>
-            <div className="shift-modal-head">
-              <div><small>{selectedTable?.name} · Bill {workingOrder?.orderNumber}</small><h2>{cancelRequest.type === "order" ? "Cancel full bill" : "Cancel item"}</h2></div>
-              <button type="button" disabled={orderBusy} onClick={() => setCancelRequest(null)}>Close</button>
-            </div>
-            {cancelRequest.type === "item" && <label className="order-cancel-reason">Quantity to cancel<input type="number" min="1" max={cancelRequest.item.qty} step="1" value={cancelQuantity} onChange={(event) => setCancelQuantity(event.target.value)} required /></label>}
-            <div className="order-cancel-summary">
-              <span>{cancelRequest.type === "order" ? workingOrder?.orderNumber : cancelRequest.item.name}</span>
-              <strong>{cancelRequest.type === "order" ? formatMoney(orderSubtotal) : `${cancelRequest.item.qty} x ${formatMoney(cancelRequest.item.price)}`}</strong>
-            </div>
-            <label className="order-cancel-reason">Cancellation reason
-              <textarea autoFocus value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder="Enter the reason for this cancellation" minLength={5} maxLength={180} />
-            </label>
-            <label className="order-cancel-reason"><input type="checkbox" checked={cancelUsed} onChange={(event) => setCancelUsed(event.target.checked)} /> Food was physically prepared or used. Record its consumption once and classify it as waste.</label>
-            <div className="shift-modal-actions">
-              <button type="button" disabled={orderBusy} onClick={() => setCancelRequest(null)}>Keep order</button>
-              <button className="danger-confirm-action" type="submit" disabled={orderBusy}>{orderBusy ? "Cancelling…" : cancelRequest.type === "order" ? "Cancel full bill" : "Cancel item"}</button>
-            </div>
-          </form>
-        </div>
-      )}
+      {cancelRequest && <TableOrderCancelDialog
+        request={cancelRequest} tableName={selectedTable?.name} orderNumber={workingOrder?.orderNumber}
+        subtotal={orderSubtotal} itemCount={orderItemCount} quantity={cancelQuantity} onQuantityChange={setCancelQuantity}
+        reason={cancelReason} onReasonChange={setCancelReason} physicallyUsed={cancelUsed} onPhysicallyUsedChange={setCancelUsed}
+        busy={orderBusy || voidApproval.pending} onClose={() => setCancelRequest(null)} onConfirm={confirmCancellation} formatMoney={formatMoney}
+      />}
+      {voidApproval.dialog}
       {printSlip && (
         <div className="waiter-print-slip">
-          <div className="kot-ticket-head"><strong>{printSlip.type === "kot" ? printSlip.order.kotIsAddon ? `ADD-ON ${Math.max(1, Number(printSlip.order.kotBatchNumber || 2) - 1)} · KITCHEN ORDER TICKET` : "ORIGINAL KITCHEN ORDER TICKET" : "RECEPTION BILL REQUEST"}</strong><span>{printSlip.order.kotId || printSlip.order.orderNumber}</span></div>
+          <div className="kot-ticket-head"><strong>{printSlip.type === "kot" ? kotPrintTitle(printSlip.order) : "RECEPTION BILL REQUEST"}</strong><span>{printSlip.order.kotIsCancellation ? printSlip.order.orderNumber : printSlip.order.kotId || printSlip.order.orderNumber}</span></div>
           <div className="kot-meta"><span>Bill / Order <strong>{printSlip.order.orderNumber}</strong></span><span>Table <strong>{printSlip.order.tableName}</strong></span><span>Seats <strong>{printSlip.order.guestCount || 1}</strong></span><span>Waiter <strong>{printSlip.order.waiterName}</strong></span><span>Time <strong>{new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</strong></span></div>
           {printSlip.order.customerNote && <p><strong>Order note:</strong> {printSlip.order.customerNote}</p>}
-          <div className="kot-lines">{(printSlip.type === "kot" ? (printSlip.order.kotPrintItems || printSlip.order.items) : printSlip.order.items).map((item) => <p key={getTableLineKey(item)}>{item.qty} x {item.name}{item.notes && <><br /><small>Note: {item.notes}</small></>}</p>)}</div>
+          {printSlip.order.kotIsCancellation && <div className="kot-cancellation-notice"><strong>STOP PREPARATION</strong><p>Cancel only the quantities listed below.</p><p>Reason: {printSlip.order.kotCancellationReason}</p><p>Cancelled by: {printSlip.order.kotCancelledBy || "Staff"}</p><p>Cancelled at: {new Date(printSlip.order.kotCancelledAt).toLocaleString("en-IN")}</p></div>}
+          <div className="kot-lines">{(printSlip.type === "kot" ? (printSlip.order.kotPrintItems || printSlip.order.items) : printSlip.order.items).map((item) => <p key={getTableLineKey(item)}>{printSlip.order.kotIsCancellation ? "CANCEL " : ""}{item.qty} x {item.name}{item.notes && <><br /><small>Note: {item.notes}</small></>}</p>)}</div>
           {printSlip.type === "reception" && <div className="reception-slip-total"><span>Subtotal</span><strong>{formatMoney(printSlip.order.subtotal)}</strong><small>PAYMENT PENDING · OPEN IN POS RECEPTION QUEUE</small></div>}
           <small>UVPRO · {printSlip.type === "kot" ? (kotPrinter?.name || "KOT printer") : "RECEPTION"}</small>
         </div>
@@ -7675,9 +8182,11 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   }));
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
+  const [inventoryPage, setInventoryPage] = useState(1);
+  useEffect(() => { setInventoryPage(1); }, [query, filter, activeView]);
   useEffect(() => {
     if (!filterRequest?.id) return;
-    setFilter(["Low stock", "Negative stock"].includes(filterRequest.value) ? filterRequest.value : "All");
+    setFilter(["Low stock", "Negative stock", "Stock alerts"].includes(filterRequest.value) ? filterRequest.value : "All");
     setQuery("");
   }, [filterRequest?.id]);
   const [batchStockFilter, setBatchStockFilter] = useState("All batches");
@@ -7685,6 +8194,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const [editingId, setEditingId] = useState(null);
   const [productDetailsItem, setProductDetailsItem] = useState(null);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [importReview, setImportReview] = useState(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const productImportInput = useRef(null);
   const savingProductRef = useRef(false);
   const [pluPickerOpen, setPluPickerOpen] = useState(false);
   const [pluPickerQuery, setPluPickerQuery] = useState("");
@@ -7911,7 +8423,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       })(),
     }));
   };
-  const unitOptions = Array.from(new Set(["piece", "pcs", "box", "carton", "pack", "dozen", "kg", "g", "ltr", "ml", "cyl", ...items.map((item) => item.unit).filter(Boolean)]));
+  const standardStockUnit = (unit) => ["pc", "pcs", "piece", "pieces"].includes(String(unit || "").trim().toLowerCase())
+    ? "piece" : String(unit || "").trim();
+  const unitOptions = Array.from(new Set(["piece", "box", "carton", "pack", "dozen", "kg", "g", "ltr", "ml", "cyl", ...items.map((item) => standardStockUnit(item.unit)).filter(Boolean)]));
   const individualInventoryUnits = new Set(["piece", "pieces", "pcs", "pc", "each", "unit"]);
   const containerInventoryUnits = new Set(["box", "carton", "pack", "packet", "case", "dozen", "tray", "bundle"]);
   const suggestedUnitRelationship = (baseUnit, saleUnit, fallback = "unit_contains_base") => {
@@ -7921,7 +8435,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     if (individualInventoryUnits.has(base) && containerInventoryUnits.has(sale)) return "unit_contains_base";
     return fallback;
   };
-  const updateProductStockUnit = (unit) => setDraft((current) => {
+  const updateProductStockUnit = (enteredUnit) => setDraft((current) => {
+    const unit = standardStockUnit(enteredUnit);
     const productionUnit = productionUnitDefaults(unit);
     const previousBaseUnit = productionUnitDefaults(current.unit).baseUnit;
     return {
@@ -8098,24 +8613,40 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     };
   }, [cloudStateReady, storageKey, categoryStorageKey, categoryProfilesStorageKey, taxProfilesStorageKey, brandManufacturerProfilesStorageKey, departmentStorageKey, subcategoryStorageKey, brandStorageKey, manufacturerStorageKey, vendorStorageKey, transactionStorageKey, vendorPaymentsStorageKey]);
 
-  const getStatus = (item) => inventoryStockStatus(item, items);
+  const inventoryStockIndex = useMemo(() => createInventoryStockIndex(items), [items]);
+  const getStatus = (item) => inventoryStockStatus(item, items, inventoryStockIndex);
   const lowCount = variantParentProducts.filter((item) => getStatus(item) === "Low stock").length;
   const watchCount = variantParentProducts.filter((item) => getStatus(item) === "Watch").length;
   const healthyCount = variantParentProducts.filter((item) => getStatus(item) === "Healthy").length;
   const inventoryValue = items.reduce((total, item) => total + Number(item.stock || 0) * Number(item.cost || 0), 0);
   const normalizedQuery = query.trim().toLowerCase();
+  function matchesStockFilter(item) {
+    if (filter === "All") return true;
+    if (filter === "Stock alerts") return Boolean(inventoryStockAlert(item, items, inventoryStockIndex));
+    if (filter === "Negative stock") return inventoryProductStock(item, items, inventoryStockIndex) < 0;
+    return getStatus(item) === filter;
+  }
+  const parentNamesById = new Map(items.map((item) => [item.id, item.name]));
   const visibleItems = items.filter((item) => {
-    const parentName = items.find((entry) => entry.id === item.parentProductId)?.name || item.parentProductName || "";
+    const parentName = (item.parentProductId ? parentNamesById.get(item.parentProductId) : "") || item.parentProductName || "";
     const matchesSearch = !normalizedQuery || [item.name, item.variantLabel, parentName, item.sku, item.plu, item.barcode, item.internalBarcode, item.hsnCode, item.gstRate, item.department, item.category, item.subcategory, item.brand, item.manufacturer, item.preferredVendor]
       .some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery));
-    const matchesFilter = filter === "All" || (filter === "Negative stock" ? inventoryProductStock(item, items) < 0 : getStatus(item) === filter);
-    return matchesSearch && matchesFilter;
+    return matchesSearch && matchesStockFilter(item);
   });
   const visibleMasterProducts = variantParentProducts.filter((item) => {
     const productFields = getMasterProductFields(item);
-      return (filter === "All" || (filter === "Negative stock" ? inventoryProductStock(item, items) < 0 : getStatus(item) === filter)) && (!normalizedQuery || [item.name, item.sku, item.plu, productFields.barcode, item.internalBarcode, productFields.price, productFields.mrp, productFields.cost, productFields.sellingPrice, productFields.reorder, item.hsnCode, item.gstRate, item.department, item.category, item.subcategory, item.brand, item.manufacturer, item.preferredVendor, item.unit]
+    return matchesStockFilter(item) && (!normalizedQuery || [item.name, item.sku, item.plu, productFields.barcode, item.internalBarcode, productFields.price, productFields.mrp, productFields.cost, productFields.sellingPrice, productFields.reorder, item.hsnCode, item.gstRate, item.department, item.category, item.subcategory, item.brand, item.manufacturer, item.preferredVendor, item.unit]
       .some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery)));
   });
+  const inventoryPageSize = 100;
+  const visibleMasterPage = visibleMasterProducts.slice((inventoryPage - 1) * inventoryPageSize, inventoryPage * inventoryPageSize);
+  const visibleItemsPage = visibleItems.slice((inventoryPage - 1) * inventoryPageSize, inventoryPage * inventoryPageSize);
+  const inventoryPager = (count) => count > inventoryPageSize && <nav className="inventory-page-controls" aria-label="Inventory pages">
+    <span>Showing {Math.min((inventoryPage - 1) * inventoryPageSize + 1, count)}–{Math.min(inventoryPage * inventoryPageSize, count)} of {count}</span>
+    <button type="button" onClick={() => setInventoryPage((page) => Math.max(1, page - 1))} disabled={inventoryPage <= 1}>Previous</button>
+    <strong>Page {inventoryPage} of {Math.ceil(count / inventoryPageSize)}</strong>
+    <button type="button" onClick={() => setInventoryPage((page) => Math.min(Math.ceil(count / inventoryPageSize), page + 1))} disabled={inventoryPage >= Math.ceil(count / inventoryPageSize)}>Next</button>
+  </nav>;
   const allPluProducts = listPluProducts(sellableParentProducts);
   const visiblePluProducts = listPluProducts(sellableParentProducts, query);
   const pluPickerProducts = searchProductMaster(sellableParentProducts, pluPickerQuery);
@@ -8255,15 +8786,14 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   }, { subtotal: 0, tax: 0, total: 0 });
 
   const formatQuantity = (value) => Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
-  const generateSku = (excludedId = "") => {
-    const existingNumbers = new Set(items
-      .filter((item) => item.id !== excludedId && /^\d+$/.test(String(item.sku || "").trim()))
-      .map((item) => Number(item.sku)));
-    for (const item of items) if (item.internalBarcode) existingNumbers.add(Number(item.internalBarcode));
-    let serial = 1;
-    while (existingNumbers.has(serial)) serial += 1;
-    return String(serial).padStart(3, "0");
+  const menuCodes = () => {
+    const menu = loadStoredArray(`vestora-menu-items-${storeId}`);
+    return (Array.isArray(menu) ? menu : []).flatMap((item) => [
+      item?.sku, item?.barcode, item?.batchBarcode, item?.plu, item?.pluNumber,
+      ...(Array.isArray(item?.additionalBarcodes) ? item.additionalBarcodes : []),
+    ]).filter(Boolean);
   };
+  const generateSku = (excludedId = "") => nextProductCode(items, excludedId, menuCodes());
   const generateBatchLabel = (parentProductId, excludedId = "") => {
     const siblingLabels = items
       .filter((item) => item.parentProductId === parentProductId && item.id !== excludedId)
@@ -8735,12 +9265,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         const product = items.find((item) => String(item.id) === String(missingLink.itemId));
         throw new Error(`Link ${product?.name || "this item"} in Production → Setup before approving the purchase.`);
       }
-      const usedSkus = new Set(items.map((item) => String(item.sku || "").trim()).filter(Boolean));
-      const usedNumericSkus = new Set([...usedSkus].filter((sku) => /^\d+$/.test(sku)).map(Number));
-      for (const item of items) if (item.internalBarcode) usedNumericSkus.add(Number(item.internalBarcode));
+      const newProductCodes = new Set();
       const usedNames = new Set(items.map((item) => String(item.name || "").trim().toLowerCase()).filter(Boolean));
-      let nextSku = 1;
-      const resolvedLines = entry.lines.map((line) => {
+      const resolvedLines = await Promise.all(entry.lines.map(async (line) => {
         if (!line.itemId) throw new Error("Select an inventory item or choose Create new item");
         if (line.itemId !== "__new__") return line;
         const nameKey = String(line.name || "").trim().toLowerCase();
@@ -8748,16 +9275,14 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         if (usedNames.has(nameKey)) throw new Error(`${line.name.trim()} already exists; select it from inventory`);
         usedNames.add(nameKey);
         let sku = String(line.sku || "").trim();
-        if (sku && !/^\d+$/.test(sku)) throw new Error(`SKU for ${line.name.trim()} must contain digits only`);
-        if (!sku) {
-          while (usedNumericSkus.has(nextSku)) nextSku += 1;
-          sku = String(nextSku).padStart(3, "0");
-        }
-        if (usedSkus.has(sku) || usedNumericSkus.has(Number(sku))) throw new Error(`SKU ${sku} is already in use`);
-        usedSkus.add(sku);
-        usedNumericSkus.add(Number(sku));
-        return { ...line, sku };
-      });
+        if (!sku) sku = nextProductCode(items, "", [...newProductCodes, ...menuCodes()]);
+        if (!isFiveDigitProductCode(sku)) throw new Error(`SKU for ${line.name.trim()} must be five digits`);
+        if (newProductCodes.has(sku) || menuCodes().includes(sku) || productCodeInUse(items, sku)) throw new Error(`SKU ${sku} is already in use as a barcode`);
+        newProductCodes.add(sku);
+        const productId = line.productId || `INV-PUR-${draftId}-${line.id}`;
+        const reserved = await reserveGlobalProductCode(storeId, { id: productId, sku }, cloudJson, String(line.sku || "").trim());
+        return { ...line, sku: reserved.sku, productId, globalSku: true };
+      }));
       const now = new Date().toISOString();
       const purchaseId = draftRecord.purchaseNumber || purchaseDraftNumber(draftRecord);
       const result = applyPurchaseToInventory(items.map((item) => withProductionMeasure(item, kitchen)), resolvedLines, { timestamp: now, invoiceAdjustments: entry });
@@ -9387,8 +9912,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     try { purchaseUnits = normalizePurchaseUnits((draft.purchaseUnits || []).filter((size) => String(size.name).trim().toLowerCase() !== "pack" || String(size.quantity ?? "").trim() !== ""), { ...draft, productionBaseUnit, productionUnitFactor }); }
     catch (error) { return notify(error.message); }
     const barcode = String(draft.barcode || "").trim();
+    const resolvedSku = editingId ? String(existingItem?.sku || draft.sku || generateSku(editingId)).trim().toUpperCase() : generateSku();
     const pluEnabled = sellable && Boolean(draft.pluEnabled);
-    const plu = pluEnabled ? String(draft.plu || draft.sku || "").trim() : "";
+    const plu = pluEnabled ? String(editingId ? (draft.plu || draft.sku || "") : resolvedSku).trim() : "";
     if (pluEnabled && !plu) {
       notify("Could not generate the PLU code");
       return;
@@ -9473,9 +9999,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       notify(`PLU ${plu} is already in use`);
       return;
     }
-    const resolvedSku = editingId ? String(existingItem?.sku || draft.sku || generateSku(editingId)).trim().toUpperCase() : generateSku();
-    if (!editingId && !/^\d+$/.test(resolvedSku)) {
-      notify("SKU number must contain digits only");
+    if (!editingId && !isFiveDigitProductCode(resolvedSku)) {
+      notify("SKU number must be five digits");
       return;
     }
     const duplicateSku = items.some((item) => {
@@ -9487,12 +10012,16 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       notify("This SKU code is already in use");
       return;
     }
+    if (!editingId && productCodeInUse(items, resolvedSku)) {
+      notify("This SKU is already used as a barcode");
+      return;
+    }
     const savedProductId = editingId || draft.id || `INV-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
     const nextItem = {
       ...draft,
       classificationProfileId: undefined,
       id: savedProductId,
-      internalBarcode: existingItem?.internalBarcode,
+      internalBarcode: existingItem?.internalBarcode || (!editingId ? resolvedSku : undefined),
       name: draft.name.trim(),
       sku: resolvedSku,
       purchasable,
@@ -9531,6 +10060,21 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       cardPrice,
       updatedAt: new Date().toISOString(),
     };
+    if (!editingId) {
+      savingProductRef.current = true;
+      setSavingProduct(true);
+      setDraft((current) => ({ ...current, id: nextItem.id }));
+      try {
+        Object.assign(nextItem, await reserveGlobalProductCode(storeId, nextItem, cloudJson));
+        setDraft((current) => ({ ...current, id: nextItem.id, sku: nextItem.sku }));
+      } catch (error) {
+        notify(error.message || "Connect to the server to assign a unique SKU across all stores.");
+        return;
+      } finally {
+        savingProductRef.current = false;
+        setSavingProduct(false);
+      }
+    }
     let serverSaved = false;
     if (productionLedgerConfigured && inventoryWritesReady) {
       savingProductRef.current = true;
@@ -9641,8 +10185,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     const name = `${parent.name} - ${label}`;
     let sku = variantDraft.sku.trim();
     if (!sku) sku = generateSku();
-    if (!/^\d+$/.test(sku)) return notify("Batch SKU must contain digits only");
-    if (items.some((item) => item.id !== editingVariantId && (item.sku === sku || (/^\d+$/.test(String(item.sku || "")) && Number(item.sku) === Number(sku))))) return notify(`SKU ${sku} is already in use`);
+    if (!editingVariantId && !isFiveDigitProductCode(sku)) return notify("Batch SKU must be five digits");
+    if ((!editingVariantId || sku !== String(existingVariant?.sku || "")) && productCodeInUse(items, sku, editingVariantId)) return notify(`SKU ${sku} is already in use as a barcode`);
     const productFields = getMasterProductFields(parent);
     const inheritPricing = !variantDraft.sellingPrice && !variantDraft.mrp;
     const batchPrice = !variantDraft.sellingPrice ? productFields.sellingPrice : Number(variantDraft.sellingPrice);
@@ -9658,6 +10202,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       id: editingVariantId || variantDraft.id || `INV-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
       name,
       sku,
+      internalBarcode: existingVariant?.internalBarcode || (!editingVariantId ? sku : undefined),
       pluEnabled: isProductSellable(parent) && Boolean(parent.pluEnabled ?? parent.plu),
       plu: isProductSellable(parent) ? parent.plu || "" : "",
       purchasable: isProductPurchasable(parent),
@@ -9686,6 +10231,21 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       variantLabel: label,
       updatedAt: now,
     };
+    if (!editingVariantId) {
+      savingProductRef.current = true;
+      setSavingProduct(true);
+      setVariantDraft((current) => ({ ...current, id: variant.id }));
+      try {
+        Object.assign(variant, await reserveGlobalProductCode(storeId, variant, cloudJson, variantDraft.sku.trim()));
+        setVariantDraft((current) => ({ ...current, id: variant.id, sku: variant.sku }));
+      } catch (error) {
+        notify(error.message || "Connect to the server to assign a unique batch SKU across all stores.");
+        return;
+      } finally {
+        savingProductRef.current = false;
+        setSavingProduct(false);
+      }
+    }
     if (productionLedgerConfigured) {
       savingProductRef.current = true;
       setSavingProduct(true);
@@ -9784,6 +10344,92 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     link.click();
     URL.revokeObjectURL(url);
     notify("Inventory exported as CSV");
+  };
+
+  const downloadProductWorkbook = (template = false) => {
+    const blob = template ? productImportTemplateWorkbook() : productWorkbook(variantParentProducts);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = template ? "uvpro-product-import-template.xlsx" : `uvpro-product-master-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify(template ? "Blank Excel template downloaded" : "Product Master exported to Excel");
+  };
+  const chooseProductWorkbook = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const rows = await readProductWorkbook(file);
+      const results = reviewProductRows(rows, items).map((entry) => ({ ...entry, product: { ...entry.product, id: `INV-IMPORT-${crypto.randomUUID().replaceAll("-", "")}` } }));
+      setImportReview({ fileName: file.name, rows, results, key: crypto.randomUUID(), importedCount: 0 });
+    } catch (error) { notify(error.message || "Could not read the Excel workbook"); }
+  };
+  const saveProductWorkbook = async () => {
+    if (!importReview || importBusy || !canManageAll || !requireInventoryWritesReady()) return;
+    let results = importReview.results;
+    if (!importReview.importedCount) {
+      try { results = reviewProductRows(importReview.rows, items).map((entry, index) => ({ ...entry, product: { ...entry.product, id: importReview.results[index].product.id } })); }
+      catch (error) { notify(error.message); return; }
+      setImportReview((current) => current ? { ...current, results } : current);
+    }
+    if (results.some((result) => result.errors.length)) return notify("Correct the marked spreadsheet rows and import again");
+    setImportBusy(true);
+    const savedProducts = [];
+    let importedCount = importReview.importedCount || 0;
+    try {
+      for (let offset = importedCount; offset < results.length; offset += 500) {
+        const batch = results.slice(offset, offset + 500).map((result) => result.product);
+        const response = await cloudRequestJson(`/api/production/${encodeURIComponent(storeId)}/product-import/`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ products: batch, key: `${importReview.key}-${Math.floor(offset / 500)}` }),
+          signal: AbortSignal.timeout(300000),
+        });
+        const saved = await response.json();
+        if (!response.ok) throw new Error(Array.isArray(saved) ? saved.join(" ") : saved.error || saved.detail || `Import failed (${response.status})`);
+        if (!Array.isArray(saved?.products) || saved.products.length !== batch.length) throw new Error("The server did not confirm every product in this batch. Retry the remaining products.");
+        savedProducts.push(...saved.products);
+        importedCount += saved.products.length;
+        setImportReview((current) => current?.key === importReview.key ? { ...current, importedCount } : current);
+      }
+    } catch (error) {
+      notify(`${importedCount} of ${results.length} products imported. ${error.message || "The remaining products were not imported."} Use Import remaining to resume.`);
+    } finally {
+      if (savedProducts.length) {
+        try { await syncLocalStateKeyToCloud(storageKey); }
+        catch { notify("Products were saved on the server. Refresh Product Master to load the latest list."); }
+        const addChoices = (setter, field) => setter((current) => {
+          const known = new Set((current || []).map((value) => String(value).toLowerCase()));
+          const next = [...(current || [])];
+          for (const product of savedProducts) {
+            const value = String(product[field] || "").trim();
+            if (value && !known.has(value.toLowerCase())) { next.push(value); known.add(value.toLowerCase()); }
+          }
+          return next;
+        });
+        addChoices(setDepartments, "department");
+        addChoices(setCategories, "category");
+        addChoices(setBrands, "brand");
+        addChoices(setManufacturers, "manufacturer");
+        setSubcategories((current) => {
+          const next = { ...(current || {}) };
+          for (const product of savedProducts) {
+            if (!product.subcategory) continue;
+            const values = next[product.category] || [];
+            if (!values.some((value) => String(value).toLowerCase() === String(product.subcategory).toLowerCase())) next[product.category] = [...values, product.subcategory];
+          }
+          return next;
+        });
+      }
+      if (importedCount === results.length) {
+        setImportReview(null);
+        notify(`${importedCount} products imported with unique five-digit SKUs`);
+        Promise.all([departmentStorageKey, categoryStorageKey, brandStorageKey, manufacturerStorageKey, subcategoryStorageKey]
+          .map((key) => syncLocalStateKeyToCloud(key))).catch(() => notify("Products imported. Product setup choices will sync when the connection returns."));
+      }
+      setImportBusy(false);
+    }
   };
 
   const openPurchaseEntryFromOrder = (order) => {
@@ -9947,10 +10593,25 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         {activeView === "vendors" ? <div className="inventory-head-actions">
           <button className={vendorCreationFormOpen ? "" : "primary"} type="button" onClick={() => { if (vendorCreationFormOpen) resetVendorEditor(); else { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setVendorCreationFormOpen(true); } }}>{vendorCreationFormOpen ? "Back to vendors" : <><Plus size={18} /> Add vendor</>}</button>
         </div> : <div className="inventory-head-actions">
-          <button type="button" onClick={exportCsv}><Download size={17} /> Export CSV</button>
+          {activeView === "create" ? <>
+            <input ref={productImportInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={chooseProductWorkbook} aria-label="Choose Product Master Excel workbook" />
+            <button type="button" onClick={() => downloadProductWorkbook(true)}><Download size={17} /> Excel template</button>
+            {canManageAll && <button type="button" onClick={() => productImportInput.current?.click()} disabled={!inventoryWritesReady}><Upload size={17} /> Import Excel</button>}
+            <button type="button" onClick={() => downloadProductWorkbook()}><Download size={17} /> Export Excel</button>
+          </> : <button type="button" onClick={exportCsv}><Download size={17} /> Export CSV</button>}
           {canManageAll && (activeView === "variants" ? <button className="primary" type="button" onClick={() => openNewVariant()}><Plus size={18} /> Add product batch</button> : activeView === "purchase" ? <button className="primary" type="button" onClick={openPurchase}><Plus size={18} /> Add purchase entry</button> : <button type="button" onClick={() => activeView === "create" ? openCreate() : onViewChange ? onViewChange("create", true) : openCreate()} disabled={activeView === "create" && editorOpen}><Plus size={18} /> {activeView === "create" ? "New product" : "Product Master"}</button>)}
         </div>}
       </div>
+
+      {activeView === "create" && importReview && <div className="shift-modal-backdrop product-import-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !importBusy) setImportReview(null); }}>
+        <section className="product-import-dialog" role="dialog" aria-modal="true" aria-label="Review Product Master Excel import">
+          <div className="product-import-head"><div><small>PRODUCT MASTER · EXCEL IMPORT</small><h3>Review products before import</h3><p>{importReview.fileName} · {importReview.results.length} rows · {importReview.results.filter((result) => result.errors.length).length} need correction · {importReview.importedCount || 0} imported</p></div><button type="button" onClick={() => setImportReview(null)} disabled={importBusy} aria-label="Close import review"><X size={19} /></button></div>
+          <div className="product-import-note">Required: name, stock unit, department, category, GST rate, purchase price, and MRP/selling price for sellable items. Columns marked optional can be left blank. Blank SKUs receive unique five-digit codes across stores; Purchasable and Sellable default to Yes, and Status defaults to Active. Only new products are created with zero stock.</div>
+          <div className="product-import-table"><table><thead><tr><th>Excel row</th><th>Product</th><th>SKU</th><th>Category / unit</th><th>Prices</th><th>Check</th></tr></thead><tbody>{(importReview.results.some((result) => result.errors.length) ? importReview.results.filter((result) => result.errors.length) : importReview.results).slice(0, 100).map((result) => <tr key={result.row} className={result.errors.length ? "has-error" : ""}><td>{result.row}</td><td><strong>{result.product.name || "Missing name"}</strong></td><td>{result.product.sku || "Auto assign"}</td><td>{result.product.category || "—"} · {result.product.unit || "—"}</td><td>₹{result.product.price} purchase · ₹{result.product.sellingPrice} sale</td><td>{result.errors.length ? result.errors.join("; ") : "Ready"}</td></tr>)}</tbody></table></div>
+          <p className="product-import-note">Showing up to 100 {importReview.results.some((result) => result.errors.length) ? "rows needing correction" : "preview rows"}. All {importReview.results.length} rows are checked and imported in batches of 500.</p>
+          <div className="product-import-actions"><button type="button" onClick={() => downloadProductWorkbook(true)}>Download template</button><button type="button" onClick={() => productImportInput.current?.click()} disabled={importBusy}>Choose corrected file</button><button type="button" onClick={() => setImportReview(null)} disabled={importBusy}>Cancel</button><button type="button" className="primary" onClick={saveProductWorkbook} disabled={importBusy || importReview.results.some((result) => result.errors.length)}>{importBusy ? `Importing ${importReview.importedCount || 0} / ${importReview.results.length}…` : importReview.importedCount ? `Import remaining ${importReview.results.length - importReview.importedCount}` : `Import ${importReview.results.length} products`}</button></div>
+        </section>
+      </div>}
 
       {activeView === "variants" ? <div className="inventory-metrics batch-metrics">
         <article><span className="inventory-metric-icon"><Boxes size={21} /></span><div><small>Total batches</small><strong>{allProductBatches.length}</strong><em>{batchesInStock} stock-tracked with available stock</em></div></article>
@@ -9964,12 +10625,13 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         <article><span className="inventory-metric-icon"><BadgeIndianRupee size={21} /></span><div><small>Stock value</small><strong>{formatMoney(inventoryValue)}</strong><em>{healthyCount} healthy items</em></div></article>
       </div>}
 
-      {activeView === "stock" && ["Low stock", "Negative stock"].includes(filter) && <section className="panel inventory-workspace" aria-label={`${filter} products`}>
-        <div className="purchase-history-head"><div><span>Stock control</span><h3>{filter} products</h3></div><button type="button" onClick={() => setFilter("All")}>Close list</button></div>
+      {activeView === "stock" && ["Low stock", "Negative stock", "Stock alerts"].includes(filter) && <section className="panel inventory-workspace" aria-label={filter === "Stock alerts" ? filter : `${filter} products`}>
+        <div className="purchase-history-head"><div><span>Stock control</span><h3>{filter === "Stock alerts" ? filter : `${filter} products`}</h3></div><button type="button" onClick={() => setFilter("All")}>Close list</button></div>
         <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Product</th><th>Quantity</th><th>Reorder at</th><th>Status</th></tr></thead><tbody>
-          {visibleMasterProducts.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{formatQuantity(inventoryProductStock(item, items))} {item.unit || "units"}</td><td>{formatQuantity(getMasterProductFields(item).reorder)} {item.unit || "units"}</td><td><span className="inventory-status low-stock"><AlertTriangle size={14} /> {filter}</span></td></tr>)}
+          {visibleMasterPage.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{formatQuantity(inventoryProductStock(item, items, inventoryStockIndex))} {item.unit || "units"}</td><td>{formatQuantity(getMasterProductFields(item).reorder)} {item.unit || "units"}</td><td><span className="inventory-status low-stock"><AlertTriangle size={14} /> {filter === "Stock alerts" ? inventoryStockAlert(item, items, inventoryStockIndex) : filter}</span></td></tr>)}
           {!visibleMasterProducts.length && <tr><td className="inventory-empty" colSpan="4">{filter === "Negative stock" ? "No products currently have negative stock." : "No products are currently at or below their reorder level."}</td></tr>}
         </tbody></table></div>
+        {inventoryPager(visibleMasterProducts.length)}
       </section>}
 
       {activeView !== "stock" && <div className="panel inventory-workspace">
@@ -10017,7 +10679,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
               <div className="inventory-product-body">
               <div className="inventory-form-grid variant-form-grid">
                 <label className="batch-parent-field"><span>Parent product</span><select autoFocus value={variantDraft.parentProductId} disabled={Boolean(editingVariantId) || savingProduct} onChange={(event) => setVariantDraft((current) => ({ ...current, parentProductId: event.target.value, sku: "" }))} required><option value="">Select parent product</option>{variantParentProducts.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.sku}</option>)}</select><small>Choose an existing product from Product Master.</small></label>
-                <label><span>Batch SKU</span><input value={variantDraft.sku} inputMode="numeric" pattern="[0-9]*" maxLength="6" onChange={(event) => setVariantDraft((current) => ({ ...current, sku: event.target.value.replace(/\D/g, "") }))} placeholder="Auto-generated if blank" /></label>
+                <label><span>Batch SKU / UVPRO barcode</span><input value={variantDraft.sku} inputMode="numeric" pattern="[0-9]*" maxLength={editingVariantId ? 32 : 5} onChange={(event) => setVariantDraft((current) => ({ ...current, sku: event.target.value.replace(/\D/g, "") }))} placeholder="Auto-generated if blank" /><small>New batches receive a five-digit SKU that is unique across all stores.</small></label>
                 <label><span>Unit</span><input value={selectedVariantParent?.unit || "Select a parent product"} readOnly /></label>
                 <label><span>Batch selling price</span><input type="number" min="0" step="0.01" value={variantDraft.sellingPrice ?? ""} placeholder="Use parent price" onChange={(event) => setVariantDraft((current) => ({ ...current, sellingPrice: event.target.value }))} /></label>
                 <label><span>Batch MRP</span><input type="number" min="0" step="0.01" value={variantDraft.mrp ?? ""} placeholder="Use parent MRP" onChange={(event) => setVariantDraft((current) => ({ ...current, mrp: event.target.value }))} /></label>
@@ -10122,7 +10784,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                   {line.itemId === "__new__" && !productionLedgerConfigured && <tr><td colSpan="11"><div className="purchase-new-item-fields">
                     {withoutPurchaseTax && <label><span>Product GST %</span><select value={line.gstRate ?? line.taxRate ?? "0"} onChange={(event) => updatePurchaseLine(line.id, { gstRate: event.target.value, taxRate: event.target.value })}>{[...new Set([...gstRateOptions, Number(line.gstRate ?? line.taxRate ?? 0)])].sort((a, b) => a - b).map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label>}
                     <label><span>New item name</span><input value={line.name} onChange={(event) => updatePurchaseLine(line.id, { name: event.target.value })} placeholder="e.g. Wheat Flour" /></label>
-                    <label><span>SKU number</span><input value={line.sku} inputMode="numeric" pattern="[0-9]*" onChange={(event) => updatePurchaseLine(line.id, { sku: event.target.value.replace(/\D/g, "") })} placeholder="Auto-generated" /></label>
+                    <label><span>SKU / UVPRO barcode</span><input value={line.sku} inputMode="numeric" pattern="[0-9]*" maxLength="5" onChange={(event) => updatePurchaseLine(line.id, { sku: event.target.value.replace(/\D/g, "") })} placeholder="Auto-generated five-digit code" /></label>
                     <label><span>HSN code</span><input value={line.hsnCode || ""} inputMode="numeric" pattern="[0-9]*" maxLength="8" onChange={(event) => updatePurchaseLine(line.id, { hsnCode: event.target.value.replace(/\D/g, "").slice(0, 8) })} placeholder="4, 6, or 8 digits" /></label>
                     <label><span>Department</span><select value={line.department || "Food & Beverage"} onChange={(event) => updatePurchaseLine(line.id, { department: event.target.value })}>{departmentOptions.map((department) => <option key={department}>{department}</option>)}</select></label>
                     <label><span>Category</span><select value={line.category} onChange={(event) => { const category = event.target.value; const suggestions = inventorySubcategorySuggestions(category, items); updatePurchaseLine(line.id, { category, subcategory: suggestions[0] || "" }); }}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
@@ -10202,7 +10864,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
             <section className="inventory-product-form-section">
               <div className="inventory-product-section-head"><div><span className="inventory-section-number">01</span><strong>Product details</strong></div><span>Name, identification &amp; tax</span></div>
               <div className="inventory-form-grid inventory-product-details-grid">
-                <label className="inventory-product-auto-sku"><span>SKU number</span><input value={draft.sku} readOnly aria-describedby="inventory-auto-sku-help" /><small id="inventory-auto-sku-help">Auto-generated</small></label>
+                <label className="inventory-product-auto-sku"><span>SKU / UVPRO barcode</span><input value={editingId ? draft.sku : "Assigned when saved"} readOnly aria-describedby="inventory-auto-sku-help" /><small id="inventory-auto-sku-help">Five-digit SKU, unique across all stores and used as the barcode</small></label>
                 <label className="inventory-product-name-field"><span>Product name</span><ProductNameSearch value={draft.name} products={productNameSearchProducts} editingId={editingId} onChange={(value) => updateDraft("name", value)} onSelect={useProductAsTemplate} /></label>
                 <label><span>EAN code</span><input value={draft.barcode || ""} maxLength="32" onChange={(event) => updateDraft("barcode", event.target.value.replace(/\s/g, ""))} placeholder="Scan or enter EAN code" /></label>
                 <label><span>HSN code</span><InventoryCombobox ariaLabel="HSN code" value={draft.hsnCode || ""} options={hsnProfileOptions} placeholder="Select or enter HSN code" onChange={updateProductHsnCode} /><small className="inventory-product-tax-help">{selectedHsnProfiles.length === 1 ? `Setup linked to GST ${selectedHsnProfiles[0].gstRate}%. You can change either field.` : selectedHsnProfiles.length > 1 ? "This HSN has multiple saved GST options; choose the applicable GST rate." : "Saved HSN values are suggested, or enter a different valid code."}</small></label>
@@ -10362,7 +11024,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
             <table className="inventory-table">
               <thead><tr><th>Product</th><th>Quantity</th><th>SKU</th><th>PLU</th><th>EAN code</th><th>Internal barcode</th><th>HSN</th><th>GST</th><th>Price</th><th>Cost (incl. GST)</th><th>MRP</th><th>Selling price</th><th>Wholesale price</th><th>E-commerce price</th><th>Card price</th><th>Margin</th><th>Margin %</th><th>Markup %</th><th>Reorder at</th><th>Department</th><th>Category</th><th>Sub-category</th><th>Brand</th><th>Manufacturer</th><th>Unit</th><th>Batches</th>{canManageAll && <th><span className="sr-only">Actions</span></th>}</tr></thead>
               <tbody>
-                {visibleMasterProducts.map((item) => {
+                {visibleMasterPage.map((item) => {
                   const batchCount = productVariants.filter((batch) => batch.parentProductId === item.id).length + getProductEanMrpCombinations(item).length;
                   const packs = inventoryPackTotals(item, items);
                   const productFields = getMasterProductFields(item);
@@ -10372,7 +11034,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                   const markup = !sellable ? null : productFields.markupPercent === "" ? calculateMarkupPercentage(productFields.cost, productFields.sellingPrice) : Number(productFields.markupPercent);
                   return <tr key={item.id}>
                     <td><div className="inventory-item-cell"><span>{String(item.name || "P").slice(0, 1).toUpperCase()}</span><div><button type="button" className="product-details-trigger" onClick={() => setProductDetailsItem(item)} aria-label={`View details for ${item.name}`}>{item.name}</button><span className={isProductEnabled(item) ? "inventory-product-enabled" : "inventory-product-disabled"}>{isProductEnabled(item) ? "Enabled" : "Disabled"}</span><small>{item.subcategory || "Product Master"}{usage.type === "Asset" ? <span className="inventory-asset-badge">Purchase-only asset</span> : !usage.purchasable ? <span className="inventory-asset-badge">Sell only</span> : null}</small></div></div></td>
-                    <td className="inventory-master-quantity"><strong>{formatQuantity(packs ? packs.unopened : inventoryProductStock(item, items))}</strong> <span>{item.unit || "units"}{packs ? " unopened" : ""}</span>{packs && <small>{formatQuantity(packs.loose)} {item.productionBaseUnit} loose · {formatQuantity(packs.total)} {item.productionBaseUnit} total{packs.unverified ? " · Additional batch stock needs verification" : ""}</small>}</td>
+                    <td className="inventory-master-quantity"><strong>{formatQuantity(packs ? packs.unopened : inventoryProductStock(item, items, inventoryStockIndex))}</strong> <span>{item.unit || "units"}{packs ? " unopened" : ""}</span>{packs && <small>{formatQuantity(packs.loose)} {item.productionBaseUnit} loose · {formatQuantity(packs.total)} {item.productionBaseUnit} total{packs.unverified ? " · Additional batch stock needs verification" : ""}</small>}</td>
                     <td>{item.sku}</td>
                     <td>{item.plu || "-"}</td>
                     <td>{productFields.barcode || "-"}</td>
@@ -10409,6 +11071,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
               </tbody>
             </table>
           </div>
+          {inventoryPager(visibleMasterProducts.length)}
         </> : !["vendors", "variants", "purchase"].includes(activeView) && <>
         <div className="inventory-toolbar">
           <div className="inventory-search"><Search size={19} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search item, SKU, PLU, HSN, department, or category" /></div>
@@ -10422,7 +11085,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
           <table className="inventory-table">
             <thead><tr><th>Item</th><th>Classification</th><th>On hand</th><th>Reorder at</th><th>Unit cost</th><th>GST</th><th>Status</th>{canManageAll && <th><span className="sr-only">Actions</span></th>}</tr></thead>
             <tbody>
-              {visibleItems.map((item) => {
+              {visibleItemsPage.map((item) => {
                 const status = getStatus(item);
                 const stockRatio = Math.min(100, Number(item.reorder || 0) ? (Number(item.stock || 0) / Number(item.reorder)) * 70 : 100);
                 return <tr key={item.id}>
@@ -10440,6 +11103,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
             </tbody>
           </table>
         </div>
+        {inventoryPager(visibleItems.length)}
         </>}
       </div>}
       {activeView === "create" && productDetailsItem && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setProductDetailsItem(null); }}>
@@ -12791,7 +13455,7 @@ function Finance({ notify, canManageAll, salesLedger, refundLedger = [], storeId
     return <CustomerAccountsFinanceView notify={notify} canManageAll={canManageAll} storeId={storeId} salesLedger={salesLedger} refundLedger={refundLedger} />;
   }
   if (view !== "Expenses") {
-    return <FinanceExtendedView view={view} notify={notify} canManageAll={canManageAll} storeId={storeId} expenses={expenses} salesLedger={salesLedger} refundLedger={refundLedger} netSales={netSales} netGst={netGst} cashCollected={cashReceipts - cashRefunds} />;
+    return <FinanceExtendedView view={view} notify={notify} canManageAll={canManageAll} storeId={storeId} expenses={expenses} salesLedger={salesLedger} refundLedger={refundLedger} netSales={netSales} netGst={netGst} cashCollected={cashReceipts - cashRefunds} reportRequest={reportRequest} />;
   }
   return (
     <section className="screen finance-design-screen">
@@ -12851,7 +13515,7 @@ function Finance({ notify, canManageAll, salesLedger, refundLedger = [], storeId
   );
 }
 
-function FinanceExtendedView({ view, notify, canManageAll, storeId, expenses, salesLedger = [], refundLedger = [], netSales, netGst, cashCollected }) {
+function FinanceExtendedView({ view, notify, canManageAll, storeId, expenses, salesLedger = [], refundLedger = [], netSales, netGst, cashCollected, reportRequest = null }) {
   const keyByView = {
     Receipts: `vestora-finance-receipts-${storeId}`,
     "Bank Accounts": `vestora-finance-bank-accounts-${storeId}`,
@@ -13628,24 +14292,26 @@ async function printKotWithQz({ printerName, paper, copies = 1, order, isTest = 
   if (!printerName?.trim()) throw new Error("Choose a printer from the QZ Tray printer list");
   await configureQzSecurity();
   if (!qz.websocket.isActive()) await qz.websocket.connect();
-  const ticketId = isTest ? "TEST-KOT" : order?.kotId || order?.orderNumber || "KOT";
-  const title = isTest ? "QZ TRAY TEST PRINT" : order?.kotIsAddon ? `ADD-ON ${Math.max(1, Number(order.kotBatchNumber || 2) - 1)} · KITCHEN ORDER TICKET` : "KITCHEN ORDER TICKET";
-  const lines = isTest
-    ? [{ qty: 1, name: "Printer test" }, { qty: 1, name: "KOT connection" }]
-    : order?.kotPrintItems || order?.items || [];
-  const itemsHtml = lines.map((item) => `<p><b>${escapePrintHtml(item.qty || 1)} ×</b> ${escapePrintHtml(item.name)}${item.notes ? `<br><small>${escapePrintHtml(item.notes)}</small>` : ""}</p>`).join("");
-  const width = paper === "58mm" ? "52mm" : "72mm";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:0}*{box-sizing:border-box}body{font-family:Arial,sans-serif;width:${width};margin:0;padding:3mm;color:#000;font-size:12pt}header{text-align:center;border-bottom:1px dashed #000;padding-bottom:2mm;margin-bottom:2mm}h2{font-size:14pt;margin:0 0 2mm}header strong{font-size:12pt}.meta{font-size:10pt;margin:1mm 0 3mm}.items p{margin:2mm 0;word-break:break-word}footer{border-top:1px dashed #000;margin-top:3mm;padding-top:2mm;text-align:center;font-size:9pt}</style></head><body><header><h2>${title}</h2><strong>${escapePrintHtml(ticketId)}</strong></header><div class="meta">${isTest ? "UVPRO KOT printer test" : `Bill / Order: ${escapePrintHtml(order?.orderNumber || "—")}<br>Table: ${escapePrintHtml(order?.tableName || "—")}<br>Waiter: ${escapePrintHtml(order?.waiterName || "—")}<br>${escapePrintHtml(new Date().toLocaleString("en-IN"))}${order?.customerNote ? `<br>Order note: ${escapePrintHtml(order.customerNote)}` : ""}`}</div><main class="items">${itemsHtml}</main><footer>UVPRO · ${escapePrintHtml(printerName)}</footer></body></html>`;
+  const html = buildKotPrintHtml({ printerName, paper, order, isTest });
   const config = qz.configs.create(printerName, { copies: Math.max(1, Math.min(5, Number(copies) || 1)), margins: 0 });
   return qz.print(config, [{ type: "pixel", format: "html", flavor: "plain", data: html }]);
 }
 
-async function printReceiptWithQz({ printerName, paper, copies = 1, selector, beforeSend }) {
+async function printReceiptWithQz({ printerName, paper, copies = 1, selector, beforeSend, autoCut }) {
   if (!printerName?.trim()) throw new Error("Choose a printer in Billing printer connection settings");
   const receipt = document.querySelector(selector);
   if (!receipt) throw new Error("The bill is not ready to print");
   await configureQzSecurity();
   if (!qz.websocket.isActive()) await qz.websocket.connect();
+
+  if (typeof autoCut === "boolean") {
+    // Table receipts use one ESC/POS job, with feed/cut after each complete
+    // copy. A second, separate cutter job could cut another bill in the queue.
+    const bytes = await prepareRasterReceipt({ selector, paper, copies, autoCut });
+    const config = qz.configs.create(printerName, { copies: 1 });
+    if (beforeSend && !await beforeSend()) return false;
+    return qz.print(config, [{ type: "raw", format: "command", flavor: "base64", data: printerBytesToBase64(bytes) }]);
+  }
 
   const width = receiptPaperWidth(paper);
   const fontSize = receiptFontSize(receipt.dataset.receiptFontSize || receipt.style.getPropertyValue("--bill-font-size"));
@@ -14037,13 +14703,14 @@ function OffersPromotions({ notify, canManage, storeId, productItems = [], activ
   );
 }
 
-function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastShiftClose, reportMenu, comparisonStores = [], comparisonSalesLedger = [], activeView = "Sales reports", onReportChange, availableReports = reports, availableFinanceReports = [], availableProductionReports = [], onOpenFinanceReport, onOpenProductionReport }) {
+function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastShiftClose, reportMenu, comparisonStores = [], comparisonSalesLedger = [], activeView = "Sales reports", initialRange, onBackToDashboard, onReportChange, availableReports = reports, availableFinanceReports = [], availableProductionReports = [], onOpenFinanceReport, onOpenProductionReport }) {
   const [selectedReport, setSelectedReport] = useState(activeView);
-  const [range, setRange] = useState("Today");
+  const [range, setRange] = useState(initialRange || (activeView === "Open counter shifts" ? "All" : "Today"));
   const [reportSearch, setReportSearch] = useState("");
   const [reportDate, setReportDate] = useState("");
   const [reportFilter, setReportFilter] = useState("All");
   const [reportCategory, setReportCategory] = useState("");
+  const [reportShifts] = useBusinessState(`vestora-shifts-${storeId}`, () => loadStoredArray(`vestora-shifts-${storeId}`));
   const [reportInventory] = useBusinessState(`vestora-inventory-${storeId}`, () => stripUntouchedDefaultRecords(loadStoredArray(`vestora-inventory-${storeId}`), defaultInventoryItems, ["updatedAt"]));
   const [reportRecipes] = useBusinessState(`vestora-recipes-${storeId}`, () => stripUntouchedDefaultRecords(loadStoredArray(`vestora-recipes-${storeId}`), defaultRecipes, ["changedAt", "changedBy"]));
   const categoryOf = useMemo(() => reportCategoryResolver(reportMenu, reportInventory), [reportMenu, reportInventory]);
@@ -14055,6 +14722,11 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
   useEffect(() => {
     setReportFilter("All");
     setReportCategory("");
+    if (selectedReport === "Open counter shifts") {
+      setRange("All");
+      setReportDate("");
+      setReportSearch("");
+    }
   }, [selectedReport]);
 
   function selectReport(name, message = true) {
@@ -14067,7 +14739,12 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
     window.scrollTo(0, 0);
     if (message) notify(`${name} report opened`);
   }
-  const rangeLedger = salesLedger.filter((bill) => reportDate ? isOnReportDate(bill.createdAt, reportDate) : isInReportRange(bill.createdAt, range));
+  const rangeLedger = salesLedger.filter((bill) => {
+    const isDaily = selectedReport === "Daily sales";
+    if (isDaily && !isCompletedOperationalSale(bill)) return false;
+    const posted = isDaily ? bill.completedAt || bill.createdAt : bill.createdAt;
+    return reportDate ? isOnReportDate(posted, reportDate) : isInReportRange(posted, range);
+  });
   const todayLedger = salesLedger.filter((bill) => isTodayDate(bill.createdAt));
   const ledgerSales = rangeLedger.reduce((sum, bill) => sum + Number(bill.total || 0), 0);
   const ledgerTax = rangeLedger.reduce((sum, bill) => sum + Number(bill.tax || 0), 0);
@@ -14108,7 +14785,7 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
       amounts.tax += tax;
       byRate.set(rate, amounts);
     }
-    return [bill.id, formatDateTime(bill.createdAt), bill.orderType, bill.itemCount || 0, bill.payment,
+    return [bill.id, formatDateTime(bill.completedAt || bill.createdAt), bill.orderType, bill.itemCount || 0, bill.payment,
       Number(bill.tax || 0), Number(bill.discount || 0), Number(bill.total || 0),
       bill.customerName || "Walk-in", lines.reduce((sum, line) => sum + line.gross, 0) / 100,
       lines.reduce((sum, line) => sum + line.sales, 0) / 100,
@@ -14185,7 +14862,6 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
     row.category,
   ]);
   const latestRows = rangeLedger.slice(0, 10).map((bill) => [bill.id, reportDateLabel(localDateKey(bill.createdAt)), bill.orderType, bill.payment, formatMoney(bill.total || 0)]);
-  const closeVariance = Number(lastShiftClose?.variance || 0);
   const rangeVoids = voidLedger.filter((entry) => reportDate ? isOnReportDate(entry.createdAt, reportDate) : isInReportRange(entry.createdAt, range));
   const rangeRefunds = refundLedger.filter((entry) => reportDate ? isOnReportDate(entry.createdAt, reportDate) : isInReportRange(entry.createdAt, range));
   const categoryMoneyColumns = [3, 4, 5, 6, 7];
@@ -14243,30 +14919,30 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
     entry.reason || entry.status,
   ]);
   const refundRows = rangeRefunds.map((entry) => [
-    "Refund",
+    entry.returnType === "Wallet" ? "Wallet credit" : entry.returnType || "Refund",
     entry.id,
     formatDateTime(entry.createdAt),
-    entry.billId,
-    "-",
+    `${entry.billId}${entry.items?.length ? ` · ${entry.items.map((item) => `${item.qty} ${item.name}`).join(", ")}` : ""}`,
+    entry.items?.length ? entry.items.reduce((sum, item) => sum + Number(item.qty || 0), 0) : "-",
     entry.payment,
     formatMoney(Number(entry.amount || 0)),
     entry.reason,
   ]);
   const voidRefundRows = [...refundRows, ...voidRows];
-  const shiftCloseRows = lastShiftClose ? [[
-    formatDateTime(lastShiftClose.closedAt),
-    formatMoney(Number(lastShiftClose.openingBalance || 0)),
-    formatMoney(Number(lastShiftClose.cashSales || 0)),
-    formatMoney(Number(lastShiftClose.expectedClosingCash || 0)),
-    formatMoney(Number(lastShiftClose.closingBalance || 0)),
-    formatPreciseMoney(Number(lastShiftClose.upiSales || 0)),
-    formatPreciseMoney(Number(lastShiftClose.enteredClosingUpi || 0)),
-    formatPreciseMoney(Number(lastShiftClose.cardSales || 0)),
-    formatPreciseMoney(Number(lastShiftClose.enteredClosingCard || 0)),
-    ...["enteredClosingMealPass", "enteredClosingCoupon", "enteredClosingSodexo", "enteredClosingGiftVoucher"].map((key) => lastShiftClose[key] == null ? "—" : formatPreciseMoney(Number(lastShiftClose[key]))),
-    closeVariance === 0 ? "Tallied" : `${closeVariance > 0 ? "Excess" : "Short"} ${formatMoney(Math.abs(closeVariance))}`,
-    lastShiftClose.varianceNote || "No variance note",
-  ]] : [["No shift close saved yet", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]];
+  const openShiftRows = openCounterShifts(reportShifts, storeId)
+    .filter((shift) => reportDate ? isOnReportDate(shift.openedAt, reportDate) : isInReportRange(shift.openedAt, range))
+    .map((shift) => [shift.id || "Not recorded", shift.cashierName || "Not recorded",
+      formatDateTime(shift.openedAt), Number(shift.openingBalance || 0), isPosShiftExpired(shift) ? "Expired · reconcile cash" : "Open"]);
+  const shiftCloseRows = closedCounterShifts(reportShifts, storeId, lastShiftClose)
+    .filter((shift) => reportDate ? isOnReportDate(shift.closedAt, reportDate) : isInReportRange(shift.closedAt, range))
+    .map((shift) => {
+      const variance = Number(shift.variance || 0);
+      return [formatDateTime(shift.closedAt),
+        ...["openingBalance", "cashSales", "expectedClosingCash", "closingBalance", "upiSales", "enteredClosingUpi", "cardSales", "enteredClosingCard",
+          "enteredClosingMealPass", "enteredClosingCoupon", "enteredClosingSodexo", "enteredClosingGiftVoucher"].map((key) => shift[key] == null ? "—" : formatPreciseMoney(Number(shift[key]))),
+        variance === 0 ? "Tallied" : `${variance > 0 ? "Excess" : "Short"} ${formatPreciseMoney(Math.abs(variance))}`,
+        shift.varianceNote || "No variance note", shift.reconciledAt || String(shift.status).toLowerCase() === "reconciled" ? "Reconciled" : "Pending reconciliation"];
+    });
   const reportTables = {
     "Daily sales": { columns: [...dailyColumns, ...optionalDailyColumns], rows: dailySaleRows, defaultHidden: optionalDailyColumns, money: dailyMoneyColumns },
     "Hourly sales": { columns: ["Hour", "Bills", "Sales"], rows: hourlyRows },
@@ -14277,7 +14953,8 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
     "Food cost analysis": { columns: ["Date", "Item", "Qty sold", "Recipe cost / unit", "Total food cost", "Category"], rows: foodCostRows },
     "Menu profitability": { columns: ["Date", "Item", "Qty sold", "Net sales", "Food cost", "Gross profit", "Margin", "Category"], rows: menuProfitRows },
     Payroll: { columns: ["Period", "Bills handled", "Service sales"], rows: [["Current range", ledgerOrders, formatMoney(ledgerSales)]] },
-    "Cashier closing": { columns: ["Closed at", "Opening", "Cash sales", "Expected cash", "Counted cash", "UPI sales", "Entered UPI", "Card sales", "Entered card", "Meal Pass", "Coupon", "Sodexo", "Gift voucher", "Cash/UPI/card variance", "Note"], rows: shiftCloseRows },
+    "Open counter shifts": { columns: ["Shift", "Cashier", "Opened at", "Opening cash", "Status"], rows: openShiftRows, money: [3] },
+    "Cashier closing": { columns: ["Closed at", "Opening", "Cash sales", "Expected cash", "Counted cash", "UPI sales", "Entered UPI", "Card sales", "Entered card", "Meal Pass", "Coupon", "Sodexo", "Gift voucher", "Cash/UPI/card variance", "Note", "Closing status"], rows: shiftCloseRows },
     "Void and refund": { columns: ["Type", "ID", "Time", "Bill / item", "Qty", "Payment / billing", "Amount", "Reason"], rows: voidRefundRows.length ? voidRefundRows : [["No void or refund entries", "", "", "", "", "", "", ""]] },
     "Branch comparison": { columns: ["Branch", "Bills", "Sales"], rows: branchComparisonRows.length ? branchComparisonRows : [["No active branches", 0, formatMoney(0)]] },
     "Supplier outstanding": { columns: ["Supplier", "Invoices", "Outstanding"], rows: [["Fresh Farm Supplies", 2, formatMoney(18400)], ["Daily Dairy Co.", 1, formatMoney(6200)]] },
@@ -14293,7 +14970,8 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
     "Food cost analysis": { label: "Item", column: 1 },
     "Menu profitability": { label: "Item", column: 1 },
     Payroll: { label: "Period", column: 0 },
-    "Cashier closing": { label: "Closing status", column: 5 },
+    "Open counter shifts": { label: "Cashier", column: 1 },
+    "Cashier closing": { label: "Closing status", column: 15 },
     "Void and refund": { label: "Entry type", column: 0 },
     "Branch comparison": { label: "Branch", column: 0 },
     "Supplier outstanding": { label: "Supplier", column: 0 },
@@ -14325,6 +15003,7 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
     "Food cost analysis": { 1: "TOTAL", 2: sumVisibleColumn(2), 4: formatPreciseMoney(sumVisibleColumn(4)) },
     "Menu profitability": { 1: "TOTAL", 3: formatPreciseMoney(sumVisibleColumn(3)), 4: formatPreciseMoney(sumVisibleColumn(4)), 5: formatPreciseMoney(sumVisibleColumn(5)) },
     Payroll: { 0: "TOTAL", 1: sumVisibleColumn(1), 2: formatMoney(sumVisibleColumn(2)) },
+    "Open counter shifts": { 0: "TOTAL", 3: formatPreciseMoney(sumVisibleColumn(3)) },
     "Cashier closing": { 0: "TOTAL", 3: formatMoney(sumVisibleColumn(3)), 4: formatMoney(sumVisibleColumn(4)) },
     "Void and refund": { 0: "TOTAL", 6: formatMoney(sumVisibleColumn(6)) },
     "Branch comparison": { 0: "TOTAL", 1: sumVisibleColumn(1), 2: formatMoney(sumVisibleColumn(2)) },
@@ -14332,20 +15011,8 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
   }[selectedReport] || { 0: "TOTAL" };
 
   function downloadReport(format, table) {
-    const excel = format === "Excel";
-    const csv = [table.columns, ...table.rows].map((row) => row.map((value) =>
-      excel ? spreadsheetText(value).replace(/[\t\r\n]/g, " ") : quoteReportCsv(value)).join(excel ? "\t" : ",")).join("\r\n");
-    const extension = format === "Excel" ? "xls" : "csv";
-    const type = format === "Excel" ? "application/vnd.ms-excel" : "text/csv";
-    const blob = new Blob(["\ufeff", csv], { type });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${selectedReport.toLowerCase().replaceAll(" ", "-")}-${range.toLowerCase().replaceAll(" ", "-")}.${extension}`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    const filename = [selectedReport, range].map((part) => part.toLowerCase().replaceAll(" ", "-")).join("-");
+    downloadReportTable(format, table, filename);
     notify(`${selectedReport} ${format} downloaded`);
   }
 
@@ -14362,22 +15029,26 @@ function Reports({ notify, storeId, salesLedger, voidLedger, refundLedger, lastS
 
   if (selectedReport === "Sales reports" || !availableReports.includes(selectedReport)) return <SalesReportsHub availableReports={availableReports} availableFinanceReports={availableFinanceReports} availableProductionReports={availableProductionReports} onSelect={selectReport} onSelectFinance={onOpenFinanceReport} onSelectProduction={onOpenProductionReport} />;
   return <ReportsWorkspace selectedReport={selectedReport} reports={availableReports} onSelectReport={selectReport}
-    onBack={() => selectReport("Sales reports", false)} backLabel="Back to sales reports"
+    onBack={onBackToDashboard || (() => selectReport("Sales reports", false))} backLabel={onBackToDashboard ? "Back to operational reports" : "Back to sales reports"}
+    summaryColumns={selectedReport === "Daily sales" ? ["Total", "GST", "Discount"] : undefined}
     range={range} onRangeChange={setRange} reportDate={reportDate} onDateChange={setReportDate}
     search={reportSearch} onSearchChange={setReportSearch} filter={reportFilter} onFilterChange={setReportFilter}
     category={reportCategory} categoryOptions={categoryOptions} onCategoryChange={(value) => { setReportCategory(value); setReportFilter("All"); }}
-    defaultHiddenColumns={activeTable.defaultHidden}
+    defaultHiddenColumns={activeTable.defaultHidden} autoUpdate={selectedReport === "Open counter shifts"}
     formatCell={(value, index) => value != null && activeTable.money?.includes(index) ? formatPreciseMoney(value) : value}
     filterLabel={currentFilter.label} filterOptions={reportFilterOptions} columns={activeTable.columns}
     rows={visibleReportRows} columnTotals={reportColumnTotals} onAction={handleReportAction} bills={salesLedger} refunds={refundLedger} />;
 }
 
 function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageStore, stores, activeStore, activeView, onViewChange, customRoles = [], setCustomRoles }) {
+  const [viewingUser, setViewingUser] = useState(null);
   const defaultUserStoreId = activeStore.id === "GLOBAL" ? "" : activeStore.id;
   const [draft, setDraft] = useState({ name: "", email: "", mobile: "", password: "", role: "Cashier", status: "Active", storeId: defaultUserStoreId });
   const [roleDraft, setRoleDraft] = useState({ id: "", name: "", description: "", status: "Active", modules: ["dashboard", "pos"], permissions: [] });
   const [editingId, setEditingId] = useState(null);
   const [showUserPassword, setShowUserPassword] = useState(false);
+  const [issuedCredential, setIssuedCredential] = useState(null);
+  const [showIssuedPassword, setShowIssuedPassword] = useState(false);
   const showUserEditor = activeView === "create";
   const showRoleEditor = activeView === "roles";
   const canManageUsers = canManageStore;
@@ -14417,10 +15088,16 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
 
   function closeUserEditor() {
     resetUserEditor();
+    setIssuedCredential(null);
+    setShowIssuedPassword(false);
     onViewChange("all");
   }
 
   useEffect(() => {
+    if (activeView !== "create") {
+      setIssuedCredential(null);
+      setShowIssuedPassword(false);
+    }
     if (activeView === "all") resetUserEditor();
   }, [activeView]);
 
@@ -14541,6 +15218,10 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
       notify("Enter user name, email, and a password for a new login");
       return;
     }
+    if (draft.password && draft.password.length < 8) {
+      notify("Use a password of at least 8 characters");
+      return;
+    }
     const targetStoreId = activeStore.id === "GLOBAL" ? normalizeStoreId(draft.storeId) : activeStore.id;
     if (!stores.some((store) => store.id === targetStoreId)) {
       notify("Select a branch for this user");
@@ -14586,7 +15267,9 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
       }
       setUsers((current) => current.map((user) => {
         if (user.id !== editingId) return user;
-        return { ...user, ...scopedDraft, ...(savedStaff || {}) };
+        const updated = { ...user, ...scopedDraft, ...(savedStaff || {}) };
+        delete updated.password;
+        return updated;
       }));
       notify("User updated");
     } else {
@@ -14597,6 +15280,8 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
       notify(replaceableDeletedLogin ? "Old login removed. New user ID created." : "New user created");
     }
     // Saving is not navigation: keep the administrator on the editor page.
+    setIssuedCredential(draft.password ? { name: scopedDraft.name, email: scopedDraft.email, password: draft.password, action: editingId ? "reset" : "created" } : null);
+    setShowIssuedPassword(false);
     resetUserEditor();
   }
 
@@ -14605,8 +15290,11 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
       notify(canManageAll ? "You can edit users from your store only" : "Super Admin permission required to edit admin accounts");
       return;
     }
-    setDraft({ name: user.name, email: user.email, mobile: user.mobile || "", password: user.password || "", role: user.role, status: user.status, storeId: user.storeId || defaultUserStoreId });
+    setIssuedCredential(null);
+    setShowIssuedPassword(false);
+    setDraft({ name: user.name, email: user.email, mobile: user.mobile || "", password: "", role: user.role, status: user.status, storeId: user.storeId || defaultUserStoreId });
     setEditingId(user.id);
+    setShowUserPassword(false);
     onViewChange("create");
   }
 
@@ -14706,18 +15394,26 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
           <div className="panel user-editor-panel">
             <PanelHead title={editingId ? "Edit user" : "Create user"} icon={UserPlus} actions={["Close"]} onAction={closeUserEditor} />
             <div className="user-form">
-              <p className="permission-note">Create staff accounts for {activeStore.id === "GLOBAL" ? "a selected branch" : storeLabel(activeStore)}. Select <strong>Cashier</strong> for restaurant or supermarket billing staff.</p>
+              <p className="permission-note">{editingId
+                ? <>Update this staff login for {activeStore.id === "GLOBAL" ? "the selected branch" : storeLabel(activeStore)}. Enter a new password only if you want to reset it.</>
+                : <>Create staff accounts for {activeStore.id === "GLOBAL" ? "a selected branch" : storeLabel(activeStore)}. Select <strong>Cashier</strong> for restaurant or supermarket billing staff.</>}</p>
+              {issuedCredential && <div className="user-credential-card" role="status">
+                <div className="user-credential-heading"><div><strong>{issuedCredential.action === "reset" ? "New password saved" : "User created"}</strong><span>Share these login details with {issuedCredential.name} now. The password is shown only on this screen.</span></div><button type="button" onClick={() => { setIssuedCredential(null); setShowIssuedPassword(false); }}>Dismiss</button></div>
+                <div className="user-credential-values"><span>Email</span><strong>{issuedCredential.email}</strong><span>Password</span><code>{showIssuedPassword ? issuedCredential.password : "••••••••"}</code><button type="button" onClick={() => setShowIssuedPassword((current) => !current)} aria-label={showIssuedPassword ? "Hide new password" : "Show new password"}>{showIssuedPassword ? <EyeOff size={17} /> : <Eye size={17} />}{showIssuedPassword ? "Hide" : "Show"}</button></div>
+                <small>After you leave or reload this page, this password cannot be viewed again. You can set a new one by editing the user.</small>
+              </div>}
               <label>Name<input name="uvpro-new-staff-name" autoComplete="off" value={draft.name} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Employee name" /></label>
               <label>Email<input name="uvpro-new-staff-email" type="email" autoComplete="off" data-lpignore="true" data-1p-ignore="true" value={draft.email} onChange={(event) => setDraft((current) => ({ ...current, email: event.target.value }))} placeholder="user@restaurant.com" /></label>
               <label>WhatsApp mobile<input name="uvpro-new-staff-mobile" type="tel" autoComplete="tel" value={draft.mobile || ""} onChange={(event) => setDraft((current) => ({ ...current, mobile: event.target.value.slice(0, 30) }))} placeholder="+91 98765 43210" /></label>
               {activeStore.id === "GLOBAL" && <label>Branch<select value={draft.storeId} onChange={(event) => setDraft((current) => ({ ...current, storeId: event.target.value }))}><option value="">Select branch</option>{stores.filter((store) => store.status !== "Inactive").map((store) => <option key={store.id} value={store.id}>{store.name} — {store.branch}</option>)}</select></label>}
-              <label>Password
+              <label>{editingId ? "Set new password (optional)" : "Password"}
                 <span className="password-field">
-                  <input name="uvpro-new-staff-password" value={draft.password} type={showUserPassword ? "text" : "password"} autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" onChange={(event) => setDraft((current) => ({ ...current, password: event.target.value }))} placeholder="Set login password" />
-                  <button type="button" onClick={() => setShowUserPassword((value) => !value)} title={showUserPassword ? "Hide password" : "Show password"}>
+                  <input name="uvpro-new-staff-password" value={draft.password} type={showUserPassword ? "text" : "password"} autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" onChange={(event) => setDraft((current) => ({ ...current, password: event.target.value }))} placeholder={editingId ? "Leave blank to keep current password" : "Set login password (8+ characters)"} />
+                  <button type="button" onClick={() => setShowUserPassword((value) => !value)} aria-label={showUserPassword ? "Hide entered password" : "Show entered password"} title={showUserPassword ? "Hide entered password" : "Show entered password"}>
                     {showUserPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>
                 </span>
+                {editingId && <small className="user-password-help">The current password cannot be viewed. Leave this blank to keep it, or enter a new password to reset it.</small>}
               </label>
               <label>Role<select value={draft.role} onChange={(event) => setDraft((current) => ({ ...current, role: event.target.value }))}>{roleChoices.map((role) => <option key={role}>{role}</option>)}</select></label>
               <label>Status<select value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))}><option>Active</option><option>Inactive</option><option>Suspended</option></select></label>
@@ -14729,7 +15425,17 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
             </div>
           </div>
         )}
-        {!showUserEditor && !showRoleEditor && <div className="panel table-panel user-list-panel">
+        {viewingUser && !showUserEditor && !showRoleEditor && <div className="panel user-editor-panel user-view-panel">
+          <PanelHead title="User details" icon={User} actions={["Close"]} onAction={() => setViewingUser(null)} />
+          <div className="user-view-grid">
+            <div className="user-view-identity"><span className="user-view-avatar"><User size={24} /></span><div><strong>{viewingUser.name}</strong><span>{viewingUser.email}</span></div><span className={viewingUser.status === "Inactive" ? "active-chip inactive" : "active-chip"}>{viewingUser.status || "Active"}</span></div>
+            <div><small>Role</small><strong>{viewingUser.role}</strong></div>
+            <div><small>Store</small><strong>{viewingUser.storeId === "GLOBAL" ? "Global" : stores.find((store) => store.id === normalizeStoreId(viewingUser.storeId))?.branch || activeStore.branch}</strong></div>
+            <div><small>WhatsApp mobile</small><strong>{viewingUser.mobile || "Not added"}</strong></div>
+          </div>
+          {canEditUser(viewingUser) && <button className="login-submit user-view-edit" onClick={() => { editUser(viewingUser); setViewingUser(null); }}>Edit user</button>}
+        </div>}
+        {!showUserEditor && !showRoleEditor && !viewingUser && <div className="panel table-panel user-list-panel">
           <PanelHead title="User access" icon={Users} actions={["Export"]} onAction={exportUsers} />
           {!canManageUsers && <p className="permission-note">Logged in as {currentUser.name}. User creation is available only for an administrator.</p>}
           {canManageUsers && !visibleUsers.length && <div className="user-empty-state"><Users size={22} /><strong>No staff users yet</strong><span>Create the first user for this branch.</span></div>}
@@ -14743,7 +15449,7 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
                   <td>{user.role}</td>
                   <td>{user.storeId === "GLOBAL" ? "Global" : stores.find((store) => store.id === normalizeStoreId(user.storeId))?.branch || activeStore.branch}</td>
                   <td>{user.status}</td>
-                  {canManageUsers && <td><div className="row-actions"><button disabled={!canEditUser(user)} onClick={() => editUser(user)}>Edit</button><button disabled={!canEditUser(user)} onClick={() => deleteUser(user.id)}>Delete</button></div></td>}
+                  {canManageUsers && <td><div className="row-actions"><button onClick={() => setViewingUser(user)}>View</button><button disabled={!canEditUser(user)} onClick={() => editUser(user)}>Edit</button><button disabled={!canEditUser(user)} onClick={() => deleteUser(user.id)}>Delete</button></div></td>}
                 </tr>
               ))}
             </tbody>
@@ -14939,6 +15645,7 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
         <p className="settings-description">Uses the default printer saved in the RawBT Android app. Configure your printer IP and port in RawBT, then test a bill here. RawBT's free-version notice follows its licence settings.</p>
         <label className="kot-toggle"><input type="checkbox" checked={printer.autoCut !== false} onChange={(event) => update("autoCut", event.target.checked)} disabled={!canManage} /> Feed paper and partially cut after each bill</label>
       </>}
+      {isBilling && printer.type === "QZ Tray" && <label className="kot-toggle"><input type="checkbox" checked={printer.autoCut !== false} onChange={(event) => update("autoCut", event.target.checked)} disabled={!canManage} /> Automatically cut table bills (ESC/POS receipt printers)</label>}
       <div className="printer-device-actions">
         <button type="button" className="printer-button primary" onClick={connectPrinter} disabled={!canManage || qzBusy}><Printer size={16} aria-hidden="true" />{qzBusy ? "Connecting…" : usesRawBt ? "Use RawBT" : "Connect printer"}</button>
         <button type="button" className="printer-button secondary" onClick={testPrinter} disabled={!canManage || qzBusy}><ReceiptText size={16} aria-hidden="true" />Test {isBilling ? "bill" : "KOT"}</button>
@@ -14948,7 +15655,7 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
           </section>
           <section className="printer-settings-card printer-automation-card" aria-label="Automatic printing">
             <header className="printer-section-heading"><span className="printer-section-number">02</span><div><h3>Automatic printing</h3><p>Choose when this printer receives a new ticket.</p></div></header>
-            {isBilling ? <><label className="printer-auto-toggle"><input type="checkbox" checked={printer.autoPrintUpi === true} onChange={(event) => update("autoPrintUpi", event.target.checked)} disabled={!canManage} /><span className="printer-toggle-track" aria-hidden="true" /><span>Auto print after confirmed Pine Labs UPI payment</span></label><p className="printer-automation-description">The saved bill prints after Pine Labs confirms payment. Requires Windows billing and a connected QZ printer.</p><div className="printer-automation-note"><ShieldCheck size={16} aria-hidden="true" /><span>Other bills use Print bill or Reprint bill. If printing stops, check the printer before retrying. Payment is not collected again.</span></div></> : <label className="printer-auto-toggle"><input type="checkbox" checked={printer.autoPrint} onChange={(event) => update("autoPrint", event.target.checked)} disabled={!canManage} /><span className="printer-toggle-track" aria-hidden="true" /><span>Auto send KOT to kitchen queue when order is created</span></label>}
+            {isBilling ? <><label className="printer-auto-toggle"><input type="checkbox" checked={printer.autoPrintUpi === true} onChange={(event) => update("autoPrintUpi", event.target.checked)} disabled={!canManage} /><span className="printer-toggle-track" aria-hidden="true" /><span>Auto print after confirmed Pine Labs UPI payment</span></label><label className="printer-auto-toggle"><input type="checkbox" checked={printer.autoPrintRefund === true} onChange={(event) => update("autoPrintRefund", event.target.checked)} disabled={!canManage} /><span className="printer-toggle-track" aria-hidden="true" /><span>Auto print a receipt after a confirmed refund</span></label><p className="printer-automation-description">Table bills print automatically after settlement. On Android, tap Send bill to RawBT when the receipt is ready.</p><div className="printer-automation-note"><ShieldCheck size={16} aria-hidden="true" /><span>The Pine Labs option requires Windows billing and a connected QZ printer. If printing stops, check the printer before retrying. Payment is not collected again.</span></div></> : <label className="printer-auto-toggle"><input type="checkbox" checked={printer.autoPrint} onChange={(event) => update("autoPrint", event.target.checked)} disabled={!canManage} /><span className="printer-toggle-track" aria-hidden="true" /><span>Auto send KOT to kitchen queue when order is created</span></label>}
           </section>
         </div>
         <aside className="printer-setup-column" aria-label="Printer setup help">
@@ -15323,7 +16030,7 @@ function SettingsManagement({ notify, canManage, activeStore, setStores, billTem
     }
     if (activeSection === "Backup policy") {
       downloadLocalBackup();
-      notify("Sanitised local recovery export downloaded. Automated AWS backups are managed by the server infrastructure.", 9000);
+      notify("Browser records exported. Kitchen Operations, online-order requests and message history require a server backup.", 9000);
       return;
     }
     if (activeSection === "Payment providers") {
@@ -15477,8 +16184,8 @@ function SettingsManagement({ notify, canManage, activeStore, setStores, billTem
               <PanelHead title="Backup and recovery" icon={Download} actions={canManage ? [config.action] : []} onAction={runSectionAction} />
               <p className="settings-description">{config.description}</p>
               <div className="backup-policy-grid">
-                <article><span><Download size={21} /></span><div><strong>Local recovery export</strong><p>Downloads a sanitised JSON copy of this browser's UVPRO records. Authentication tokens and credential fields are excluded.</p></div></article>
-                <article><span><ShieldCheck size={21} /></span><div><strong>AWS infrastructure backups</strong><p>RDS snapshots, S3 versioning, retention, and restore testing are controlled by the deployment—not by browser settings.</p></div></article>
+                <article><span><Download size={21} /></span><div><strong>Browser records</strong><p>Includes the stores, bills and settings loaded in this browser. Login credentials are excluded. This file contains only the records available to your signed-in account.</p></div></article>
+                <article><span><ShieldCheck size={21} /></span><div><strong>Complete recovery</strong><p>Kitchen Operations, online-order requests, gate registers, barcode history and WhatsApp history also need a server backup. Include uploaded files when moving to another installation.</p></div></article>
               </div>
               {!canManage && <p className="permission-note">Admin permission required to download a recovery export.</p>}
             </>
@@ -17220,6 +17927,10 @@ function SettingsView({ notify, billTemplate, setBillTemplate, kotPrinter, setKo
     return <OtpAccessSettings activeStore={activeStore} canManage={canManage} notify={notify} onBack={() => setSelectedSetting(null)} />;
   }
 
+  if (selectedSetting === "Kitchen display") {
+    return <KdsSettings key={activeStore.id} activeStore={activeStore} canManage={canManage} onBack={() => setSelectedSetting(null)} />;
+  }
+
   if (selectedSetting === META_WHATSAPP_SETTINGS && canManageMeta) {
     return <WhatsAppSettings key={activeStore.id} store={activeStore} onBack={() => setSelectedSetting(null)} />;
   }
@@ -17255,6 +17966,11 @@ function SettingsView({ notify, billTemplate, setBillTemplate, kotPrinter, setKo
             <strong>OTP &amp; access controls</strong>
             <small>Choose OTP recipients and protect Training Mode and GRN actions.</small>
           </span>
+          <span className="settings-card-open">Open <ChevronRight size={17} /></span>
+        </button>
+        <button className="settings-card settings-card-featured" onClick={() => setSelectedSetting("Kitchen display")}>
+          <span className="settings-card-icon"><ChefHat size={21} /></span>
+          <span className="settings-card-copy"><strong>Kitchen display</strong><small>Enable or pause KDS for this branch. Kitchen tickets stay saved.</small></span>
           <span className="settings-card-open">Open <ChevronRight size={17} /></span>
         </button>
         <button className="settings-card settings-card-featured" onClick={() => setSelectedSetting("QZ Tray setup")}>

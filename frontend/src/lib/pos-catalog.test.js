@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildProductSearchCatalog, filterPosCatalog } from "./pos-catalog.js";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { buildProductSearchCatalog, filterPosCatalog, findPosBarcodeMatch } from "./pos-catalog.js";
 import { consolidateProductUnitCart } from "./product-units.js";
 
 const menu = [{ id: "meal", name: "Rice bowl", category: "Meals", price: 180, fav: true }];
@@ -27,6 +29,95 @@ test("product master items can be found by name, SKU, PLU and any barcode across
   assert.deepEqual(filterPosCatalog(menu, searchable, "bowl"), menu);
   assert.deepEqual(filterPosCatalog([], products, "rice"), products);
   assert.deepEqual(filterPosCatalog(menu, searchable, "unmatched"), []);
+});
+
+test("a five-digit SKU barcode scans to its Product Master item", () => {
+  const catalog = buildProductSearchCatalog([], [{ id: "tea", name: "Tea", sku: "10000", internalBarcode: "10000",
+    barcode: "", sellable: true, sellingPrice: 20 }]);
+  assert.equal(findPosBarcodeMatch(catalog, "10000")?.productMasterId, "tea");
+});
+
+test("printed legacy SKUs retain leading zeros and select the base product rather than a pack or EAN batch", () => {
+  const catalog = buildProductSearchCatalog([], [{ id: "maida", name: "Maida", sku: "002", internalBarcode: "10001",
+    barcode: "890001", sellingPrice: 42, unit: "piece", mrp: 50,
+    alternateUnits: [{ id: "case", name: "Case", conversion: 6 }],
+    eanMrpOptions: [{ id: "old", barcode: "890002", mrp: 60 }],
+  }]);
+  assert.equal(findPosBarcodeMatch(catalog, "002")?.id, "maida");
+  assert.equal(findPosBarcodeMatch(catalog, "002")?.price, 42);
+  assert.equal(findPosBarcodeMatch(catalog, "10001")?.id, "maida");
+  assert.equal(findPosBarcodeMatch(catalog, "890002")?.mrp, 60);
+  assert.equal(findPosBarcodeMatch(catalog, "2"), undefined);
+  assert.equal(catalog.filter((item) => item.skuBarcode === "002").length, 1);
+});
+
+test("SKU scanning rejects ambiguous legacy SKUs across distinct stock products", () => {
+  const catalog = buildProductSearchCatalog([], [
+    { id: "first", name: "First", sku: "002", sellingPrice: 10 },
+    { id: "second", name: "Second", sku: "002", sellingPrice: 20 },
+  ]);
+  assert.equal(findPosBarcodeMatch(catalog, "002"), null);
+});
+
+test("POS Enter does not fall back to the first suggestion for an ambiguous SKU", () => {
+  const source = readFileSync(new URL("../main.jsx", import.meta.url), "utf8");
+  const start = source.indexOf("  function handlePosSearchKeyDown(event) {");
+  assert.ok(start >= 0);
+  const handler = source.slice(start, source.indexOf("\n  }", start) + 4);
+  const notices = [];
+  const catalogItems = buildProductSearchCatalog([], [
+    { id: "first", name: "First", sku: "002", sellingPrice: 10 },
+    { id: "second", name: "Second", sku: "002", sellingPrice: 20 },
+  ]);
+  const context = vm.createContext({ catalogItems, query: "002", posSearchOpen: true,
+    posSearchSuggestions: catalogItems, activePosSuggestionIndex: 0, findPosBarcodeMatch,
+    notify: (message) => notices.push(message), add: () => assert.fail("Ambiguous SKU must not add a sale item"),
+    setQuery: () => assert.fail("Keep the query for correction"), setPosSearchOpen: () => {}, setActivePosSuggestionIndex: () => {},
+  });
+  vm.runInContext(handler, context);
+  context.handlePosSearchKeyDown({ key: "Enter", preventDefault() {} });
+  assert.match(notices[0], /unique SKU/);
+});
+
+test("SKU scanning remains available when only an alternate EAN batch has an MRP", () => {
+  const catalog = buildProductSearchCatalog([], [{ id: "first", name: "First", sku: "002", sellingPrice: 10,
+    eanMrpOptions: [{ id: "alt", barcode: "111", mrp: 15 }],
+  }]);
+  assert.equal(findPosBarcodeMatch(catalog, "002")?.id, "first");
+  assert.equal(findPosBarcodeMatch(catalog, "002")?.price, 10);
+});
+
+test("migrated five-digit SKUs and old labels resolve to the same stock product", () => {
+  const catalog = buildProductSearchCatalog([], [{ id: "maida", name: "Maida", sku: "10001", internalBarcode: "10001",
+    legacySkuBarcodes: ["002"], barcode: "890001", sellingPrice: 42, unit: "piece", mrp: 50,
+    alternateUnits: [{ id: "case", name: "Case", conversion: 6 }],
+    eanMrpOptions: [{ id: "old", barcode: "890002", mrp: 60 }],
+  }, { id: "batch", parentProductId: "maida", name: "Batch", variantLabel: "Batch 2", sku: "10002",
+    internalBarcode: "10002", legacySkuBarcodes: ["B-OLD"], unit: "piece", sellingPrice: 45 }]);
+  assert.equal(findPosBarcodeMatch(catalog, "10001")?.id, "maida");
+  assert.equal(findPosBarcodeMatch(catalog, "002")?.id, "maida");
+  assert.equal(findPosBarcodeMatch(catalog, "B-OLD")?.productMasterId, "batch");
+  assert.equal(catalog.filter((item) => item.legacySkuBarcodes.includes("002")).length, 1);
+  assert.equal(filterPosCatalog([], catalog, "B-OLD")[0]?.productMasterId, "batch");
+});
+
+test("ambiguous old SKU aliases cannot select a product after backfill", () => {
+  const catalog = buildProductSearchCatalog([], [
+    { id: "first", name: "First", sku: "10000", legacySkuBarcodes: ["002"], sellingPrice: 10 },
+    { id: "second", name: "Second", sku: "10001", legacySkuBarcodes: ["002"], sellingPrice: 20 },
+  ]);
+  assert.equal(findPosBarcodeMatch(catalog, "002"), null);
+  assert.equal(findPosBarcodeMatch(catalog, "10000")?.id, "first");
+  assert.equal(findPosBarcodeMatch(catalog, "10001")?.id, "second");
+});
+
+test("retired five-digit labels cannot fall back to another product's PLU or EAN", () => {
+  const catalog = buildProductSearchCatalog([], [{ id: "rice", name: "Rice", sku: "10024", internalBarcode: "10024",
+    globalSku: true, plu: "10000", barcode: "10000", retiredSkuBarcodes: ["10000"],
+    legacySkuBarcodes: ["002"], sellingPrice: 42 }]);
+  assert.equal(findPosBarcodeMatch(catalog, "10024")?.id, "rice");
+  assert.equal(findPosBarcodeMatch(catalog, "10000"), false);
+  assert.equal(findPosBarcodeMatch(catalog, "002")?.id, "rice");
 });
 
 test("inactive items stay hidden in browsing and search", () => {

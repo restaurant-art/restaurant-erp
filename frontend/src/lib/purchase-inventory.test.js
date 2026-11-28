@@ -64,6 +64,25 @@ test("purchase receipt creates a new item at the received quantity", () => {
   assert.equal(result.receivedLines[0].created, true);
 });
 
+test("purchase-created products scan using their five-digit SKU", () => {
+  const result = applyPurchaseToInventory([], [
+    { itemId: "__new__", name: "Tea", sku: "10000", quantity: 1, unit: "pcs", unitCost: 10, taxRate: 0 },
+  ], { createId: () => "tea" });
+  assert.equal(result.inventory[0].internalBarcode, "10000");
+  assert.equal(result.receivedLines[0].sku, "10000");
+});
+
+test("a purchase uses the identity that reserved its global SKU", () => {
+  const line = { itemId: "__new__", productId: "reserved-product", globalSku: true,
+    name: "Tea", sku: "10024", quantity: 1, unit: "pcs", unitCost: 10, taxRate: 0 };
+  const result = applyPurchaseToInventory([], [line], { createId: () => assert.fail("Use the reserved identity") });
+  assert.equal(result.inventory[0].id, "reserved-product");
+  assert.equal(result.inventory[0].globalSku, true);
+  assert.equal(result.receivedLines[0].itemId, "reserved-product");
+  assert.equal(result.receivedLines[0].sku, "10024");
+  assert.throws(() => applyPurchaseToInventory([{ id: "reserved-product", name: "Other", sku: "10025", stock: 0 }], [line]), /already exists/);
+});
+
 test("purchase totals include line tax", () => {
   assert.deepEqual(purchaseTotals([
     { quantity: 2, unitCost: 100, taxRate: 5 },

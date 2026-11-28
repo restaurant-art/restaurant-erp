@@ -7,12 +7,85 @@ import re
 from decimal import Decimal
 from django.utils import timezone
 from .barcode_labels import code_owners, options, scan_key, text
-from .internal_barcodes import InternalBarcodeError, assign_internal_barcodes
+from .internal_barcodes import InternalBarcodeError
+from .global_product_codes import assign_global_product_skus, reserve_product_skus_batch
 from .models import AuditLog, SharedAppState
 from .product_state import require_product_enabled
 from .production_domain import UNITS, fail, number, quantity
 from .production_models import KitchenItem, KitchenMovement
 from .production_service import HANDLERS, save_item
+
+
+def validate_import_product(product):
+    """Keep spreadsheet imports within the same simple Product Master contract."""
+    if not isinstance(product, dict) or not str(product.get("id") or "").strip():
+        fail("Each imported product needs an ID.")
+    if not str(product.get("name") or "").strip():
+        fail("Each imported product needs a name.")
+    for field in ("unit", "department", "category"):
+        if not str(product.get(field) or "").strip():
+            fail(f"{field.title()} is required for {product['name']}.")
+    if not product.get("purchasable", True) and not product.get("sellable", True):
+        fail(f"Enable purchasing or selling for {product['name']}.")
+    if not isinstance(product.get("purchasable"), bool) or not isinstance(product.get("sellable"), bool):
+        fail(f"{product['name']}: Purchasable and Sellable must be Yes or No.")
+    hsn = str(product.get("hsnCode") or "").strip()
+    if hsn and not re.fullmatch(r"(?:[0-9]{4}|[0-9]{6}|[0-9]{8})", hsn):
+        fail(f"{product['name']}: HSN code must contain 4, 6, or 8 digits.")
+    if product.get("gstRate") not in (0, 3, 5, 12, 18, 28, 40):
+        fail(f"{product['name']}: Select a valid GST rate.")
+    if product.get("status", "Active") not in ("Active", "Inactive"):
+        fail(f"{product['name']}: Status must be Active or Inactive.")
+    sku = str(product.get("sku") or "").strip()
+    if sku and not re.fullmatch(r"[1-9][0-9]{4}", sku):
+        fail(f"{product['name']}: SKU must be five digits from 10000 to 99999.")
+    for field in ("price", "mrp", "sellingPrice", "wholesalePrice", "ecommercePrice", "cardPrice", "reorder"):
+        value = product.get(field)
+        if value not in (None, ""):
+            number(value, field, precision=Decimal("0.00000001"))
+    if product.get("price") in (None, ""):
+        fail(f"{product['name']}: Purchase price is required.")
+    if product.get("sellable", True) and (product.get("mrp") in (None, "") or product.get("sellingPrice") in (None, "")):
+        fail(f"{product['name']}: MRP and selling price are required.")
+    validate_product_prices(product, {})
+
+
+def import_products(tx, data):
+    products = data.get("products")
+    if not isinstance(products, list) or not 1 <= len(products) <= 500:
+        fail("Import between 1 and 500 products at a time.")
+    current = SharedAppState.objects.filter(state_key=f"vestora-inventory-{tx.site.store_id}").values_list("state_value", flat=True).first() or []
+    names = {str(row.get("name") or "").strip().casefold() for row in current if isinstance(row, dict) and not row.get("parentProductId")}
+    ids = {str(row.get("id")) for row in current if isinstance(row, dict)}
+    for index, product in enumerate(products, 1):
+        validate_import_product(product)
+        name, product_id = str(product["name"]).strip().casefold(), str(product["id"])
+        if name in names or product_id in ids:
+            fail(f"Import row {index}: product name or ID already exists in this store.")
+        names.add(name); ids.add(product_id)
+    try:
+        codes = reserve_product_skus_batch(tx.site.store_id, products)
+    except InternalBarcodeError as error:
+        fail(str(error))
+    timestamp = timezone.now().isoformat()
+    for product, code in zip(products, codes):
+        product.update(sku=code, internalBarcode=code, globalSku=True, updatedAt=timestamp)
+    row, _ = SharedAppState.objects.select_for_update().get_or_create(
+        state_key=f"vestora-inventory-{tx.site.store_id}", defaults={"state_value": []})
+    row.state_value = [*products, *current]
+    row.updated_at = timezone.now()
+    row.save(update_fields=["state_value", "updated_at"])
+    item_ids = []
+    for product in products:
+        item = configure_product(tx, product)
+        product.update(productionManaged=True, productionConsumption=item.production_consumption,
+                       productionBaseUnit=item.base_unit,
+                       productionUnitFactor=str(item.pack_size or quantity(item, 1, product["unit"])),
+                       packTracking=bool(item.pack_size))
+        item_ids.append(item.pk)
+    row.state_value = [*products, *current]
+    row.save(update_fields=["state_value"])
+    return {"products": products, "projection_items": item_ids}
 
 
 def stock_definition(product, site):
@@ -66,6 +139,7 @@ def configure_product(tx, product):
         measures[unit] = str(factor)
     result = save_item(tx, {
         **({"id": item.pk} if item else {"legacy_key": key}), "name": product["name"],
+        **({"_import_product": product} if tx.kind == "product_import" else {}),
         "kind": item.kind if item else "raw" if enabled else "resale", "base_unit": base,
         "inventory_unit": unit, "measures": measures, "production_consumption": enabled,
         "pack_size": str(pack_size) if pack_size else None})
@@ -151,7 +225,7 @@ def save_product(tx, data):
     updated = [product if str(p.get("id")) == str(product["id"]) else p for p in products] if old else [product, *products]
     menu = SharedAppState.objects.filter(state_key=f"vestora-menu-items-{tx.site.store_id}").values_list("state_value", flat=True).first()
     try:
-        row.state_value = assign_internal_barcodes(updated, products, menu)
+        row.state_value = assign_global_product_skus(tx.site.store_id, updated, products, menu)
     except InternalBarcodeError as error:
         fail(str(error))
     product = next(p for p in row.state_value if str(p.get("id")) == str(product["id"]))
@@ -221,4 +295,5 @@ def retail_snapshot(site, entry):
 
 
 HANDLERS["product"] = save_product
+HANDLERS["product_import"] = import_products
 HANDLERS["product_status"] = set_product_status

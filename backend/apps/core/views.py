@@ -165,18 +165,33 @@ class OrderViewSet(TenantScopedViewSet):
     search_fields = ("bill_number", "customer__mobile", "customer__name")
 
     def perform_update(self, serializer):
+        from django.db import transaction
         from .production_models import KitchenOrder
         from rest_framework.exceptions import ValidationError
-        if KitchenOrder.objects.filter(legacy_order=serializer.instance).exists():
-            raise ValidationError("Use explicit order amendment, fulfillment or cancellation commands for a confirmed stock order.")
-        super().perform_update(serializer)
+        from .void_security import relational_order_void_approvals, mark_void_approvals
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=serializer.instance.pk)
+            if KitchenOrder.objects.filter(legacy_order=order).exists():
+                raise ValidationError("Use explicit order amendment, fulfillment or cancellation commands for a confirmed stock order.")
+            if "items" in serializer.validated_data:
+                raise ValidationError("Use the store billing screen to amend saved bill items.")
+            approvals = relational_order_void_approvals(self.request, order, serializer.validated_data.get("status", order.status))
+            serializer.instance = order
+            super().perform_update(serializer)
+            mark_void_approvals(approvals)
 
     def perform_destroy(self, instance):
+        from django.db import transaction
         from .production_models import KitchenOrder
         from rest_framework.exceptions import ValidationError
-        if KitchenOrder.objects.filter(legacy_order=instance).exists():
-            raise ValidationError("Confirmed orders retain their inventory history; cancel instead of deleting.")
-        super().perform_destroy(instance)
+        from .void_security import relational_order_void_approvals, mark_void_approvals
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(pk=instance.pk)
+            if KitchenOrder.objects.filter(legacy_order=order).exists():
+                raise ValidationError("Confirmed orders retain their inventory history; cancel instead of deleting.")
+            approvals = relational_order_void_approvals(self.request, order, deleting=True)
+            super().perform_destroy(order)
+            mark_void_approvals(approvals)
 
     @action(detail=False, methods=["post"], url_path="checkout")
     def checkout(self, request):
@@ -195,9 +210,13 @@ class OrderViewSet(TenantScopedViewSet):
         if next_status not in Order.Status.values:
             raise ValidationError("Invalid kitchen order status.")
         with transaction.atomic():
+            from .void_security import relational_order_void_approvals, mark_void_approvals
+            order = Order.objects.select_for_update().get(pk=order.pk)
+            approvals = relational_order_void_approvals(request, order, next_status)
             status_relational_order(order, request.user, next_status, request.data.get("reason", ""), request.data.get("disposition", ""))
             order.status = next_status
             order.save(update_fields=["status", "updated_at"])
+            mark_void_approvals(approvals)
         return Response(self.get_serializer(order).data)
 
 

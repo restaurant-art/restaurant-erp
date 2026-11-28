@@ -143,10 +143,13 @@ export function applyPurchaseToInventory(inventory = [], lines = [], options = {
     if (!Number.isFinite(reorder) || reorder < 0) throw new Error(`Reorder level for ${name} must be zero or more`);
     if (next.some((item) => String(item.sku || "").trim().toUpperCase() === sku)) throw new Error(`SKU ${sku} is already in use`);
     if (next.some((item) => String(item.name || "").trim().toLowerCase() === name.toLowerCase())) throw new Error(`${name} already exists; select it instead`);
+    if (line.productId && next.some((item) => item.id === line.productId)) throw new Error("This new product already exists; select it from inventory.");
     const created = {
-      id: createId(),
+      id: line.productId || createId(),
       name,
       sku,
+      ...(line.globalSku === true ? { globalSku: true } : {}),
+      ...(/^[1-9][0-9]{4}$/.test(sku) ? { internalBarcode: sku } : {}),
       hsnCode,
       gstRate,
       department,

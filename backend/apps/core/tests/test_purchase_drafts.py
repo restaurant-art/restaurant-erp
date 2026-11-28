@@ -64,7 +64,8 @@ class PurchaseDraftAccessTests(TestCase):
         SharedAppState.objects.filter(state_key="vestora-users").update(state_value=[{"email": user.email, "storeId": "1", "status": "Active"}])
         self.client.force_authenticate(user)
         key = "vestora-pos-drafts-1"
-        value = {"cashier-1": {"active": {"items": [{"id": "rice", "qty": 1}]}, "held": []}}
+        value = {"cashier-1": {"active": {"orderNumber": "ORD-TEST-1", "orderCreatedAt": "2026-11-26T12:00:00.000Z",
+                 "items": [{"id": "rice", "qty": 1}]}, "held": []}}
         self.assertEqual(_state_store(key), "1")
         saved = self.client.put("/api/cloud/state/", {"key": key, "value": value, "expectedUpdatedAt": None, "mutationId": str(uuid.uuid4())}, format="json")
         self.assertEqual(saved.status_code, 200, saved.data)

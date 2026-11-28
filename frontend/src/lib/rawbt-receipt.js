@@ -136,7 +136,7 @@ function prepareClone(clone, cssWidth, paper) {
   clone.querySelectorAll(".bill-tear-line").forEach((element) => element.remove());
 }
 
-export async function prepareRawBtReceipt({ selector, paper = "80mm", copies = 1, autoCut = true, documentRef = document } = {}) {
+export async function prepareRasterReceipt({ selector, paper = "80mm", copies = 1, autoCut = true, documentRef = document, maxEncodedCharacters = Infinity } = {}) {
   if (!documentRef?.body) throw new Error("Receipt printing is not available in this browser.");
   const original = typeof selector === "string" && selector ? documentRef.querySelector(selector) : null;
   if (!original) throw new Error("The bill is not ready to print.");
@@ -167,8 +167,8 @@ export async function prepareRawBtReceipt({ selector, paper = "80mm", copies = 1
     // Reject before allocating a large canvas, including jobs whose repeated
     // copies cannot fit the Android handoff's conservative payload budget.
     if (!Number.isFinite(height) || height < 1) throw new Error("The receipt is empty or could not be measured.");
-    if (height > maxRasterHeight || dots * height > maxCapturePixels || Math.ceil(estimatedBytes / 3) * 4 + 512 > maxIntentCharacters) {
-      throw new Error("This receipt is too long for mobile direct printing. Try fewer copies or use the system print dialog.");
+    if (height > maxRasterHeight || dots * height > maxCapturePixels || Math.ceil(estimatedBytes / 3) * 4 + 512 > maxEncodedCharacters) {
+      throw new Error("This receipt is too long for direct printing. Try fewer copies or use the system print dialog.");
     }
     canvas = documentRef.createElement("canvas");
     canvas.width = dots;
@@ -181,11 +181,14 @@ export async function prepareRawBtReceipt({ selector, paper = "80mm", copies = 1
     });
     const context = canvas.getContext("2d");
     if (!context) throw new Error("This browser could not prepare the receipt.");
-    const job = buildRasterReceiptJob(context.getImageData(0, 0, dots, height), { paper: paperSize, copies: copyCount, autoCut });
-    return buildRawBtIntent(job);
+    return buildRasterReceiptJob(context.getImageData(0, 0, dots, height), { paper: paperSize, copies: copyCount, autoCut });
   } finally {
     captureFrame?.remove();
     mount.remove();
     if (canvas) { canvas.width = 0; canvas.height = 0; }
   }
+}
+
+export async function prepareRawBtReceipt(options) {
+  return buildRawBtIntent(await prepareRasterReceipt({ ...options, maxEncodedCharacters: maxIntentCharacters }));
 }

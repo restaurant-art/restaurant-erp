@@ -43,9 +43,9 @@ class PackVariantTests(PackFixture, TestCase):
 
     def test_unique_sku_is_required_even_between_batches(self):
         parent = self.product()
-        self.variant(parent)
+        created = self.variant(parent)
         with self.assertRaises(ValidationError):
-            self.variant(parent, id="other-child")
+            self.variant(parent, id="other-child", sku=created["product"]["sku"])
 
     def test_legacy_parent_uses_existing_ledger_measure_without_rewriting_it(self):
         parent = self.product()

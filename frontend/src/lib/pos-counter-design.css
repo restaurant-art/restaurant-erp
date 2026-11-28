@@ -510,20 +510,6 @@
     right: 14px;
   }
 
-  .pos-page .restaurant-pos-screen .bill-panel:has(.pos-empty-bill) {
-    align-self: start;
-    height: auto;
-    min-height: 0;
-    overflow: visible;
-  }
-
-  .pos-page .restaurant-pos-screen .bill-panel:has(.pos-empty-bill) .bill-paper,
-  .pos-page .restaurant-pos-screen .bill-panel:has(.pos-empty-bill) .bill-items.scrollable {
-    flex: 0 0 auto;
-    min-height: 0;
-    overflow: visible;
-  }
-
   .pos-page .restaurant-pos-screen .bill-panel .pos-empty-bill {
     height: auto;
     min-height: 0;

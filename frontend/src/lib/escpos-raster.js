@@ -67,7 +67,12 @@ export function buildRawBtIntent(bytes) {
   if (INTENT_PREFIX.length + encodedLength + INTENT_SUFFIX.length > MAX_INTENT_LENGTH) {
     throw new RangeError("Receipt is too long for RawBT. Use system print for this bill.");
   }
-  if (typeof btoa !== "function") throw new Error("RawBT printing is unavailable. Use system print for this bill.");
+  return `${INTENT_PREFIX}${printerBytesToBase64(bytes)}${INTENT_SUFFIX}`;
+}
+
+export function printerBytesToBase64(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw new TypeError("Printer data must be a non-empty byte array");
+  if (typeof btoa !== "function") throw new Error("Direct printing is unavailable. Use system print for this bill.");
   const chunks = [];
   // A multiple of three keeps padding out of intermediate base64 chunks and
   // bounds the arguments passed to fromCharCode on mobile browsers.
@@ -75,5 +80,5 @@ export function buildRawBtIntent(bytes) {
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
     chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))));
   }
-  return `${INTENT_PREFIX}${chunks.join("")}${INTENT_SUFFIX}`;
+  return chunks.join("");
 }

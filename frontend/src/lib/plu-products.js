@@ -27,7 +27,7 @@ export function nextProductPlu(items = [], productId = "") {
     .filter((item) => Boolean(item?.pluEnabled ?? item?.plu))
     .map((item) => String(item?.plu || "").trim().toLowerCase())
     .filter(Boolean));
-  for (const item of items) if (item.internalBarcode) used.add(String(item.internalBarcode));
+  for (const item of items) if (String(item.id) !== String(productId) && item.internalBarcode) used.add(String(item.internalBarcode));
   const preferred = String(product.plu || product.sku || "").trim();
   if (/^\d+$/.test(preferred) && !used.has(preferred.toLowerCase())) return preferred;
 

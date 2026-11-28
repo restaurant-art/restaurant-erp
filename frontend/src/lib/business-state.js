@@ -7,6 +7,11 @@ storePrefixes.push('grn-template');
 storePrefixes.push('security-controls');
 storePrefixes.push('whatsapp-receipts');
 storePrefixes.push('pos-drafts');
+storePrefixes.push('business-targets');
+storePrefixes.push('kds-settings');
+// Older customer ledgers must hydrate before the unified customer store reads
+// them, including when opening a migrated database on a new device.
+storePrefixes.push('customer-master', 'customer-credit-settlements');
 export function stateStore(key) {
   const prefix = storePrefixes.find((name) => key.startsWith(`vestora-${name}-`));
   return prefix ? key.slice(`vestora-${prefix}-`.length) : null;

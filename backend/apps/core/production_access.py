@@ -6,6 +6,7 @@ from .models import Branch
 ADMIN = {"owner", "restaurant_admin"}
 CAPABILITIES = {
     "product": "inventory.products",
+    "product_import": "inventory.products",
     "product_status": "inventory.products",
     "repack": "inventory.products",
     "purchase": "production.purchase", "purchase_return": "production.purchase",
@@ -61,13 +62,13 @@ def require_access(user, store_id, branch=None, action=None):
                     (not any(str(p).startswith("access:") for p in grants) or "access:inventory:repacking" in grants)):
                 return
             raise PermissionDenied("Bulk Repacking access is required.")
-        if action in ("product", "product_status") or str(action).startswith("inventory_"):
+        if action in ("product", "product_import", "product_status") or str(action).startswith("inventory_"):
             grants = role.get("permissions", [])
-            option = "access:inventory:create" if action in ("product", "product_status") else "access:inventory:stock-count"
+            option = "access:inventory:create" if action in ("product", "product_import", "product_status") else "access:inventory:stock-count"
             if (role.get("status") != "Inactive" and "inventory" in role.get("modules", []) and
                     (not any(str(p).startswith("access:") for p in grants) or option in grants)):
                 return
-            raise PermissionDenied("Product Master access is required." if action in ("product", "product_status") else "Inventory stock count access is required.")
+            raise PermissionDenied("Product Master access is required." if action in ("product", "product_import", "product_status") else "Inventory stock count access is required.")
         # A store role overrides its global namesake and built-in role defaults.
         permissions = set(role.get("permissions", [])) if role.get("status") != "Inactive" and "production" in role.get("modules", []) else set()
     if capability is None or capability not in permissions:
