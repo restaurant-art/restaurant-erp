@@ -247,7 +247,7 @@ class BarcodePrintingTests(TestCase):
                 self.assertEqual(result.data["labels"][0]["format"], "CODE128")
 
     def test_missing_invalid_or_duplicate_sku_cannot_create_fresh_labels(self):
-        for value in ("", "BAD SKU", "\x00", "X" * 33, "S01"):
+        for value in ("", "BAD SKU", "\n", "X" * 33, "S01"):
             with self.subTest(sku=value):
                 self.inventory.state_value[0]["sku"] = value
                 self.inventory.save()
