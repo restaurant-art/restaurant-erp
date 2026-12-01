@@ -1,6 +1,6 @@
 const cents = (value) => Math.max(0, Math.round(Number(value || 0) * 100));
 
-export const refundPayoutMethods = ["Cash", "UPI", "Card", "Bank Transfer", "Wallet", "Credit", "Original Payment Method", "Split Payment"];
+export const refundPayoutMethods = ["UPI", "Card", "Bank Transfer", "Wallet", "Credit", "Split Payment"];
 
 export function returnPaymentSources(bill) {
   if (!bill) return [];

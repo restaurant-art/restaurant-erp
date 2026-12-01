@@ -50,12 +50,12 @@ export function PaymentMethodDialog({ training = false, busy = false, availableM
   }
 
   const cashReceivedAmount = Number(cashReceived);
-  const validWalletChange = Number.isFinite(cashReceivedAmount) && cashReceivedAmount + 0.005 >= Number(total || 0);
-  const walletChange = validWalletChange ? Math.max(0, Math.round((cashReceivedAmount - Number(total || 0) + Number.EPSILON) * 100) / 100) : 0;
+  const validCashReceived = /^\d+(?:\.\d{0,2})?$/.test(cashReceived.trim()) && Number.isFinite(cashReceivedAmount) && cashReceivedAmount + 0.005 >= Number(total || 0);
+  const cashChange = validCashReceived ? Math.max(0, Math.round((cashReceivedAmount - Number(total || 0) + Number.EPSILON) * 100) / 100) : 0;
 
   return (
     <div className="shift-modal-backdrop pos-split-backdrop" role="presentation">
-      <form ref={formRef} className="pos-split-dialog pos-payment-dialog" role="dialog" aria-modal="true" aria-busy={busy || undefined} aria-labelledby={titleId} aria-describedby={descriptionId} onKeyDown={handleKeys} onSubmit={(event) => { event.preventDefault(); if (!busy && selected) onConfirm(selected, { cashReceived: selected === "Cash" && keepChangeInWallet ? cashReceivedAmount : undefined, changeToWallet: selected === "Cash" && keepChangeInWallet }); }}>
+      <form ref={formRef} className="pos-split-dialog pos-payment-dialog" role="dialog" aria-modal="true" aria-busy={busy || undefined} aria-labelledby={titleId} aria-describedby={descriptionId} onKeyDown={handleKeys} onSubmit={(event) => { event.preventDefault(); if (!busy && selected && (selected !== "Cash" || validCashReceived)) onConfirm(selected, { cashReceived: selected === "Cash" ? cashReceivedAmount : undefined, changeToWallet: selected === "Cash" && keepChangeInWallet && cashChange > 0 }); }}>
         <header className="pos-split-head">
           <span className="pos-split-head-icon"><CreditCard size={22} strokeWidth={1.7} /></span>
           <div><span className="pos-split-eyebrow">CHECKOUT</span><h2 id={titleId}>Choose payment</h2></div>
@@ -93,12 +93,14 @@ export function PaymentMethodDialog({ training = false, busy = false, availableM
         </div>
         {couponMessage && <p className="pos-payment-coupon-message" role="status">{couponMessage}</p>}
         {selected === "Cash" && <div className={`pos-change-wallet${keepChangeInWallet ? " is-enabled" : ""}`}>
-          <label className="pos-change-wallet-toggle"><input type="checkbox" checked={keepChangeInWallet} disabled={busy || !customer?.key} onChange={(event) => {
+          <div className="pos-change-wallet-entry"><label>Cash received<input type="number" min={total} step="0.01" value={cashReceived} disabled={busy} onChange={(event) => setCashReceived(event.target.value)} autoFocus /></label><strong role="status">{validCashReceived ? `Change ${money(cashChange)}` : "Enter at least the bill amount"}</strong></div>
+          {cashChange > 0 && <label className="pos-change-wallet-toggle"><input type="checkbox" checked={keepChangeInWallet} disabled={busy || !customer?.key} onChange={(event) => {
             const enabled = event.target.checked;
             setKeepChangeInWallet(enabled);
             onRoundOffChange?.(enabled ? false : true);
-          }} /><span><strong>Keep change in customer wallet</strong><small>{customer?.key ? "Credit extra cash to their wallet balance" : "Select a saved customer to use this"}</small></span></label>
-          {keepChangeInWallet && <div className="pos-change-wallet-entry"><label>Cash received<input type="number" min={total} step="0.01" value={cashReceived} disabled={busy} onChange={(event) => setCashReceived(event.target.value)} autoFocus /></label><strong>{walletChange > 0 ? `${money(walletChange)} to wallet` : validWalletChange ? "No change to add" : "Enter the cash received"}</strong></div>}
+          }} /><span><strong>Add {money(cashChange)} change to customer wallet</strong><small>{customer?.key ? `Otherwise return ${money(cashChange)} in cash` : "Select a saved customer in the bill to use their wallet"}</small></span></label>}
+          {cashChange > 0 && !keepChangeInWallet && <p className="pos-change-return">Return {money(cashChange)} to the customer</p>}
+          {cashChange > 0 && keepChangeInWallet && <p className="pos-change-return">Credit {money(cashChange)} to {customer?.name || "the customer's"} wallet</p>}
         </div>}
         <fieldset className="pos-payment-options">
           <legend>Payment method</legend>
@@ -114,10 +116,10 @@ export function PaymentMethodDialog({ training = false, busy = false, availableM
           </div>
         </fieldset>
         {error && selected === initialMethod && <p className="pos-payment-error" role="alert">{error}</p>}
-        <p className="pos-payment-help" role="status">{selected === "Split" ? "Next, enter the amount for each payment method." : selected === "Credit" ? "Customer name and mobile are required for a credit sale." : keepChangeInWallet && selected === "Cash" ? "The bill stays at its exact amount; only the extra cash goes into the customer's wallet." : (terminal && ["Card", "UPI"].includes(selected) || cloudUpi && selected === "UPI") ? "The terminal will open with this amount. The bill completes after payment confirmation." : selected ? `${selected} selected. Confirm payment to finish the sale.` : "Choose a payment method to continue."}</p>
+        <p className="pos-payment-help" role="status">{selected === "Split" ? "Next, enter the amount for each payment method." : selected === "Credit" ? "Customer name and mobile are required for a credit sale." : keepChangeInWallet && selected === "Cash" ? "The extra cash will be added to the selected customer's wallet." : (terminal && ["Card", "UPI"].includes(selected) || cloudUpi && selected === "UPI") ? "The terminal will open with this amount. The bill completes after payment confirmation." : selected ? `${selected} selected. Confirm payment to finish the sale.` : "Choose a payment method to continue."}</p>
         <footer className="pos-split-footer">
           <button className="pos-split-cancel" type="button" disabled={busy} onClick={onClose}>Back to bill</button>
-          <button className="pos-split-submit" type="submit" disabled={busy || !selected || (keepChangeInWallet && selected === "Cash" && !validWalletChange)}><span>{busy ? "Recording payment…" : selected === "Split" ? "Continue to split" : training ? "Simulate payment" : (terminal && ["Card", "UPI"].includes(selected) || cloudUpi && selected === "UPI") ? "Pay on Pine Labs" : "Confirm payment"}</span><ArrowRight size={18} /></button>
+          <button className="pos-split-submit" type="submit" disabled={busy || !selected || (selected === "Cash" && !validCashReceived)}><span>{busy ? "Recording payment…" : selected === "Split" ? "Continue to split" : training ? "Simulate payment" : (terminal && ["Card", "UPI"].includes(selected) || cloudUpi && selected === "UPI") ? "Pay on Pine Labs" : "Confirm payment"}</span><ArrowRight size={18} /></button>
         </footer>
       </form>
     </div>

@@ -25,19 +25,33 @@ export function isEligiblePosCashier(user, customRoles, storeId) {
   ));
 }
 
-export const POS_SHIFT_AUTO_EXPIRE_MS = 12 * 60 * 60 * 1000;
+export function isCashierAssignedToPos(user, posType) {
+  const assignment = String(user?.posAssignment || "").trim().toLowerCase();
+  return !assignment || assignment === posType;
+}
 
-export function isPosShiftExpired(shift, now = Date.now()) {
+export const POS_SHIFT_OVERTIME_MS = 24 * 60 * 60 * 1000;
+
+export function isPosShiftOvertime(shift, now = Date.now()) {
   if (!shift || shift.closedAt) return false;
   const openedAt = Date.parse(shift.openedAt || "");
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
-  return Number.isFinite(openedAt) && Number.isFinite(nowMs) && nowMs - openedAt >= POS_SHIFT_AUTO_EXPIRE_MS;
+  return Number.isFinite(openedAt) && Number.isFinite(nowMs) && nowMs - openedAt >= POS_SHIFT_OVERTIME_MS;
 }
 
-export function findOpenStoreShift(shifts, now = Date.now()) {
+export function findOpenStoreShift(shifts) {
   return (Array.isArray(shifts) ? shifts : [])
-    .filter((shift) => shift && !shift.closedAt && !isPosShiftExpired(shift, now))
+    .filter((shift) => shift && !shift.closedAt)
     .sort((first, second) => (Date.parse(second.openedAt) || 0) - (Date.parse(first.openedAt) || 0))[0] || null;
+}
+
+export function shiftPosType(shift, cashiers = []) {
+  const recorded = String(shift?.posType || "").trim().toLowerCase();
+  if (recorded === "restaurant" || recorded === "erp") return recorded;
+  const owner = (Array.isArray(cashiers) ? cashiers : []).find((cashier) => String(cashier.id) === String(shift?.cashierId));
+  // Older shifts did not store a POS type. Infer it from the cashier's
+  // assignment; shifts from before POS assignments default to Restaurant POS.
+  return String(owner?.posAssignment || "").trim().toLowerCase() === "erp" ? "erp" : "restaurant";
 }
 
 export function canCashierUseOpenShift(cashier, openShift) {

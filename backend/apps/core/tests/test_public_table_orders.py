@@ -1,5 +1,6 @@
 from decimal import Decimal
 from unittest.mock import patch
+import uuid
 
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -48,6 +49,22 @@ class PublicTableOrderTests(TestCase):
     def staff_patch(self, order, body):
         self.client.force_authenticate(self.user)
         return self.client.patch(f"/api/cloud/public-orders/{order.pk}/", body, format="json")
+
+    def test_unchanged_legacy_qr_mirror_does_not_block_other_table_saves(self):
+        legacy = {"id": "legacy-qr-order", "storeId": "STORE-A", "source": "QR", "status": "QR order received",
+                  "items": [{"id": "tea", "name": "Tea", "lineId": "tea-line", "qty": 2}]}
+        state = SharedAppState.objects.create(state_key="vestora-table-orders", state_value=[legacy])
+        self.client.force_authenticate(self.user)
+
+        def save(value):
+            state.refresh_from_db()
+            return self.client.put("/api/cloud/state/", {"key": state.state_key, "value": value,
+                "expectedUpdatedAt": state.updated_at.isoformat(), "mutationId": str(uuid.uuid4())}, format="json")
+
+        ordinary = {"id": "staff-order", "storeId": "STORE-A", "status": "Taking order", "items": []}
+        self.assertEqual(save([legacy, ordinary]).status_code, 200)
+        self.assertEqual(save([{**legacy, "items": []}, ordinary]).status_code, 403)
+        self.assertEqual(save([{**legacy, "status": "Cancelled"}, ordinary]).status_code, 403)
 
     def test_mobile_item_notes_and_line_identity_survive_submission_and_staff_read(self):
         order = self.create_order(customerNote="  Bring together  ")

@@ -79,3 +79,34 @@ class InventoryProfileAccessTests(TestCase):
                 self.assertEqual(denied.status_code, 403)
                 self.assertFalse(SharedAppState.objects.filter(state_key=key).exists())
 
+
+class CashierPosAssignmentTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            username="pos-admin@example.test", email="pos-admin@example.test", password="admin-password",
+        )
+        SharedAppState.objects.create(state_key="vestora-stores", state_value=[{"id": "STORE-A"}])
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+
+    def test_new_cashier_requires_pos_and_signs_in_only_to_assigned_pos(self):
+        payload = {
+            "action": "create", "name": "Cashier A", "email": "pos-cashier@example.test",
+            "password": "cashier-password", "role": "Cashier", "status": "Active", "storeId": "STORE-A",
+        }
+        self.assertEqual(self.client.post("/api/cloud/staff-account/", payload, format="json").status_code, 400)
+        created = self.client.post("/api/cloud/staff-account/", {
+            **payload, "posAssignment": "restaurant",
+        }, format="json")
+        self.assertEqual(created.status_code, 200, created.data)
+        self.assertEqual(created.data["staff"]["posAssignment"], "restaurant")
+        self.assertEqual(SharedAppState.objects.get(state_key="vestora-users").state_value[0]["posAssignment"], "restaurant")
+
+        login = {"email": payload["email"], "password": payload["password"]}
+        self.assertEqual(self.client.post("/api/cloud/cashier-login/", {
+            **login, "posType": "erp",
+        }, format="json").status_code, 403)
+        self.assertEqual(self.client.post("/api/cloud/cashier-login/", {
+            **login, "posType": "restaurant",
+        }, format="json").status_code, 200)
+

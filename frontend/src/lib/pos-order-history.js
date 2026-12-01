@@ -1,3 +1,5 @@
+import { billOrigin } from "./bill-origin.js";
+
 export function orderHistoryTimestamp(bill = {}) {
   return bill.createdAt || bill.completedAt || bill.date || "";
 }
@@ -30,6 +32,11 @@ export function filterOrderHistory(orderHistory = [], { scope = "All orders", se
         bill.id,
         bill.orderNumber,
         bill.cashier,
+        bill.cashierId,
+        bill.orderedById,
+        billOrigin(bill).source,
+        billOrigin(bill).orderedBy,
+        bill.tableName,
         bill.customerName,
         bill.customerMobile,
         bill.orderType,

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canCashierUseOpenShift, findOpenStoreShift, isEligiblePosCashier, restorePosCashierSession } from "./pos-access.js";
+import { canCashierUseOpenShift, findOpenStoreShift, isCashierAssignedToPos, isPosShiftOvertime, isEligiblePosCashier, restorePosCashierSession, shiftPosType } from "./pos-access.js";
 
 const branch = "STORE-001";
 const cashier = { id: "cashier-1", role: "Cashier", status: "Active", storeId: branch };
@@ -25,6 +25,15 @@ test("cashier selection excludes suspended staff, non-POS roles, and other branc
   ), false);
 });
 
+test("assigned cashiers appear only in their POS and older unassigned cashiers remain available", () => {
+  assert.equal(isCashierAssignedToPos({ ...cashier, posAssignment: "restaurant" }, "restaurant"), true);
+  assert.equal(isCashierAssignedToPos({ ...cashier, posAssignment: "restaurant" }, "erp"), false);
+  assert.equal(isCashierAssignedToPos({ ...cashier, posAssignment: "erp" }, "restaurant"), false);
+  assert.equal(isCashierAssignedToPos({ ...cashier, posAssignment: "erp" }, "erp"), true);
+  assert.equal(isCashierAssignedToPos(cashier, "restaurant"), true);
+  assert.equal(isCashierAssignedToPos(cashier, "erp"), true);
+});
+
 test("an open shift is found independently of the selected cashier", () => {
   const shifts = [
     { id: "closed", cashierId: "cashier-0", closedAt: "2026-09-24T10:00:00.000Z" },
@@ -32,6 +41,20 @@ test("an open shift is found independently of the selected cashier", () => {
   ];
   assert.equal(findOpenStoreShift(shifts)?.id, "open");
   assert.equal(findOpenStoreShift([]), null);
+});
+
+test("a legacy restaurant shift does not block a newly assigned ERP cashier", () => {
+  const cashiers = [
+    { id: "aswin", posAssignment: "restaurant" },
+    { id: "ajmal", posAssignment: "erp" },
+  ];
+  const restaurantShift = { id: "restaurant-open", cashierId: "aswin", openedAt: "2026-11-28T11:25:00Z" };
+  assert.equal(shiftPosType(restaurantShift, cashiers), "restaurant");
+  assert.equal(findOpenStoreShift([restaurantShift].filter((shift) => shiftPosType(shift, cashiers) === "erp")), null);
+  assert.equal(canCashierUseOpenShift(cashiers[1], null), true);
+  const erpShift = { id: "erp-open", cashierId: "ajmal", posType: "erp" };
+  assert.equal(shiftPosType(erpShift, cashiers), "erp");
+  assert.equal(findOpenStoreShift([restaurantShift, erpShift].filter((shift) => shiftPosType(shift, cashiers) === "erp"))?.id, "erp-open");
 });
 
 test("only the cashier who owns an open shift can resume or open in that drawer", () => {
@@ -47,4 +70,15 @@ test("a saved cashier session resumes until logout, but invalid cashiers are rej
   assert.deepEqual(restorePosCashierSession(cashier, [refreshedCashier]), refreshedCashier);
   assert.equal(restorePosCashierSession(cashier, []), null);
   assert.equal(restorePosCashierSession(null, [refreshedCashier]), null);
+});
+
+test("24 hours triggers a warning and leaves the shift available until closed", () => {
+  const shift = { openedAt: "2026-11-27T10:00:00Z" };
+  const threshold = Date.parse("2026-11-28T10:00:00Z");
+  assert.equal(isPosShiftOvertime(shift, threshold - 1), false);
+  assert.equal(isPosShiftOvertime(shift, threshold), true);
+  assert.equal(findOpenStoreShift([shift]), shift);
+  const closed = { ...shift, closedAt: "2026-11-28T11:00:00Z" };
+  assert.equal(isPosShiftOvertime(closed, threshold + 3600000), false);
+  assert.equal(findOpenStoreShift([closed]), null);
 });

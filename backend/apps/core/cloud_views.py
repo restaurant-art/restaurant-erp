@@ -393,6 +393,29 @@ def cloud_state(request):
             operation.delete()
             return _json_error("Data changed on another device; retry with the latest version", 409)
         value = requested_value
+        admin_shift = request.data.get("adminCloseShiftId")
+        if admin_shift is not None:
+            def reject_close(message, status):
+                operation.delete()
+                return _json_error(message, status)
+
+            if not access["platform_admin"]:
+                return reject_close("Super admin access required", 403)
+            if not key.startswith("vestora-shifts-") or not isinstance(previous_value, list) or not isinstance(value, list):
+                return reject_close("Invalid shift register", 400)
+            targets = [i for i, shift in enumerate(previous_value) if shift.get("id") == admin_shift]
+            if len(targets) != 1 or previous_value[targets[0]].get("closedAt"):
+                return reject_close("Shift is no longer open", 409)
+            index = targets[0]
+            if len(value) != len(previous_value) or value[:index] != previous_value[:index] or value[index+1:] != previous_value[index+1:]:
+                return reject_close("Only the selected shift can be closed", 400)
+            closed = value[index]
+            if not isinstance(closed, dict) or closed.get("id") != admin_shift or not str(closed.get("closingNote") or "").strip():
+                return reject_close("A closing reason is required", 400)
+            if any(closed.get(k) != v for k, v in previous_value[index].items() if k != "closedAt"):
+                return reject_close("Original shift details must be preserved", 400)
+            closed.update(closedAt=timezone.now().isoformat(), closedByAdminId=str(request.user.pk),
+                          closedByAdminEmail=request.user.email)
         from .production_compat import legacy_write_issue
         issue = legacy_write_issue(key, row.state_value if row else None, value)
         if issue:
@@ -400,7 +423,9 @@ def cloud_state(request):
             return _json_error(issue, 409)
         try:
             if key == inventory_key:
-                value = assign_global_product_skus(store_id, value, row.state_value if row else [], _state_value(menu_key, []), strict_new=True)
+                value = assign_global_product_skus(store_id, value, row.state_value if row else [],
+                    _state_value(menu_key, []), strict_new=True,
+                    repair_collisions=request.data.get("repairUnregisteredSkuCollisions") is True)
             elif menu_codes:
                 reject_internal_collision(menu_codes, assigned_short_codes(inventory.state_value))
         except InternalBarcodeError as error:
@@ -518,6 +543,10 @@ def cashier_login(request):
     cashier = next((entry for entry in access["staff"] if str(entry.get("email", "")).lower() == email and str(entry.get("status", "Active")).lower() == "active"), None)
     if not cashier or not _can_store(access, cashier.get("storeId", "")):
         return _json_error("Cashier is not available in this store", 403)
+    assigned_pos = str(cashier.get("posAssignment", "")).strip().lower()
+    requested_pos = str(request.data.get("posType", "")).strip().lower()
+    if assigned_pos and requested_pos != assigned_pos:
+        return _json_error("This cashier is assigned to a different POS", 403)
     account = User.objects.filter(email__iexact=email, is_active=True).first()
     if not account or not authenticate(request, username=account.username, password=str(request.data.get("password", ""))):
         return _json_error("Incorrect cashier sign-in details", 403)
@@ -557,6 +586,9 @@ def staff_account(request):
 
     name = str(request.data.get("name", "")).strip()
     role_label = str(request.data.get("role", "Cashier"))
+    pos_assignment = str(request.data.get("posAssignment", "")).strip().lower()
+    if role_label == "Cashier" and pos_assignment not in ("restaurant", "erp"):
+        return _json_error("Select Restaurant POS or ERP POS for this cashier")
     password = str(request.data.get("password", ""))
     if not name or role_label == "Super Admin":
         return _json_error("Valid staff name and store role required")
@@ -577,6 +609,8 @@ def staff_account(request):
     record = _strip_secrets({
         "id": request.data.get("id") or str(uuid.uuid4()), "name": name, "email": email,
         "storeId": store_id, "role": role_label, "status": request.data.get("status", "Active"),
+        "posAssignment": pos_assignment if role_label == "Cashier" else "",
+        "canSettleTables": request.data.get("canSettleTables") is True if role_label == "Waiter" else False,
         "authUserId": str(account.pk), "mobile": request.data.get("mobile", ""),
         "salary": request.data.get("salary", 0),
     })
