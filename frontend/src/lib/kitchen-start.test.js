@@ -13,11 +13,12 @@ const require = createRequire(import.meta.url);
 new Function("require", "module", "exports", code)((name) => name === "./production-api.js" ? { setupKitchen: () => {} } : require(name), component, component.exports);
 const render = (data, onOpenKitchen) => renderToStaticMarkup(React.createElement(component.exports.KitchenStart, { data, storeId: "TEST", reload: () => {}, onOpenKitchen }));
 
-test("imported store with no SQL branches offers direct setup instead of an empty selector", () => {
-  const html = render({ branches: [], store: { name: "test", branch: "testt" }, canSetupFromDirectory: true });
+test("selected store offers direct kitchen setup without a branch selector", () => {
+  const html = render({ branches: [{ id: 1, restaurant__name: "Other", name: "Other branch" }], store: { name: "test", branch: "testt" }, canSetupFromDirectory: true });
   assert.match(html, /Open this branch’s kitchen/);
   assert.match(html, /test \/ testt/);
   assert.ok(!html.includes("<select"));
+  assert.ok(!html.includes("Link an existing branch"));
 });
 test("saved kitchen is accessible without attaching it to the current branch", () => {
   const html = render({ branches: [], availableKitchens: [{ storeId: "SAVED", name: "Production Lab", branch: "Demo Kitchen" }] }, () => {});

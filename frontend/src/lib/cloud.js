@@ -1,5 +1,6 @@
 import { isInventoryStateKey } from "./inventory-sync.js";
 import { createSharedSync } from "./shared-sync.js";
+import { refreshRejectedQrMirrors } from "./qr-mirror-recovery.js";
 import { isBusinessKey, stateStore, sanitize } from "./business-state.js";
 
 // Vite replaces import.meta.env during normal production builds. Keep the
@@ -378,11 +379,29 @@ function configureCloudSync(profile, userId) {
         const approvals = actionOtpApprovals.get(key) || {};
         const result = await cloudJson("/api/cloud/state/", {
           method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key, value: sanitize(value), expectedUpdatedAt, mutationId, ...(Object.keys(approvals).length ? { approvalTokens: approvals } : {}) }),
+          body: JSON.stringify({ key, value: sanitize(value), expectedUpdatedAt, mutationId,
+            ...(isInventoryStateKey(key) ? { repairUnregisteredSkuCollisions: true } : {}),
+            ...(Object.keys(approvals).length ? { approvalTokens: approvals } : {}) }),
         });
         if (Object.keys(approvals).length) actionOtpApprovals.delete(key);
         return result;
       } catch (error) {
+        if (key === "vestora-table-orders" && error.status === 403 &&
+            error.message.includes("QR bill items and status must be changed through the authoritative table-order API")) {
+          const rows = await cloudJson("/api/cloud/state/?key=vestora-table-orders");
+          const row = rows.find(entry => entry.state_key === key);
+          if ((row?.updated_at ?? null) !== expectedUpdatedAt) {
+            throw Object.assign(new Error("Table orders changed during sync."), { status: 409 });
+          }
+          const repaired = await refreshRejectedQrMirrors(value, row?.state_value ?? [],
+            id => cloudApiRequest(`public-orders/${encodeURIComponent(id)}`));
+          if (syncContext !== context) throw new Error("Sign-in changed. Please retry.");
+          rawStorage.setItem(`cloud-recovery:${namespace}:${key}:rejected-qr`, JSON.stringify(value));
+          return cloudJson("/api/cloud/state/", {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key, value: sanitize(repaired), expectedUpdatedAt, mutationId }),
+          });
+        }
         if (error.status === 400 && error.message?.includes("supported business state key")) {
           error.message = `${error.message} [key: ${key}]`;
           error.stateKey = key;

@@ -1,24 +1,29 @@
-.product-import-backdrop { z-index: 2200; padding: 24px; }
-.product-import-dialog { width: min(1100px, 100%); max-height: min(88vh, 860px); display: flex; flex-direction: column; background: #fff; border: 1px solid #d8e2dc; border-radius: 20px; box-shadow: 0 26px 90px #102c2740; overflow: hidden; color: #142d27; }
-.product-import-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 24px 28px 18px; border-bottom: 1px solid #e2eae5; }
-.product-import-head small { color: #1d705a; font-size: 11px; font-weight: 800; letter-spacing: .1em; }
-.product-import-head h3 { margin: 5px 0 4px; font-size: 24px; }
-.product-import-head p { margin: 0; color: #667b72; }
-.product-import-head button { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #d7e1db; border-radius: 10px; background: #fff; cursor: pointer; }
-.product-import-note { margin: 18px 28px; padding: 13px 16px; background: #eef7f2; border: 1px solid #d2e8dc; border-radius: 10px; color: #315c4c; font-size: 14px; line-height: 1.45; }
-.product-import-table { overflow: auto; min-height: 80px; margin: 0 28px 20px; border: 1px solid #dce5df; border-radius: 11px; }
-.product-import-table table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
-.product-import-table th { position: sticky; top: 0; background: #f1f6f3; color: #4c645a; white-space: nowrap; font-size: 12px; }
-.product-import-table th, .product-import-table td { padding: 12px 14px; border-bottom: 1px solid #e5ece7; vertical-align: top; }
-.product-import-table td:last-child { min-width: 200px; color: #17694c; }
+.shift-modal-backdrop.product-import-backdrop { z-index: 2200; padding: 16px; }
+.product-import-dialog { width: min(1500px, 100%); height: min(900px, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; background: #fff; border: 1px solid #d8e2dc; border-radius: 16px; box-shadow: 0 26px 90px #102c2740; overflow: hidden; color: #142d27; }
+.product-import-head { display: flex; flex: 0 0 auto; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 20px 12px; border-bottom: 1px solid #e2eae5; }
+.product-import-head small { color: #1d705a; font-size: 10px; font-weight: 800; letter-spacing: .08em; }
+.product-import-head h3 { margin: 3px 0; font-size: 21px; line-height: 1.25; }
+.product-import-head p { margin: 0; color: #667b72; font-size: 12px; }
+.product-import-head button { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid #d7e1db; border-radius: 9px; background: #fff; cursor: pointer; }
+.product-import-guidance { display: flex; flex: 0 0 auto; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 5px 14px; margin: 9px 20px; padding: 8px 11px; background: #eef7f2; border: 1px solid #d2e8dc; border-radius: 9px; color: #315c4c; font-size: 12px; line-height: 1.35; }
+.product-import-guidance details { flex: 0 1 auto; }
+.product-import-guidance summary { color: #17694c; font-weight: 750; cursor: pointer; white-space: nowrap; }
+.product-import-guidance details[open] { flex-basis: 100%; }
+.product-import-guidance p { margin: 7px 0 0; }
+.product-import-table { flex: 1 1 auto; overflow: auto; min-height: 0; margin: 0 20px; border: 1px solid #dce5df; border-radius: 9px; }
+.product-import-table table { width: 100%; min-width: 780px; border-collapse: collapse; text-align: left; font-size: 12px; }
+.product-import-table th { position: sticky; z-index: 1; top: 0; background: #f1f6f3; color: #4c645a; white-space: nowrap; font-size: 11px; }
+.product-import-table th, .product-import-table td { padding: 8px 10px; border-bottom: 1px solid #e5ece7; vertical-align: top; line-height: 1.3; }
+.product-import-table td:last-child { min-width: 220px; color: #17694c; }
 .product-import-table tr.has-error { background: #fff8f5; }
 .product-import-table tr.has-error td:last-child { color: #b3332d; }
-.product-import-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding: 16px 28px 24px; border-top: 1px solid #e2eae5; }
-.product-import-actions button { border: 1px solid #d5e0d9; border-radius: 9px; background: #fff; padding: 10px 14px; font-weight: 700; cursor: pointer; }
+.product-import-table-summary { flex: 0 0 auto; margin: 5px 20px 7px; color: #667b72; font-size: 11px; line-height: 1.35; }
+.product-import-actions { display: flex; flex: 0 0 auto; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px 20px; border-top: 1px solid #e2eae5; }
+.product-import-actions button { border: 1px solid #d5e0d9; border-radius: 8px; background: #fff; padding: 8px 11px; font-size: 12px; font-weight: 700; cursor: pointer; }
 .product-import-actions button.primary { color: #fff; background: #145e48; border-color: #145e48; }
 .product-import-actions button:disabled { opacity: .5; cursor: not-allowed; }
 .inventory-page-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; padding: 14px 18px; color: #526d62; font-size: 13px; }
 .inventory-page-controls span { margin-right: auto; }
 .inventory-page-controls button { padding: 7px 12px; border: 1px solid #cdded5; border-radius: 8px; color: #145e48; background: #fff; font: inherit; font-weight: 700; cursor: pointer; }
 .inventory-page-controls button:disabled { opacity: .45; cursor: not-allowed; }
-@media (max-width: 650px) { .product-import-backdrop { padding: 8px; } .product-import-head { padding: 18px; } .product-import-note { margin: 14px 18px; } .product-import-table { margin: 0 18px 14px; } .product-import-actions { padding: 14px 18px; } }
+@media (max-width: 650px) { .shift-modal-backdrop.product-import-backdrop { align-items: center; padding: 6px; } .product-import-dialog { height: calc(100dvh - 12px); max-height: calc(100dvh - 12px); border-radius: 12px; } .product-import-head { padding: 12px; } .product-import-head h3 { font-size: 18px; } .product-import-head p { overflow-wrap: anywhere; } .product-import-guidance { margin: 7px 12px; padding: 7px 9px; } .product-import-table { margin: 0 12px; } .product-import-table-summary { margin: 5px 12px; } .product-import-actions { justify-content: stretch; gap: 5px; padding: 8px 12px; } .product-import-actions button { flex: 1 1 auto; padding: 7px 8px; } }

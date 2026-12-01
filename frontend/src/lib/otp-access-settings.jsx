@@ -65,7 +65,17 @@ export function OtpAccessSettings({ activeStore, canManage, notify, onBack }) {
     } finally { setChecking(false); }
   }
 
-  useEffect(() => { setProvider(null); }, [storeId]);
+  useEffect(() => {
+    setProvider(null);
+    if (!canManage || !storeId) return;
+    let active = true;
+    setChecking(true);
+    cloudApiRequest(`action-otp/status/${encodeURIComponent(storeId)}`)
+      .then((result) => { if (active) setProvider(result); })
+      .catch((error) => { if (active) setProvider({ ready: false, message: error.message || "Could not check the WhatsApp sender. Please try again." }); })
+      .finally(() => { if (active) setChecking(false); });
+    return () => { active = false; };
+  }, [canManage, storeId]);
 
   useEffect(() => {
     const currentSaved = normalize(saved);
@@ -169,7 +179,7 @@ export function OtpAccessSettings({ activeStore, canManage, notify, onBack }) {
           <small className="otp-access-help">{draft[key].requireOtp ? (key === "trainingMode" ? "Optional: leave blank to send the code to the cashier's staff mobile number." : "A code is sent to this approver before the action continues.") : `OTP is not required. ${defaultOtp ? "Turn it on to protect this action." : "The action opens immediately."}`}</small>
         </article>)}
       </div>
-      <div className="otp-access-provider-note"><MessageCircle size={17} /><span>WhatsApp delivery also needs Meta Cloud API credentials and an approved authentication template configured on the backend. Never put the Meta access token in the browser.</span></div>
+      <div className="otp-access-provider-note"><MessageCircle size={17} /><span>Security OTPs use a separate backend Meta sender and an approved Authentication template. The store’s WhatsApp billing connection does not send these codes. Keep the Meta access token on the backend.</span></div>
       <footer className="otp-access-footer" role="status"><span>{saveError || (saving ? "Saving to the server…" : hasUnsavedChanges ? "Number changes save when you leave the field." : saveConfirmed ? "Saved to the server." : `Changes save automatically for ${activeStore?.name || "this business"} / ${activeStore?.branch || "this branch"}.`)}</span></footer>
     </div>
   </section>;

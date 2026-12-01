@@ -112,7 +112,7 @@ def _scanner_codes():
     return codes
 
 
-def _reserve_locked(counter, store_id, product_id, preferred="", existing=False):
+def _reserve_locked(counter, store_id, product_id, preferred="", existing=False, avoid=()):
     from .models import GlobalProductSku
     found = GlobalProductSku.objects.filter(store_id=store_id, product_id=product_id).first()
     if found:
@@ -120,7 +120,7 @@ def _reserve_locked(counter, store_id, product_id, preferred="", existing=False)
     if preferred and not short_code(preferred):
         raise InternalBarcodeError("SKU must contain five digits from 10000 to 99999.")
     occupied = set(GlobalProductSku.objects.values_list("code", flat=True))
-    reserved = _scanner_codes()
+    reserved = _scanner_codes().union(avoid)
     if preferred:
         if preferred in occupied or (not existing and preferred in reserved):
             raise InternalBarcodeError(f"SKU {preferred} is already reserved for a product across stores. Choose another SKU.")
@@ -180,7 +180,7 @@ def reserve_product_skus_batch(store_id, products):
 
 
 @transaction.atomic
-def assign_global_product_skus(store_id, products, previous, menu, strict_new=False):
+def assign_global_product_skus(store_id, products, previous, menu, strict_new=False, repair_collisions=False):
     """Canonicalize all server save paths against the durable global registry."""
     if not isinstance(products, list):
         return products
@@ -189,6 +189,8 @@ def assign_global_product_skus(store_id, products, previous, menu, strict_new=Fa
     old_by_id = {str(row["id"]): row for row in _rows(previous)}
     saved_bindings = dict(GlobalProductSku.objects.filter(store_id=str(store_id)).values_list("product_id", "code"))
     normalized = assign_internal_barcodes(products, previous, menu)
+    batch_codes = reserved_short_codes(normalized) | reserved_short_codes(menu)
+    changed_parents = {}
     result = []
     for product in normalized:
         if not isinstance(product, dict) or product.get("id") is None:
@@ -204,9 +206,18 @@ def assign_global_product_skus(store_id, products, previous, menu, strict_new=Fa
         else:
             requested = product["sku"]
             foreign = GlobalProductSku.objects.filter(code=requested).exists()
-            if foreign and (old is not None or strict_new):
+            if foreign and (old is not None or strict_new) and not repair_collisions:
                 raise InternalBarcodeError(f"SKU {requested} belongs to a different product in another store.")
-            code = _reserve_locked(counter, str(store_id), product_id, "" if foreign else requested, existing=True)
+            code = _reserve_locked(counter, str(store_id), product_id, "" if foreign else requested,
+                                   existing=True, avoid=batch_codes if foreign else ())
+            if foreign:
+                changed_parents[product_id] = (requested, code)
             saved_bindings[product_id] = code
         result.append(_identified(product, code, old))
+    for product in _rows(result):
+        parent_codes = changed_parents.get(str(product.get("parentProductId") or ""))
+        if parent_codes:
+            for field in ("plu", "pluNumber"):
+                if str(product.get(field)) == parent_codes[0]:
+                    product[field] = parent_codes[1]
     return result

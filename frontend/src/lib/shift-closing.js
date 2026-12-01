@@ -104,7 +104,7 @@ export function buildShiftClosingDetails({ openingBalance = 0, bills = [], refun
     if (record.payment !== method) return sum;
     const amount = refund
       ? record.amount
-      : (method === "Cash" ? record.cashReceived : undefined) ?? record.paidAmount ?? (roundMoney(record.total) - roundMoney(record.walletRedemption));
+      : (method === "Cash" && record.cashReceived !== undefined ? roundMoney(record.cashReceived) - roundMoney(record.cashChangeReturned) : undefined) ?? record.paidAmount ?? (roundMoney(record.total) - roundMoney(record.walletRedemption));
     return sum + roundMoney(amount);
   }, 0));
   const methods = Object.fromEntries(["Cash", "UPI", "Card"].map(method => {

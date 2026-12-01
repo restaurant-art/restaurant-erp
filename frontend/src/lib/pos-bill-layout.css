@@ -166,3 +166,21 @@
   .pos-held-bill-row { grid-template-columns: minmax(0, 1fr) auto; }
   .pos-held-bill-row .primary-table-action { grid-column: 1 / -1; width: 100%; }
 }
+
+.pos-page .shift-modal.pos-held-bills-modal {
+  display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden;
+  border-radius: 16px; background: var(--pos-surface, white); color: var(--pos-ink);
+}
+.pos-held-bills-modal .shift-modal-head {
+  flex: none; align-items: center; margin: 0; padding: 16px 20px;
+  color: white; background: #174b3d;
+}
+.pos-held-bills-modal .shift-modal-head h2 { display: flex; align-items: center; gap: 10px; margin: 0; color: white; font-size: 21px; font-weight: 700; }
+.pos-held-bills-modal h2 small { padding: 3px 8px; border-radius: 12px; background: #ffffff24; font-size: 13px; }
+.pos-held-bills-modal .shift-modal-head button { color: white; background: transparent; border: 1px solid #ffffff70; }
+.pos-held-bills-modal .pos-held-bills-list { padding: 14px; min-height: 0; }
+.pos-held-bills-modal .pos-held-bills-empty { margin: 16px; }
+.pos-held-bill-row { padding: 14px; background: var(--pos-soft, #f4f8f6); border-color: var(--pos-line, #dae4df); }
+.pos-held-bill-row > div span, .pos-held-bill-row > div small { color: var(--pos-muted, #52695e); }
+.pos-held-bill-total { color: var(--pos-ink, #19382d); font-size: 17px; font-variant-numeric: tabular-nums; }
+.pos-held-bill-row button.primary-table-action { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 8px 12px; min-height: 38px; border-radius: 8px; background: #17604b; color: white; font-weight: 650; }

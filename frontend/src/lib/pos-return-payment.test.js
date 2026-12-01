@@ -20,8 +20,8 @@ test("all settlement types and legacy refunds share source balances", () => {
   assert.ok(allocateReturnSources(bill, ledger, 201, "Cash").error);
 });
 
-test("credit refunds only reduce unpaid credit, while all ordinary payout choices are available", () => {
-  assert.deepEqual(refundPayoutMethods, ["Cash", "UPI", "Card", "Bank Transfer", "Wallet", "Credit", "Original Payment Method", "Split Payment"]);
+test("credit refunds only reduce unpaid credit, while cash and original method are unavailable as new payouts", () => {
+  assert.deepEqual(refundPayoutMethods, ["UPI", "Card", "Bank Transfer", "Wallet", "Credit", "Split Payment"]);
   assert.deepEqual(allocateReturnSources(bill, [], 100, "Credit").sourceAllocations, [{ method: "Credit", amount: 100 }]);
   assert.ok(allocateReturnSources(bill, [], 101, "Credit").error);
   assert.ok(allocateReturnSources({ id: "B2", payment: "Credit", creditAmount: 100, total: 100 }, [], 10, "Wallet").error);

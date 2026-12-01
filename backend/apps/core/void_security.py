@@ -147,16 +147,23 @@ def saved_bill_changes(previous, requested, *, public_mirrors=False):
     if public_mirrors:
         old_rows = {(str(bill.get("storeId", "")), str(bill.get("id", ""))): bill
                     for bill in previous if isinstance(bill, dict)}
+        canonical_status = lambda value: "new" if str(value).lower() in ("new", "qr order received", "taking order") else str(value).lower()
         for key, mirror in after.items():
             old_row = old_rows.get(key)
             if old_row and old_row.get("source") == "QR" and mirror.get("source") != "QR":
                 raise PermissionDenied("The source of a QR bill cannot be changed.")
             if mirror.get("source") != "QR":
                 continue
+            candidate = normalized_table_bill(mirror)["items"]
+            if old_row and old_row.get("source") == "QR":
+                previous_items = normalized_table_bill(old_row)["items"]
+                if (_lines(candidate) == _lines(previous_items) and _products(candidate) == _products(previous_items)
+                        and canonical_status(mirror.get("status")) == canonical_status(old_row.get("status"))):
+                    # A legacy or stale QR mirror can remain in shared state.
+                    # Its unchanged items/status must not block other table saves.
+                    continue
             authoritative = PublicOrder.objects.filter(pk=key[1], store_id=key[0]).first() if _uuid(key[1]) else None
             actual = normalized_table_bill({"items": authoritative.items})["items"] if authoritative else None
-            candidate = normalized_table_bill(mirror)["items"]
-            canonical_status = lambda value: "new" if str(value).lower() in ("new", "qr order received", "taking order") else str(value).lower()
             if (actual is None or _lines(candidate) != _lines(actual) or _products(candidate) != _products(actual)
                     or canonical_status(mirror.get("status")) != canonical_status(authoritative.status)):
                 raise PermissionDenied("QR bill items and status must be changed through the authoritative table-order API.")

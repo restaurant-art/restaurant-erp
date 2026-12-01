@@ -12,6 +12,8 @@ import { ReportColumnControls, useReportColumns } from "./report-columns.jsx";
 import { projectReportTable, quoteReportCsv } from "./report-columns.js";
 import { reportCategoryResolver } from "./sales-by-category.js";
 import { kitchenServingCategory, servingCategoryRows } from "./production-category-report.js";
+import { readProductWorkbook } from "./product-master-excel.js";
+import { reviewStockCountWorkbook, stockCountWorkbook } from "./stock-count-excel.js";
 
 const today = () => new Date().toLocaleDateString("en-CA");
 const fmt = (value, digits = 3) => Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: digits });
@@ -617,8 +619,31 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
   const [gainCosts, setGainCosts] = useState({});
   const [query, setQuery] = useState("");
   const [productStatusFilter, setProductStatusFilter] = useState("All");
+  const stockExcelInput = useRef(null);
+  const [stockExcelMessage, setStockExcelMessage] = useState("");
   useEffect(() => { loadKitchenReport(storeId, today()).then((r) => setHistory((r.counts || []).filter((entry) => inventoryCount ? entry.scope === "inventory" : entry.scope !== "inventory"))).catch(() => {}); }, [storeId, data, inventoryCount]);
   const expected = count?.expected || [];
+  const stockExcelRows = inventoryCount ? decorateInventoryStockRows(expected, data) : [];
+  const downloadStockExcel = () => {
+    const url = URL.createObjectURL(stockCountWorkbook(stockExcelRows));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `uvpro-stock-count-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const uploadStockExcel = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !count || count.adjustment_id) return;
+    try {
+      const review = reviewStockCountWorkbook(await readProductWorkbook(file), stockExcelRows);
+      if (review.errors.length) { setStockExcelMessage(review.errors.slice(0, 3).join(" ") + (review.errors.length > 3 ? ` ${review.errors.length - 3} more rows need correction.` : "")); return; }
+      setQuantities((current) => ({ ...current, ...review.quantities }));
+      setRecorded(false);
+      setStockExcelMessage(`${review.filled} stock quantities loaded. Review the rows, then save the count with a reason.`);
+    } catch (error) { setStockExcelMessage(error.message || "Could not read the stock Excel file."); }
+  };
   const enteredRows = inventoryCountPhysical(expected, quantities);
   const complete = count?.mode === "items" ? enteredRows.length > 0 : expected.length > 0 && expected.every((r) => quantities[r.balance] !== undefined &&
     quantities[r.balance] !== "" && (inventoryCount || !r.pack_size || sealedCounts[r.balance] !== undefined && sealedCounts[r.balance] !== ""));
@@ -642,7 +667,7 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
   const start = async () => {
     const result = await run("start_count", { location, mode, scope, ...(mode === "single" ? { item: itemId } : {}) });
     if (!result) return;
-    setCount(result); setQuantities({});
+    setCount(result); setQuantities({}); setStockExcelMessage("");
     setSealedCounts(Object.fromEntries(result.expected.filter((r) => r.pack_size).map((r) => [r.balance, "0"])));
     setRecorded(false); setGainCosts({}); setReason("");
   };
@@ -703,6 +728,7 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
           <span>Count #{count.id} · {data.locations.find((r) => String(r.id) === String(count.location_id))?.name || "Selected location"}</span></div>
         <span>{enteredRows.length} {count.mode === "items" ? "rows entered" : " / " + expected.length + " rows counted"}</span>
       </div>}
+      {inventoryCount && count?.mode === "items" && !count.adjustment_id && !selectedProductIds && <div className="kp-stock-excel-tools"><input ref={stockExcelInput} type="file" accept=".xlsx" hidden onChange={uploadStockExcel} aria-label="Choose stock Excel file" /><button type="button" onClick={downloadStockExcel}>Download stock Excel template</button><button type="button" onClick={() => stockExcelInput.current?.click()} disabled={!can("record_count")}>Upload stock Excel</button><small>Fill New stock quantity for the rows to change. Blank rows stay unchanged.</small>{stockExcelMessage && <p role="status">{stockExcelMessage}</p>}</div>}
       <p className="kp-help">{inventoryCount ? count ? count.mode === "items" ? "Enter a new stock quantity only for the rows you want to correct. Blank rows stay as they are; enter 0 to set a row to zero. Each batch has its own stock row." : "Enter the physical quantity for every stock row in the product's saved unit, including 0 for empty rows." : "Select Edit stock quantities to enter the correct stock directly in the list." : "Enter the actual total in each product's base unit. For packs, also enter unopened packs; the remainder is loose. Enter 0 for empty rows. Count each batch separately."}</p>
       <div className={inventoryCount ? "kp-stock-edit-list" : undefined}><Table columns={["Product / batch", "Current stock", inventoryCount ? "New stock quantity" : "Physical total", ...(!inventoryCount ? ["Unopened packs", "Loose contents"] : []), "Difference", ...(inventoryCount ? ["Status", ...(can("product_status") ? ["Enable / Disable"] : [])] : [])]}
         empty={inventoryCount ? query.trim() ? "No inventory items match this search." : "No Product Master items have been created in this branch." : "No stock rows."}

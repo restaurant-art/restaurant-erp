@@ -162,18 +162,19 @@ test("retained cash change counts actual cash while cashReceived never changes U
   const details = buildShiftClosingDetails({
     bills: [
       { payment: "Cash", total: 97, paidAmount: 97, cashReceived: 100, walletChangeCredit: 3 },
+      { payment: "Cash", total: 196, paidAmount: 196, cashReceived: 200, cashChangeReturned: 4 },
       { payment: "UPI", total: 50, paidAmount: 40, walletRedemption: 10, cashReceived: 999 },
       { payment: "Card", total: 90, walletRedemption: 20, cashReceived: 999 },
       { payment: "Cash", total: 10, paidAmount: 0, walletRedemption: 10 },
       { payment: "Credit", total: 1000 },
       { payment: "Wallet", total: 1000 },
     ],
-    entry: totalEntry(100, 40, 70),
+    entry: totalEntry(296, 40, 70),
   });
-  assert.equal(details.cashSales, 100);
+  assert.equal(details.cashSales, 296);
   assert.equal(details.upiSales, 40);
   assert.equal(details.cardSales, 70);
-  assert.equal(details.expectedClosingTotal, 210);
+  assert.equal(details.expectedClosingTotal, 406);
   assert.equal(details.variance, 0);
 });
 

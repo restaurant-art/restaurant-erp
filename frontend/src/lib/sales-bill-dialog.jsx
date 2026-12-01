@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { ReceiptText, X } from "lucide-react";
 import "./sales-bill-dialog.css";
+import { billOriginDetails } from "./bill-origin.js";
 
 const money = (value) => value === null || value === undefined || value === "" ? "—"
   : Number(value).toLocaleString("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
@@ -21,10 +22,10 @@ export function SalesBillDialog({ bill, refunds = [], onClose }) {
   const refundTotal = billRefunds.reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   const metadata = [
     ["Order number", bill.orderNumber], ["Date & time", dateTime(bill.createdAt || bill.completedAt)],
-    ["Cashier", bill.cashier], ["Customer", bill.customerName || "Not recorded"],
+    ...billOriginDetails(bill), ["Customer", bill.customerName || "Not recorded"],
     ["Mobile", bill.customerMobile || "Not recorded"], ["Billing type", bill.orderType],
     ["Price type", bill.pricingMode], ["Payment", bill.payment], ["Payment status", bill.paymentStatus],
-    ["Table", bill.tableName], ["Waiter", bill.waiter], ["Guests", bill.guestCount || null],
+    ["Guests", bill.guestCount || null],
     ["Branch", bill.storeName || bill.branchName || bill.storeId], ["Shift", bill.shiftId],
     ["Sync status", bill.syncStatus],
   ].filter(([, value]) => value !== null && value !== undefined && value !== "");

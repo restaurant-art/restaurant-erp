@@ -52,10 +52,12 @@
   .pos-change-wallet-toggle > span { display: grid; min-width: 0; gap: 2px; }
   .pos-change-wallet-toggle strong { color: var(--split-ink); font-size: 11px; }
   .pos-change-wallet-toggle small { color: var(--split-muted); font-size: 9px; }
-  .pos-change-wallet-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; padding-top: 7px; border-top: 1px solid var(--split-line); }
+  .pos-change-wallet-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
   .pos-change-wallet-entry > label { display: grid; gap: 4px; color: var(--split-ink); font-size: 10px; font-weight: 700; }
   .pos-change-wallet-entry input { width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--split-line); border-radius: 8px; background: var(--split-surface); color: var(--split-ink); }
   .pos-change-wallet-entry > strong { padding-bottom: 8px; color: var(--split-green); font-size: 10px; white-space: nowrap; }
+  .pos-change-wallet-toggle { padding-top: 8px; border-top: 1px solid var(--split-line); }
+  .pos-change-return { margin: 0; color: var(--split-green); font-size: 11px; font-weight: 700; }
   .pos-payment-options { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
   .pos-payment-options legend { margin-bottom: 7px; padding: 0; color: var(--split-ink); font-size: 12px; font-weight: 700; }
   .pos-payment-option-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

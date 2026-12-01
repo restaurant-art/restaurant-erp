@@ -88,6 +88,19 @@ class GlobalSkuDatabaseTests(TestCase):
         stale = self.save("A", [product("tea", reserved)], first_row.updated_at.isoformat())
         self.assertEqual(stale.status_code, 400, stale.data)
 
+    def test_inventory_sync_repairs_unregistered_collision_without_taking_another_products_code(self):
+        self.assertEqual(self.allocate("A", "tea", "10000").status_code, 200)
+        request = {"key": "vestora-inventory-B", "value": [product("rice"), product("sugar", "10001")],
+                   "expectedUpdatedAt": None, "mutationId": str(uuid.uuid4()),
+                   "repairUnregisteredSkuCollisions": True}
+        saved = self.client.put("/api/cloud/state/", request, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        rice, sugar = saved.data["state_value"]
+        self.assertNotIn(rice["sku"], ("10000", "10001"))
+        self.assertEqual(rice["retiredSkuBarcodes"], ["10000"])
+        self.assertEqual((sugar["sku"], rice["stock"]), ("10001", 7))
+        self.assertEqual(GlobalProductSku.objects.get(code="10000").product_id, "tea")
+
     def test_server_product_path_allocates_globally_and_removal_does_not_release_codes(self):
         first = assign_global_product_skus("A", [product("tea")], [], [])
         second = assign_global_product_skus("B", [product("rice")], [], [])

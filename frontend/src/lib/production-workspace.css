@@ -78,3 +78,8 @@
 .kp-recipe-actions > div { display:flex; gap:8px; }
 @media(max-width:700px) { .kp-recipe-actions { flex-wrap:wrap; } .kp-recipe-actions > div { flex:1 1 100%; } .kp-recipe-actions button { flex:1; } }
 @media(max-width:700px) { .kp-card { padding:16px; } .kp-heading h2 { font-size:23px; } .kp-form { grid-template-columns:1fr; } .kp-toolbar { align-items:stretch; } .kp-toolbar > * { flex:1 1 100%; } .kp-count-modes,.kp-count-start { grid-template-columns:1fr; } .kp-count-summary { flex-direction:column; } }
+.kp-stock-excel-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; padding: 10px 12px; border: 1px solid #cfe2d8; border-radius: 10px; background: #f4faf6; }
+.kp-stock-excel-tools button { padding: 8px 11px; border: 1px solid #b7d0c2; border-radius: 8px; background: #fff; color: #155b45; font: inherit; font-weight: 700; cursor: pointer; }
+.kp-stock-excel-tools button:disabled { cursor: not-allowed; opacity: .5; }
+.kp-stock-excel-tools small { color: #526d62; }
+.kp-stock-excel-tools p { flex-basis: 100%; margin: 0; color: #315c4c; font-size: 13px; }

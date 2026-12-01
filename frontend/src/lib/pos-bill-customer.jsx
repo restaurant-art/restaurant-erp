@@ -11,19 +11,19 @@ export function PosBillCustomer({ training = false, whatsappBilling = false, nam
   const [errors, setErrors] = useState({});
   const dialogRef = useRef(null);
   const walletDialogRef = useRef(null);
-  const typedMobileRef = useRef("");
   const [walletDraft, setWalletDraft] = useState({ amount: "", method: "Cash", reference: "" });
   const titleId = useId();
   const nameErrorId = useId();
   const mobileErrorId = useId();
-  const hasCustomer = Boolean(name || mobile);
   const matchingCustomers = customerQuery.trim() ? searchBillCustomers(customers, customerQuery) : [];
   const billMobile = parseBillMobile(customerQuery);
+  const selectedMobile = parseBillMobile(mobile);
   const customerForNumber = billMobile ? customers.find((customer) => parseBillMobile(customer.mobile) === billMobile) : null;
   const selectedCustomer = customers.find((customer) => (
-    (mobile && parseBillMobile(customer.mobile) === parseBillMobile(mobile))
+    (selectedMobile && parseBillMobile(customer.mobile) === selectedMobile)
     || (!mobile && name && String(customer.name || "").trim().toLowerCase() === String(name).trim().toLowerCase())
   ));
+  const hasCustomer = Boolean(selectedCustomer);
   const walletBalance = Math.max(0, Number(selectedCustomer?.walletBalance || 0));
   const creditBalance = Math.max(0, Number(selectedCustomer?.creditBalance || 0));
   const depositPreview = walletDepositAllocation({ creditBalance, walletBalance, amount: walletDraft.amount });
@@ -39,7 +39,7 @@ export function PosBillCustomer({ training = false, whatsappBilling = false, nam
   }
 
   function openNewCustomer() {
-    showCustomerDialog({ name: "", mobile: "", location: "" }, false);
+    showCustomerDialog({ name: "", mobile: billMobile || "", location: "" }, false);
   }
 
   function openEditCustomer() {
@@ -59,34 +59,12 @@ export function PosBillCustomer({ training = false, whatsappBilling = false, nam
   }
 
   function chooseExistingCustomer(customer) {
-    typedMobileRef.current = "";
     onChange({ name: customer.name, mobile: parseBillMobile(customer.mobile) || customer.mobile, location: customer.location || "" });
-    setCustomerQuery("");
-  }
-
-  function attachBillMobile() {
-    typedMobileRef.current = "";
-    if (customerForNumber) {
-      chooseExistingCustomer(customerForNumber);
-      return;
-    }
-    onChange({ name: "", mobile: billMobile, location: "" });
     setCustomerQuery("");
   }
 
   function updateCustomerQuery(value) {
     setCustomerQuery(value);
-    const number = parseBillMobile(value);
-    if (!number) {
-      if (typedMobileRef.current) {
-        typedMobileRef.current = "";
-        onChange({ name: "", mobile: "", location: "" });
-      }
-      return;
-    }
-    typedMobileRef.current = number;
-    const customer = customers.find((entry) => parseBillMobile(entry.mobile) === number);
-    onChange({ name: customer?.name || "", mobile: number, location: customer?.location || "" });
   }
 
   function openWalletDeposit() {
@@ -109,29 +87,24 @@ export function PosBillCustomer({ training = false, whatsappBilling = false, nam
       <div className="pos-customer-quick-row">
         <button type="button" className="pos-add-customer-icon" onClick={openNewCustomer} aria-label="Add customer" title="Add customer"><UserPlus size={19} /></button>
         <div className="pos-customer-quick-search">
-          <label><Search size={16} /><input type="search" autoComplete="off" placeholder={whatsappBilling ? "Customer / WhatsApp bill number" : "Search customer or enter mobile"} value={customerQuery} onChange={(event) => updateCustomerQuery(event.target.value)} onBlur={(event) => {
-            if (billMobile && !event.relatedTarget?.closest?.(".pos-customer-inline-results")) attachBillMobile();
-          }} onKeyDown={(event) => {
+          <label><Search size={16} /><input type="search" autoComplete="off" placeholder="Search saved customer by name or mobile" value={customerQuery} onChange={(event) => updateCustomerQuery(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Escape") setCustomerQuery("");
-            if (event.key === "Enter" && billMobile) {
+            if (event.key === "Enter") {
               event.preventDefault();
-              attachBillMobile();
+              if (customerForNumber) chooseExistingCustomer(customerForNumber);
+              else if (!matchingCustomers.length) openNewCustomer();
             }
-          }} aria-label="Search customers or enter a mobile number for the bill" aria-describedby={whatsappBilling ? `${titleId}-whatsapp-hint` : undefined} /></label>
+          }} aria-label="Search saved customers by name or mobile" aria-describedby={whatsappBilling ? `${titleId}-whatsapp-hint` : undefined} /></label>
           {customerQuery.trim() && <div className="pos-customer-inline-results" aria-label="Matching customers" onPointerDown={(event) => {
             // Keep the input focused until a result's click selects the customer.
             if (event.target.closest("button")) event.preventDefault();
           }}>
-            {billMobile && <button type="button" onClick={attachBillMobile}>
-              <span className="pos-customer-result-avatar"><Phone size={15} /></span>
-              <span><strong>Use {displayMobile(billMobile)} for this bill</strong>{customerForNumber?.name && <small>{customerForNumber.name}</small>}</span>
-            </button>}
-            {matchingCustomers.filter((customer) => customer !== customerForNumber).map((customer) => <button type="button" key={customer.id} onClick={() => chooseExistingCustomer(customer)}><span className="pos-customer-result-avatar"><User size={15} /></span><span><strong>{customer.name || "Customer"}</strong><small>{customer.mobile ? displayMobile(customer.mobile) : "No mobile"}{customer.location ? ` · ${customer.location}` : ""}</small></span><span className="pos-customer-select">Select</span></button>)}
-            {!billMobile && !matchingCustomers.length && <p role="status">Enter a 10-digit mobile number or use + to add a customer.</p>}
+            {matchingCustomers.map((customer) => <button type="button" key={customer.id} onClick={() => chooseExistingCustomer(customer)}><span className="pos-customer-result-avatar"><User size={15} /></span><span><strong>{customer.name || "Customer"}</strong><small>{customer.mobile ? displayMobile(customer.mobile) : "No mobile"}{customer.location ? ` · ${customer.location}` : ""}</small></span><span className="pos-customer-select">Select</span></button>)}
+            {!matchingCustomers.length && <div className="pos-customer-create-prompt" role="status"><p>No saved customer found{billMobile ? ` for ${displayMobile(billMobile)}` : ""}. Create a customer to add them to this bill.</p><button type="button" onClick={openNewCustomer}><UserPlus size={16} /> Create customer</button></div>}
           </div>}
         </div>
       </div>
-      {whatsappBilling && <p id={`${titleId}-whatsapp-hint`} className="pos-whatsapp-number-hint">Enter the customer's number with permission to send this bill on WhatsApp.</p>}
+      {whatsappBilling && <p id={`${titleId}-whatsapp-hint`} className="pos-whatsapp-number-hint">Select a saved customer, or create one to send their bill on WhatsApp.</p>}
       {hasCustomer && <div className="pos-bill-customer-card">
         <span className="pos-customer-avatar"><User size={18} /></span>
         <div className="pos-selected-customer-info">

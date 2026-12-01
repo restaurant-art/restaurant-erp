@@ -370,7 +370,7 @@ test("cancelling one of five sent items prints only that item under the original
   assert.equal(app.orders[0].items.length, 4);
 });
 
-test("full cancellation prints the sent quantities and remains reprintable after closing and reopening Tables", async () => {
+test("full cancellation prints sent quantities and hides the KOT after the table closes", async () => {
   const original = bill([tea({ qty: 5 }), tea({ lineId: "new", name: "Coffee", qty: 1 })], { status: "KOT sent", kotQuantities: { "tea-original": 3 } });
   const app = appHarness([original]);
   const ui = tablesHarness(app);
@@ -384,9 +384,8 @@ test("full cancellation prints the sent quantities and remains reprintable after
   assert.ok(!nodes(ui.render()).some((node) => hasClass(node, "waiter-order-modal")));
   const reopened = tablesHarness(app);
   nodes(reopened.render()).find((node) => node.type === "button" && hasClass(node, "table")).props.onClick();
-  nodes(reopened.render()).find((node) => node.type === "button" && text(node) === "Reprint cancellation KOT").props.onClick();
-  assert.equal(reopened.printed.length, 1);
-  assert.equal(reopened.printed[0].order.orderNumber, "ORD-100");
+  assert.ok(!nodes(reopened.render()).some((node) => node.type === "button" && text(node) === "Reprint cancellation KOT"));
+  assert.equal(reopened.printed.length, 0);
   assert.equal(app.orders[0].cancellations.length, 1);
 });
 
@@ -708,7 +707,7 @@ function tableCheckoutHarness(app, { terminal = false, collect = async () => {},
   });
   vm.runInContext(functionSource(posScope, "rejectPayment"), context);
   vm.runInContext(checkoutSource, context);
-  return { context, state, completed, pendingStorage, pay: (method, payments = []) => context.completeCheckout(method, payments) };
+  return { context, state, completed, pendingStorage, pay: (method, payments = []) => context.completeCheckout(method, payments, method === "Cash" ? { cashReceived: total.total } : {}) };
 }
 
 test("ordinary POS keeps its entered draft until the matching sale is acknowledged", async () => {
