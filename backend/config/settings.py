@@ -11,6 +11,10 @@ from dotenv import load_dotenv
 # using their injected environment variables because existing values win.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
+# Server-only credentials. Never put these in VITE_* or shared business state.
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+VESTY_MODEL = os.getenv("VESTY_MODEL", "gpt-4.1-mini").strip()
+
 
 TRUE_VALUES = {"1", "true", "yes", "on"}
 FALSE_VALUES = {"0", "false", "no", "off"}

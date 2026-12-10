@@ -3076,8 +3076,8 @@ function AuthenticatedApp() {
     admin: <Admin notify={notify} users={users} setUsers={setUsers} currentUser={currentUser} canManageAll={canManageAll} canManageStore={canManage} stores={stores} activeStore={activeStore} activeView={adminView} onViewChange={openAdminView} customRoles={customRoles} setCustomRoles={setCustomRoles} />,
     settings: <SettingsView salesLedger={scopedSalesLedger} notify={notify} billTemplate={billTemplate} setBillTemplate={setBillTemplate} kotPrinter={kotPrinter} setKotPrinter={setKotPrinter} billingPrinter={billingPrinter} setBillingPrinter={setBillingPrinter} canManage={canManage} canManageAll={canManageAll} activeStore={activeStore} setStores={setStores} menuItems={productItems} themeConfig={{ ...themeConfig, mode: dark ? "Dark" : "Light" }} setThemeConfig={setThemeConfig} setDark={setDark} displayScale={displayScale} setDisplayScale={(value) => setThemeConfig((current) => ({ ...current, displayScale: value }))} canManageMeta={canManageMeta} selectedSetting={selectedSetting} setSelectedSetting={setSelectedSetting} />,
   }[activeModule];
-  const vesty = <VestyAssistant store={activeStore} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger}
-    tableOrders={scopedTableOrders} kdsOrders={scopedKdsOrders} menuItems={productItems} allowedModules={allowedModuleIds} />;
+  const vesty = <VestyAssistant key={`${currentUser.id}-${activeStore.id}`} store={activeStore}
+    onOpenReport={(report) => report.module === "finance" ? openFinanceReport(report.name) : report.module === "production" ? openProductionReport(report.name) : openReportView(report.name)} />;
 
   if (activeModule === "pos" || activeModule === "supermarket-pos") {
     return (

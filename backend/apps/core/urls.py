@@ -8,6 +8,7 @@ from . import training_otp
 from . import otp_status
 from . import gate_views, gate_report_views
 from . import pine_cloud
+from . import vesty
 
 router = DefaultRouter()
 router.register("restaurants", views.RestaurantViewSet)
@@ -37,6 +38,7 @@ router.register("device-logins", views.DeviceLoginViewSet)
 router.register("report-exports", views.ReportExportViewSet)
 
 urlpatterns = [
+    path("vesty/<str:store_id>/chat/", vesty.chat),
     path("cloud/pine-labs/<str:store_id>/connection/", pine_cloud.connection),
     path("cloud/pine-labs/<str:store_id>/payment/<str:action>/", pine_cloud.payment),
     path("cloud/pine-labs/<str:store_id>/print/", pine_cloud.print_job),

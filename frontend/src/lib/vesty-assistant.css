@@ -31,5 +31,7 @@
 .vesty-composer button:disabled { opacity: .38; cursor: default; }
 .vesty-panel > footer { padding: 0 14px 11px; color: var(--theme-muted, #62766e); background: var(--theme-surface, #fff); text-align: center; font-size: 9px; }
 .dark .vesty-panel { color-scheme: dark; }
+.vesty-source { display: block; padding: 6px 3px; color: var(--theme-muted, #62766e); font-size: 10px; }
+.vesty-thinking { color: var(--theme-muted, #62766e); font-size: 12px; }
 @media (max-width: 760px) { .vesty-launcher { bottom: 14px; min-height: 46px; padding-left: 8px; } .vesty-panel, .vesty-shell.expanded .vesty-panel { width: 100vw; height: 100dvh; border-left: 0; border-radius: 0; } .vesty-head { padding: 13px; } .vesty-head-actions button:nth-child(2) { display: none; } .vesty-messages { padding: 14px 12px; } }
 @media print { .vesty-shell { display: none !important; } }
