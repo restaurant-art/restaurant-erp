@@ -1,7 +1,7 @@
 """Read-only Vesty chat. Model tools never accept a tenant or execute code/SQL."""
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -121,6 +121,40 @@ def dataset_report(reports, dataset, args):
     if dataset in {"sales_summary", "sales"} and any(period.values()):
         matches = [{**r, "period": period} for r in matches]
     return matches
+
+
+def direct_report_request(reports, question):
+    """Known report selection needs no provider, inference, or AI quota."""
+    dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", question)
+    lookup = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", question.casefold())
+    today = timezone.now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+    period = None
+    if dates:
+        try:
+            start, end = date.fromisoformat(dates[0]), date.fromisoformat(dates[-1])
+        except ValueError:
+            return []
+        if len(dates) > 2 or start > end:
+            return []
+        period = {"from": start.isoformat(), "to": end.isoformat()}
+    for phrase in ("this month", "last month", "previous month", "today"):
+        if phrase in lookup:
+            if phrase == "today":
+                start = end = today
+            elif phrase == "this month":
+                start, end = today.replace(day=1), today
+            else:
+                end = today.replace(day=1) - timedelta(days=1)
+                start = end.replace(day=1)
+            if not dates:
+                period = {"from": start.isoformat(), "to": end.isoformat()}
+            lookup = lookup.replace(phrase, " ")
+    lookup = re.sub(r"\b(from|to|for|with|figures|inside|chat|please|load|open)\b", " ", lookup)
+    matches = match_reports(reports, lookup.strip())
+    # Broad questions still go to Groq. Only unambiguous names select a report.
+    if len(matches) != 1:
+        return []
+    return [{**matches[0], **({"period": period} if period else {})}]
 
 
 @api_view(["GET"])
@@ -350,14 +384,18 @@ def chat(request, store_id):
         if not isinstance(row, dict) or row.get("role") not in {"user", "assistant"} or not isinstance(row.get("text"), str) or len(row["text"]) > 10000:
             raise ValidationError("Invalid conversation message.")
         inputs.append({"role": row["role"], "content": row["text"]})
+    modules = modules_for(request.user, store_id)
+    reports = catalog(modules)
+    direct = direct_report_request(reports, question)
+    if direct:
+        return Response({"text": f"Loading {direct[0]['name']} figures from your saved branch report.",
+                         "sources": [], "reports": direct})
     try:
         _, key, variable = provider_config()
     except ValueError:
         return Response({"error": "Vesty's AI provider configuration is invalid. Contact your administrator."}, status=503)
     if not key:
         return Response({"error": f"Vesty AI is not connected yet. Your administrator must configure {variable} on the server. Never enter an API key in chat.", "code": "ai_not_configured"}, status=503)
-    modules = modules_for(request.user, store_id)
-    reports = catalog(modules)
     inputs.append({"role": "user", "content": question.strip()})
     instructions = (
         "You are Vesty, UVPRO's helpful assistant. Answer general questions naturally in the user's language. "

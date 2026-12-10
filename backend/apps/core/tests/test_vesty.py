@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.models import SharedAppState
-from apps.core.vesty import catalog, credit_accounts, modules_for, read_data, model_response, match_reports, dataset_report
+from apps.core.vesty import catalog, credit_accounts, modules_for, read_data, model_response, match_reports, dataset_report, direct_report_request
 
 
 @override_settings(OPENAI_API_KEY="test-key-never-sent", VESTY_MODEL="test-model", VESTY_PROVIDER="openai")
@@ -144,6 +144,19 @@ class VestyTests(TestCase):
             result = self.post().json()
             self.assertEqual(result["reports"][0]["name"], "Daily sales")
             self.assertEqual(result["reports"][0]["period"], {"from": "2026-12-01", "to": "2026-12-10"})
+
+    @override_settings(GROQ_API_KEY="", OPENAI_API_KEY="")
+    def test_named_report_figures_work_without_ai_quota_or_key(self):
+        with patch("apps.core.vesty.model_response") as provider:
+            response = self.post(question="give me quick p&l summery from 2026-12-01 to 2026-12-10")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["reports"][0]["name"], "Profit & Loss")
+            self.assertEqual(response.json()["reports"][0]["period"], {"from": "2026-12-01", "to": "2026-12-10"})
+            provider.assert_not_called()
+        reports = catalog({"finance", "reports", "inventory", "production"})
+        for report in reports:
+            self.assertEqual(direct_report_request(reports, report["name"])[0]["name"], report["name"])
+        self.assertEqual(direct_report_request(catalog({"inventory"}), "Trial Balance"), [])
 
     def test_all_report_names_unique_and_requested_dates_preserved(self):
         reports = catalog({"reports", "inventory", "finance", "production"})
