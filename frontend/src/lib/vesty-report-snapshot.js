@@ -12,6 +12,7 @@ export function useVestyReportSnapshot({ name, section, columns = [], rows = [],
     if (!request || request.name !== name || loading || error) return;
     if (applyRequest?.(request)) return;
     publishReportFigures({ name, section, columns: columns.map(cellText), rows: rows.slice(0, 30).map(row => row.map(cellText)),
+      exportRows: rows.map(row => row.map(cellText)),
       totalRows, totals: Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, cellText(value)])),
       period, asOf: new Date().toISOString() });
   });
