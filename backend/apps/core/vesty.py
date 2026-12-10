@@ -276,7 +276,8 @@ def model_response(inputs, instructions):
     if settings.VESTY_PROVIDER == "openai" and settings.VESTY_MODEL.startswith("gpt-6"):
         payload["reasoning"] = {"effort": "none"}
     request = Request(url, data=json.dumps(payload).encode(),
-                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                               "User-Agent": "UVPRO-Vesty/1.0", "Accept": "application/json"})
     with urlopen(request, timeout=18) as response:
         return json.load(response)
 
@@ -320,8 +321,11 @@ def chat(request, store_id):
         "State date range, branch scope, source dataset and any pagination or incomplete-cost limitations. "
         "Do not present estimates as exact report totals. For exact complex accounting reports guide the user to Reports and the named report. "
         "General answers do not need business tools. You have no web browsing; do not claim current internet facts. "
+        "Write plain text with short paragraphs or simple bullets; this chat does not render Markdown tables or links. "
+        "Never invent report URLs. find_reports creates real buttons in the chat; tell the user to click the named button. "
+        "Preserve recorded stock units exactly. A product name containing kg does not convert a PCS stock unit into kg. "
         f"Current business time: {timezone.now().astimezone(ZoneInfo('Asia/Kolkata')).isoformat()}. Business timezone: Asia/Kolkata. Branch ID: {store_id}. "
-        f"Available report directory: {json.dumps(reports)}"
+        "Use find_reports to look up available reports and provide open buttons; do not guess report names."
     )
     sources, links = [], []
     try:
