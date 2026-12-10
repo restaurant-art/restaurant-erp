@@ -44,3 +44,7 @@
 .vesty-suggestions { max-height: 260px; overflow-y: auto; }
 @media (max-width: 760px) { .vesty-launcher { bottom: 14px; min-height: 46px; padding-left: 8px; } .vesty-panel, .vesty-shell.expanded .vesty-panel { width: 100vw; height: 100dvh; border-left: 0; border-radius: 0; } .vesty-head { padding: 13px; } .vesty-head-actions button:nth-child(2) { display: none; } .vesty-messages { padding: 14px 12px; } }
 @media print { .vesty-shell { display: none !important; } }
+
+.vesty-report-totals { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 8px 0; }
+.vesty-report-totals dt { font-size: 10px; color: var(--theme-muted, #62766e); }
+.vesty-report-totals dd { margin: 3px 0 0; font-size: 13px; font-weight: 700; color: var(--theme-primary, #17604b); }
