@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.models import SharedAppState
-from apps.core.vesty import catalog, credit_accounts, modules_for, read_data, model_response
+from apps.core.vesty import catalog, credit_accounts, modules_for, read_data, model_response, match_reports, dataset_report
 
 
 @override_settings(OPENAI_API_KEY="test-key-never-sent", VESTY_MODEL="test-model", VESTY_PROVIDER="openai")
@@ -125,6 +125,25 @@ class VestyTests(TestCase):
         with patch("apps.core.vesty.model_response", side_effect=[{"output": [call]}, final]):
             response = self.post()
             self.assertEqual(len(response.json()["reports"]), 2)
+
+    def test_natural_report_names_and_authorization(self):
+        reports = catalog({"finance", "reports"})
+        for phrase, name in [("quick P&L summery", "Profit & Loss"),
+                             ("profit and loss summary", "Profit & Loss"),
+                             ("top credit billed sales report", "Customer Credit Sales")]:
+            self.assertEqual([r["name"] for r in match_reports(reports, phrase)], [name])
+        self.assertEqual(match_reports(catalog({"inventory"}), "P&L"), [])
+        self.assertEqual(match_reports(reports, "nonexistent report"), [])
+        self.assertEqual(dataset_report(catalog({"inventory"}), "credit_balances", {}), [])
+
+    def test_sales_tool_adds_real_report_button_with_dates(self):
+        call = {"type": "function_call", "name": "read_business_records", "call_id": "sales",
+                "arguments": '{"dataset":"sales_summary","from_date":"2026-12-01","to_date":"2026-12-10"}'}
+        final = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "No sales."}]}]}
+        with patch("apps.core.vesty.model_response", side_effect=[{"output": [call]}, final]):
+            result = self.post().json()
+            self.assertEqual(result["reports"][0]["name"], "Daily sales")
+            self.assertEqual(result["reports"][0]["period"], {"from": "2026-12-01", "to": "2026-12-10"})
 
     def test_all_report_names_unique_and_requested_dates_preserved(self):
         reports = catalog({"reports", "inventory", "finance", "production"})

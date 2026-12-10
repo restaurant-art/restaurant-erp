@@ -86,6 +86,43 @@ def catalog(modules):
     return [r for r in reports if r["permission"] in modules]
 
 
+def match_reports(reports, search):
+    """Match natural report wording against the authorized directory only."""
+    def words(value):
+        value = re.sub(r"\bp\s*&\s*l\b|\bpnl\b", "profit loss", value.casefold())
+        value = value.replace("&", " ")
+        return set(re.findall(r"[a-z0-9]+", value))
+    query = words(search)
+    if not query:
+        return reports
+    exact = [r for r in reports if words(r["name"]) == query]
+    if exact:
+        return exact
+    direct = [r for r in reports if search.casefold() in (r["name"] + " " + r["description"]).casefold()]
+    if direct:
+        return direct
+    ignored = {"give", "me", "show", "get", "the", "a", "an", "my", "quick", "top", "report", "reports", "summary", "summery", "billed", "and"}
+    query -= ignored
+    if not query:
+        return []
+    names = [r for r in reports if query <= words(r["name"])]
+    if names:
+        return names
+    return [r for r in reports if query <= words(r["name"] + " " + r["description"])]
+
+
+def dataset_report(reports, dataset, args):
+    name = {"sales_summary": "Daily sales", "sales": "Daily sales",
+            "stock": "Inventory valuation", "kitchen_stock": "Finished Goods Stock",
+            "credit_balances": "Customer Outstanding Balances"}.get(dataset)
+    matches = [r for r in reports if r["name"] == name]
+    # Stock and customer balances are current snapshots, not historical records.
+    period = {"from": args.get("from_date") or "", "to": args.get("to_date") or ""}
+    if dataset in {"sales_summary", "sales"} and any(period.values()):
+        matches = [{**r, "period": period} for r in matches]
+    return matches
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def report_directory(request, store_id):
@@ -338,9 +375,11 @@ def chat(request, store_id):
         "For a named report request, call find_reports with its name and requested dates. The application loads exact report figures into chat after your answer. Say you are loading the figures, not merely directing the user elsewhere. Never claim figures you have not retrieved. "
         "Preserve recorded stock units exactly. A product name containing kg does not convert a PCS stock unit into kg. "
         f"Current business time: {timezone.now().astimezone(ZoneInfo('Asia/Kolkata')).isoformat()}. Business timezone: Asia/Kolkata. Branch ID: {store_id}. "
-        "Use find_reports to look up available reports and provide open buttons; do not guess report names."
+        "Use find_reports to look up available reports and provide open buttons; do not guess report names. "
+        "If no match is found, call find_reports with empty search and select the closest real report. "
+        "Available report names (authorized directory): " + json.dumps([r["name"] for r in reports])
     )
-    sources, links = [], []
+    sources, links, related_links = [], [], []
     try:
         for _ in range(3):
             result = model_response(inputs, instructions)
@@ -351,7 +390,7 @@ def chat(request, store_id):
                                    for part in item.get("content", []) if part.get("type") == "output_text")
                 if not answer:
                     raise ValueError("No answer returned")
-                return Response({"text": answer, "sources": sources, "reports": links})
+                return Response({"text": answer, "sources": sources, "reports": links or related_links})
             inputs.extend(output)
             for index, call in enumerate(calls):
                 try:
@@ -364,7 +403,7 @@ def chat(request, store_id):
                         raise ValueError("Invalid tool arguments")
                     if call["name"] == "find_reports":
                         search = str(args.get("search", "")).casefold()[:100]
-                        matches = [r for r in reports if search in (r["name"] + " " + r["description"]).casefold()]
+                        matches = match_reports(reports, search)
                         start, end = args.get("from_date") or "", args.get("to_date") or ""
                         for value in (start, end):
                             if value:
@@ -377,6 +416,10 @@ def chat(request, store_id):
                         data = {"reports": [{"name": r["name"], "period": period} for r in matches], "figures": "The UI loads actual report calculations when one report is selected."}
                     else:
                         data = read_data(store_id, modules, args)
+                        if not data.get("error"):
+                            for report in dataset_report(reports, args.get("dataset"), args):
+                                if report not in related_links:
+                                    related_links.append(report)
                     if data.get("dataset"):
                         sources.append({"dataset": data["dataset"], "asOf": data["asOf"], "matched": data["matched"]})
                 except (PermissionDenied, ValueError, TypeError, KeyError) as error:
