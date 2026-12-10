@@ -13,7 +13,9 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 # Server-only credentials. Never put these in VITE_* or shared business state.
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-VESTY_MODEL = os.getenv("VESTY_MODEL", "gpt-6.1-terra").strip()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+VESTY_PROVIDER = os.getenv("VESTY_PROVIDER", "groq").strip().lower()
+VESTY_MODEL = os.getenv("VESTY_MODEL", "openai/gpt-oss-20b" if VESTY_PROVIDER == "groq" else "gpt-6.1-terra").strip()
 
 
 TRUE_VALUES = {"1", "true", "yes", "on"}

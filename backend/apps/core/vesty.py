@@ -255,13 +255,28 @@ TOOLS.append({"type": "function", "name": "find_reports", "description": "Find r
               "required": ["search"], "additionalProperties": False}})
 
 
+def provider_config():
+    if settings.VESTY_PROVIDER == "groq":
+        return "https://api.groq.com/openai/v1/responses", settings.GROQ_API_KEY, "GROQ_API_KEY"
+    if settings.VESTY_PROVIDER == "openai":
+        return "https://api.openai.com/v1/responses", settings.OPENAI_API_KEY, "OPENAI_API_KEY"
+    raise ValueError("Unsupported Vesty provider")
+
+
 def model_response(inputs, instructions):
-    payload = {"model": settings.VESTY_MODEL, "store": False, "instructions": instructions,
+    url, key, _ = provider_config()
+    payload = {"model": settings.VESTY_MODEL, "instructions": instructions,
                "input": inputs, "tools": TOOLS, "max_output_tokens": 1800}
-    if settings.VESTY_MODEL.startswith("gpt-6"):
+    if settings.VESTY_PROVIDER == "groq":
+        # Groq's Responses endpoint does not support the store parameter.
+        payload["reasoning"] = {"effort": "low"}
+        payload["tools"] = [{k: v for k, v in tool.items() if k != "strict"} for tool in TOOLS]
+    else:
+        payload["store"] = False
+    if settings.VESTY_PROVIDER == "openai" and settings.VESTY_MODEL.startswith("gpt-6"):
         payload["reasoning"] = {"effort": "none"}
-    request = Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
-                      headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}", "Content-Type": "application/json"})
+    request = Request(url, data=json.dumps(payload).encode(),
+                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
     with urlopen(request, timeout=18) as response:
         return json.load(response)
 
@@ -285,8 +300,12 @@ def chat(request, store_id):
         if not isinstance(row, dict) or row.get("role") not in {"user", "assistant"} or not isinstance(row.get("text"), str) or len(row["text"]) > 10000:
             raise ValidationError("Invalid conversation message.")
         inputs.append({"role": row["role"], "content": row["text"]})
-    if not settings.OPENAI_API_KEY:
-        return Response({"error": "Vesty AI is not connected yet. Your administrator must configure OPENAI_API_KEY on the server. Never enter an API key in chat.", "code": "ai_not_configured"}, status=503)
+    try:
+        _, key, variable = provider_config()
+    except ValueError:
+        return Response({"error": "Vesty's AI provider configuration is invalid. Contact your administrator."}, status=503)
+    if not key:
+        return Response({"error": f"Vesty AI is not connected yet. Your administrator must configure {variable} on the server. Never enter an API key in chat.", "code": "ai_not_configured"}, status=503)
     modules = modules_for(request.user, store_id)
     reports = catalog(modules)
     inputs.append({"role": "user", "content": question.strip()})
@@ -340,6 +359,12 @@ def chat(request, store_id):
                 inputs.append({"type": "function_call_output", "call_id": call["call_id"],
                                "output": json.dumps(data, cls=DjangoJSONEncoder)})
         return Response({"text": "This question needs more records than one chat request can review. Please narrow the date range or customer/product, or open the full report.", "sources": sources})
-    except (HTTPError, URLError, TimeoutError, ValueError, KeyError):
+    except HTTPError as error:
+        if error.code == 429:
+            return Response({"error": "The AI provider's usage limit has been reached. Wait and retry, or check the provider's quota and credits.", "code": "ai_usage_limit"}, status=429)
+        if error.code == 401:
+            return Response({"error": "The AI provider rejected the configured API key. Ask your administrator to check the server key.", "code": "ai_invalid_key"}, status=502)
+        return Response({"error": "Vesty's AI provider could not complete the request. Check the configured model and provider availability."}, status=502)
+    except (URLError, TimeoutError, ValueError, KeyError):
         # Provider errors can contain account details. Never forward their raw bodies.
         return Response({"error": "Vesty could not complete the answer. Please retry shortly. If this continues, ask your administrator to check the AI connection and billing."}, status=502)

@@ -1,3 +1,5 @@
+import json
+import io
 from decimal import Decimal
 from unittest.mock import patch
 from urllib.error import URLError
@@ -9,10 +11,10 @@ from rest_framework.test import APIClient
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.models import SharedAppState
-from apps.core.vesty import catalog, credit_accounts, modules_for, read_data
+from apps.core.vesty import catalog, credit_accounts, modules_for, read_data, model_response
 
 
-@override_settings(OPENAI_API_KEY="test-key-never-sent", VESTY_MODEL="test-model")
+@override_settings(OPENAI_API_KEY="test-key-never-sent", VESTY_MODEL="test-model", VESTY_PROVIDER="openai")
 class VestyTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -135,3 +137,22 @@ class VestyTests(TestCase):
         self.save("users", [{"email": user.email, "storeId": "A", "role": "Limited", "status": "Active"}])
         self.save("custom-roles", [{"name": "Limited", "storeId": "A", "modules": ["reports"], "permissions": ["access:reports:Payroll"]}])
         self.assertEqual(modules_for(user, "A"), set())
+
+
+    @override_settings(VESTY_PROVIDER="groq", GROQ_API_KEY="groq-test-key", VESTY_MODEL="openai/gpt-oss-20b")
+    def test_groq_transport_and_no_openai_credential(self):
+        with patch("apps.core.vesty.urlopen", return_value=io.BytesIO(b'{"output": []}')) as transport:
+            model_response([{"role": "user", "content": "hello"}], "You are Vesty")
+            request = transport.call_args.args[0]
+            payload = json.loads(request.data)
+            self.assertEqual(request.full_url, "https://api.groq.com/openai/v1/responses")
+            self.assertEqual(request.get_header("Authorization"), "Bearer groq-test-key")
+            self.assertNotIn("store", payload)
+            self.assertNotIn("strict", payload["tools"][0])
+            self.assertEqual(payload["model"], "openai/gpt-oss-20b")
+
+    @override_settings(VESTY_PROVIDER="groq", GROQ_API_KEY="")
+    def test_groq_requires_own_key_without_openai_fallback(self):
+        response = self.post()
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("GROQ_API_KEY", response.json()["error"])

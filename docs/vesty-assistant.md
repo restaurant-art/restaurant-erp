@@ -1,10 +1,12 @@
 # Vesty AI assistant
 
-Vesty supports general chat and read-only questions about saved branch data. It uses the OpenAI Responses API from Django; browser requests contain only the question and conversation history. The API key never enters shared business state or browser storage.
+Vesty supports general chat and read-only questions about saved branch data. It uses the selected provider’s Responses API from Django; browser requests contain only the question and conversation history. The API key never enters shared business state or browser storage.
 
 ## Server configuration
 
-Set `OPENAI_API_KEY` in the backend environment (AWS: inject it through Secrets Manager into the API task). Set `VESTY_MODEL` if needed; the default is `gpt-6.1-terra`. Restart the API after configuring it. OpenAI API billing is separate from a ChatGPT subscription. Do not paste credentials into Vesty chat or commit them.
+Set `VESTY_PROVIDER=groq` and `GROQ_API_KEY` in the backend environment. Create a key at https://console.groq.com/keys. Set `VESTY_MODEL=openai/gpt-oss-20b` (the Groq default). Restart the API after configuring it. Free Groq accounts have usage limits. Never paste credentials into chat or commit them.
+
+To use OpenAI instead, set `VESTY_PROVIDER=openai`, `OPENAI_API_KEY`, and `VESTY_MODEL=gpt-6.1-terra`. Provider credentials are never reused across services.
 
 Without a key, chat displays an explicit connection/setup message. General AI answers and real provider calls cannot be verified until a valid key and API billing are configured.
 
@@ -17,7 +19,7 @@ Without a key, chat displays an explicit connection/setup message. General AI an
 - All 74 report descriptions can be searched by authorized administrators, with buttons opening the existing report pages. Complex report calculations still run in the existing report screens; chat must disclose when it cannot reproduce an exact calculation. It is not a replacement for a tax filing or audited report.
 - Record pages have 40 rows and bounded payloads. Answers must disclose incomplete coverage and should ask for narrower periods when needed. Production stock is read from the production ledger; legacy stock is also available.
 - Only saved server records are available, not unsynced local changes. No cross-branch comparison is supplied by the chat tools.
-- Business records required for an answer are sent to OpenAI. `store: false` disables Responses API response storage; it is not a guarantee of zero retention. Apply your organization's provider data policy.
+- Business records required for an answer are sent to the configured provider. OpenAI requests use `store: false`; Groq does not support that parameter. Review the selected provider’s retention policy. Apply your organization's provider data policy.
 - Conversations are held in browser memory only, reset on branch/account change, and can be cleared. There is no web browsing tool.
 
 ## Verification
