@@ -3,7 +3,7 @@ import uuid
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.core.models import Branch, GlobalProductSku, Restaurant, SharedAppState, User
+from apps.core.models import Branch, StoreProductSku, Restaurant, SharedAppState, User
 from apps.core.production_models import KitchenItem, ProductionSite
 
 
@@ -33,14 +33,14 @@ class ProductExcelImportTests(TestCase):
         return self.client.post(f"/api/production/{store}/product-import/",
                                 {"products": products, "key": str(uuid.uuid4())}, format="json")
 
-    def test_linked_import_creates_stock_links_and_unique_global_codes(self):
+    def test_linked_import_creates_stock_links_and_unique_store_codes(self):
         response = self.send("A", [product("Milk"), product("Curd")])
         self.assertEqual(response.status_code, 200, response.data)
         codes = [entry["sku"] for entry in response.data["products"]]
         self.assertEqual(len(set(codes)), 2)
         self.assertTrue(all(len(code) == 5 for code in codes))
         self.assertEqual(KitchenItem.objects.filter(site__store_id="A").count(), 2)
-        self.assertEqual(GlobalProductSku.objects.count(), 2)
+        self.assertEqual(StoreProductSku.objects.count(), 2)
         self.assertTrue(all(entry["stock"] == 0 for entry in response.data["products"]))
 
     def test_optional_spreadsheet_fields_can_be_omitted(self):
@@ -59,7 +59,7 @@ class ProductExcelImportTests(TestCase):
     def test_invalid_row_rolls_back_entire_batch(self):
         response = self.send("A", [product("Milk"), product("Bad", sellingPrice=70)])
         self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(GlobalProductSku.objects.count(), 0)
+        self.assertEqual(StoreProductSku.objects.count(), 0)
         self.assertEqual(KitchenItem.objects.count(), 0)
         self.assertFalse(SharedAppState.objects.filter(state_key="vestora-inventory-A").exists())
 
@@ -67,19 +67,19 @@ class ProductExcelImportTests(TestCase):
         first = self.send("B", [product("Milk", sku="12345")])
         self.assertEqual(first.status_code, 200, first.data)
         self.assertEqual(first.data["products"][0]["internalBarcode"], "12345")
-        second = self.send("A", [product("Curd", sku="12345")])
+        second = self.send("B", [product("Curd", sku="12345")])
         self.assertEqual(second.status_code, 400, second.data)
-        self.assertEqual(GlobalProductSku.objects.count(), 1)
+        self.assertEqual(StoreProductSku.objects.count(), 1)
         self.assertEqual(KitchenItem.objects.count(), 0)
 
     def test_batch_keeps_requested_code_for_a_later_row(self):
         response = self.send("A", [product("Auto"), product("Requested", sku="10000")])
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual([row["sku"] for row in response.data["products"]], ["10001", "10000"])
-        self.assertEqual(GlobalProductSku.objects.count(), 2)
+        self.assertEqual(StoreProductSku.objects.count(), 2)
 
     def test_duplicate_codes_in_one_batch_roll_back(self):
         response = self.send("A", [product("First", sku="12345"), product("Second", sku="12345")])
         self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(GlobalProductSku.objects.count(), 0)
+        self.assertEqual(StoreProductSku.objects.count(), 0)
         self.assertEqual(KitchenItem.objects.count(), 0)

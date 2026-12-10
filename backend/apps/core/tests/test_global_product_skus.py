@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 from apps.core.global_product_codes import assign_global_product_skus, plan_global_skus, reserve_product_sku
 from apps.core.internal_barcodes import InternalBarcodeError
-from apps.core.models import Branch, GlobalProductSku, Restaurant, SharedAppState, User
+from apps.core.models import Branch, GlobalProductSku, StoreProductSku, Restaurant, SharedAppState, User
 from apps.core.production_models import ProductionSite
 
 
@@ -58,38 +58,33 @@ class GlobalSkuDatabaseTests(TestCase):
         return self.client.put("/api/cloud/state/", {"key": "vestora-inventory-" + store,
             "value": rows, "expectedUpdatedAt": stamp, "mutationId": str(uuid.uuid4())}, format="json")
 
-    def test_two_stores_allocate_different_codes_and_retries_keep_the_same_code(self):
+    def test_two_stores_can_reuse_codes_and_retries_keep_the_same_code(self):
         first, second = self.allocate("A", "tea"), self.allocate("B", "rice")
         self.assertEqual(first.status_code, 200, first.data)
         self.assertEqual(second.status_code, 200, second.data)
-        self.assertNotEqual(first.data["sku"], second.data["sku"])
+        self.assertEqual(first.data["sku"], second.data["sku"])
         self.assertEqual(self.allocate("A", "tea").data["sku"], first.data["sku"])
-        self.assertEqual(GlobalProductSku.objects.count(), 2)
+        self.assertEqual(StoreProductSku.objects.count(), 2)
 
-    def test_manual_duplicate_is_rejected_globally_and_foreign_store_is_denied(self):
+    def test_manual_duplicate_is_rejected_within_store_and_foreign_store_is_denied(self):
         self.assertEqual(self.allocate("A", "tea", "12345").status_code, 200)
-        rejected = self.allocate("B", "rice", "12345")
+        rejected = self.allocate("A", "rice", "12345")
         self.assertEqual(rejected.status_code, 400, rejected.data)
-        self.assertIn("across stores", rejected.data["error"])
+        self.assertEqual(self.allocate("B", "rice", "12345").status_code, 200)
         self.assertEqual(self.allocate("FOREIGN", "rice").status_code, 403)
-        self.assertEqual(GlobalProductSku.objects.count(), 1)
+        self.assertEqual(StoreProductSku.objects.count(), 2)
 
-    def test_shared_state_cannot_restore_a_code_owned_by_another_store(self):
+    def test_shared_state_allows_cross_store_codes_and_rejects_same_store_duplicates(self):
         first = self.save("A", [product("tea")])
         self.assertEqual(first.status_code, 200, first.data)
-        collision = self.save("B", [product("rice")])
-        self.assertEqual(collision.status_code, 400, collision.data)
-        self.assertFalse(SharedAppState.objects.filter(state_key="vestora-inventory-B").exists())
-        reserved = self.allocate("B", "rice").data["sku"]
-        saved = self.save("B", [product("rice", reserved)])
+        saved = self.save("B", [product("rice")])
         self.assertEqual(saved.status_code, 200, saved.data)
-        self.assertTrue(saved.data["state_value"][0]["globalSku"])
         first_row = SharedAppState.objects.get(pk="vestora-inventory-A")
-        stale = self.save("A", [product("tea", reserved)], first_row.updated_at.isoformat())
-        self.assertEqual(stale.status_code, 400, stale.data)
+        collision = self.save("A", [product("tea"), product("rice")], first_row.updated_at.isoformat())
+        self.assertEqual(collision.status_code, 400, collision.data)
 
     def test_inventory_sync_repairs_unregistered_collision_without_taking_another_products_code(self):
-        self.assertEqual(self.allocate("A", "tea", "10000").status_code, 200)
+        self.assertEqual(self.allocate("B", "tea", "10000").status_code, 200)
         request = {"key": "vestora-inventory-B", "value": [product("rice"), product("sugar", "10001")],
                    "expectedUpdatedAt": None, "mutationId": str(uuid.uuid4()),
                    "repairUnregisteredSkuCollisions": True}
@@ -99,12 +94,12 @@ class GlobalSkuDatabaseTests(TestCase):
         self.assertNotIn(rice["sku"], ("10000", "10001"))
         self.assertEqual(rice["retiredSkuBarcodes"], ["10000"])
         self.assertEqual((sugar["sku"], rice["stock"]), ("10001", 7))
-        self.assertEqual(GlobalProductSku.objects.get(code="10000").product_id, "tea")
+        self.assertEqual(StoreProductSku.objects.get(store_id="B", code="10000").product_id, "tea")
 
-    def test_server_product_path_allocates_globally_and_removal_does_not_release_codes(self):
+    def test_server_product_path_allocates_per_store_and_removal_does_not_release_codes(self):
         first = assign_global_product_skus("A", [product("tea")], [], [])
         second = assign_global_product_skus("B", [product("rice")], [], [])
-        self.assertNotEqual(first[0]["sku"], second[0]["sku"])
+        self.assertEqual(first[0]["sku"], second[0]["sku"])
         assign_global_product_skus("A", [], first, [])
         new = reserve_product_sku("A", "another")
         self.assertNotIn(new, {first[0]["sku"], second[0]["sku"]})
@@ -112,11 +107,11 @@ class GlobalSkuDatabaseTests(TestCase):
     def test_registry_has_database_constraints_for_code_and_product_identity(self):
         code = reserve_product_sku("A", "tea")
         with self.assertRaises(IntegrityError), transaction.atomic():
-            GlobalProductSku.objects.create(code=code, store_id="B", product_id="rice")
+            StoreProductSku.objects.create(code=code, store_id="A", product_id="rice")
         with self.assertRaises(IntegrityError), transaction.atomic():
-            GlobalProductSku.objects.create(code="99999", store_id="A", product_id="tea")
+            StoreProductSku.objects.create(code="99999", store_id="A", product_id="tea")
         with self.assertRaises(IntegrityError), transaction.atomic():
-            GlobalProductSku.objects.create(code="123", store_id="B", product_id="invalid")
+            StoreProductSku.objects.create(code="123", store_id="B", product_id="invalid")
 
     def test_global_migration_preserves_history_and_is_idempotent(self):
         inventory_a = SharedAppState.objects.create(state_key="vestora-inventory-A", state_value=[product("tea")])
