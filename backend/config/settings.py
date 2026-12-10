@@ -13,7 +13,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 # Server-only credentials. Never put these in VITE_* or shared business state.
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-VESTY_MODEL = os.getenv("VESTY_MODEL", "gpt-4.1-mini").strip()
+VESTY_MODEL = os.getenv("VESTY_MODEL", "gpt-6.1-terra").strip()
 
 
 TRUE_VALUES = {"1", "true", "yes", "on"}

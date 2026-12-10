@@ -4,7 +4,7 @@ Vesty supports general chat and read-only questions about saved branch data. It 
 
 ## Server configuration
 
-Set `OPENAI_API_KEY` in the backend environment (AWS: inject it through Secrets Manager into the API task). Set `VESTY_MODEL` if needed; the default is `gpt-4.1-mini`. Restart the API after configuring it. OpenAI API billing is separate from a ChatGPT subscription. Do not paste credentials into Vesty chat or commit them.
+Set `OPENAI_API_KEY` in the backend environment (AWS: inject it through Secrets Manager into the API task). Set `VESTY_MODEL` if needed; the default is `gpt-6.1-terra`. Restart the API after configuring it. OpenAI API billing is separate from a ChatGPT subscription. Do not paste credentials into Vesty chat or commit them.
 
 Without a key, chat displays an explicit connection/setup message. General AI answers and real provider calls cannot be verified until a valid key and API billing are configured.
 

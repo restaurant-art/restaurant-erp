@@ -258,6 +258,8 @@ TOOLS.append({"type": "function", "name": "find_reports", "description": "Find r
 def model_response(inputs, instructions):
     payload = {"model": settings.VESTY_MODEL, "store": False, "instructions": instructions,
                "input": inputs, "tools": TOOLS, "max_output_tokens": 1800}
+    if settings.VESTY_MODEL.startswith("gpt-6"):
+        payload["reasoning"] = {"effort": "none"}
     request = Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode(),
                       headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}", "Content-Type": "application/json"})
     with urlopen(request, timeout=18) as response:
