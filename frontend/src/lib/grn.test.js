@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { transformWithEsbuild } from "vite";
-import { createGrnRecord, deleteGrnRecord, nextGrnNumber, normalizeGrnLines, updateGrnRecord } from "./grn.js";
+import { createGrnRecord, deleteGrnRecord, grnPrintLogo, nextGrnNumber, normalizeGrnLines, updateGrnRecord } from "./grn.js";
 
 test("GRN numbers increment independently by receipt year", () => {
   const records = [{ grnNo: "GRN-2026-00002" }, { grnNo: "GRN-2025-00040" }, { grnNo: "GRN-2026-00001" }];
@@ -38,6 +38,13 @@ test("vendor and invoice details generate a GRN without item lines", () => {
   assert.equal(grn.supplierName, "Fresh Supplies");
   assert.equal(grn.invoiceNo, "INV-43");
   assert.deepEqual(grn.items, []);
+});
+
+test("printing an older GRN uses the current logo when one was added later", () => {
+  const record = { company: { companyName: "Original Shop", logoData: "old-logo" } };
+  assert.equal(grnPrintLogo(record, { logoData: "new-logo", showLogo: true }), "new-logo");
+  assert.equal(grnPrintLogo(record, { showLogo: true }), "old-logo");
+  assert.equal(grnPrintLogo(record, { logoData: "new-logo", showLogo: false }), "");
 });
 
 test("GRN generation still requires supplier and invoice details", () => {

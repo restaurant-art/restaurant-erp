@@ -8,12 +8,11 @@ export function validBillingMobile(value) {
   return /^(?:[0-9]{10}|\+[1-9][0-9]{7,14})$/.test(value);
 }
 
-// An explicit customer-number entry requests a receipt. Editing that same
-// customer's details must preserve the cashier's choice to turn it off.
+// WhatsApp receipts require an explicit checkbox selection for this customer.
 export function receiptChoiceForCustomer({ previousMobile = "", mobile = "", requested = false, training = false, configured = true }) {
   if (training || !configured || !validBillingMobile(mobile)) return false;
   const recipientKey = (value) => /^\+91[0-9]{10}$/.test(value) ? value.slice(3) : value;
-  return recipientKey(mobile) === recipientKey(previousMobile) ? requested : true;
+  return recipientKey(mobile) === recipientKey(previousMobile) ? requested : false;
 }
 
 export function wantsWhatsAppReceipt({ mobile = "", requested = false, training = false, configured = true }) {

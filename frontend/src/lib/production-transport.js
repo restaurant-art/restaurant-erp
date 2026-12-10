@@ -60,12 +60,17 @@ export function tableStockItems(order) {
   return groupStockItems([...(order.items || []), ...tableStockCancellations(order)]);
 }
 
+export function checkoutStockLocationName(order) {
+  const productsOnly = order.items?.length > 0 && order.items.every(item => !item.productionMenuKey && (item.productMasterId || item.productMasterItem));
+  return order.salesChannel === "Supermarket POS" || productsOnly ? "Main store" : "Kitchen";
+}
+
 export function orderStockLines(items, existing = [], retail = false) {
   return groupStockItems(items).map((item) => {
     const key = stockLineKey(item);
     const old = existing.find((line) => line.key === key);
     return { key, menu_key: String(item.productionMenuKey ?? item.id), quantity: String(item.qty),
-      ...(retail && (item.productMasterId || item.productMasterItem) ? { product_id: String(item.productMasterId || item.id), sales_unit: item.salesUnit || item.unit } : {}),
+      ...(!item.productionMenuKey && (item.productMasterId || item.productMasterItem) ? { product_id: String(item.productMasterId || item.id), sales_unit: item.salesUnit || item.unit } : {}),
       unit_price: String(item.price || 0), tax_rate: String(item.tax || 0),
       ...(old ? { expected_revision: old.revision } : {}) };
   });

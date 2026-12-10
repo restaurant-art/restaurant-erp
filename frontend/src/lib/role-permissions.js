@@ -17,6 +17,8 @@ export const roleAccessSections = [
     { id: "variants", label: "Batches", group: "Inventory" },
     { id: "repacking", label: "Bulk Repacking", group: "Inventory" },
     { id: "stock-count", label: "Inventory items & stock take", group: "Inventory" },
+    { id: "gate-pass", label: "Gate Pass", group: "Inventory" },
+    { id: "branch-transfer", label: "Branch Transfer", group: "Inventory" },
     { id: "wastage", label: "Wastage entries", group: "Inventory" },
     { id: "category-setup", label: "Inventory setup", group: "Inventory" },
     { id: "vendors", label: "Vendor creation", group: "Purchase" },

@@ -1,3 +1,4 @@
+import { checkoutStockLocationName } from "./production-transport.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createProductionTransport, orderStockLines, stockLineKey, fulfillmentTargets, tableStockItems } from "./production-transport.js";
@@ -90,4 +91,25 @@ test("mixed supermarket bills use master stock for packets and serving recipes f
   assert.equal(lines[2].menu_key, "tea");
   assert.equal("product_id" in lines[2], false);
   assert.equal("sales_unit" in lines[2], false);
+});
+
+
+test("restaurant POS imported products use product stock, not serving recipes", () => {
+  const item = { id: "INV-IMPORT-test", productMasterItem: true, name: "Rice", qty: 1, unit: "piece", price: 129 };
+  const lines = orderStockLines([item]);
+  assert.equal(lines[0].product_id, item.id);
+  assert.equal(lines[0].sales_unit, "piece");
+  assert.equal(checkoutStockLocationName({ salesChannel: "Restaurant POS", items: [item] }), "Main store");
+  const mixed = orderStockLines([item, { id: "tea", name: "Tea", qty: 1 }]);
+  assert.equal(mixed[0].product_id, item.id);
+  assert.equal("product_id" in mixed[1], false);
+  assert.equal(checkoutStockLocationName({ items: [{ id: "tea", qty: 1 }] }), "Kitchen");
+});
+
+test("production menu identity overrides stale Product Master flags in saved carts", () => {
+ const item={id:'product',productMasterId:'product',productMasterItem:true,productionMenuKey:'meal',qty:1,name:'Meal'};
+ const line=orderStockLines([item],[],true)[0];
+ assert.equal(line.menu_key,'meal');
+ assert.equal('product_id' in line,false);
+ assert.equal(checkoutStockLocationName({salesChannel:'Restaurant POS',items:[item]}),'Kitchen');
 });

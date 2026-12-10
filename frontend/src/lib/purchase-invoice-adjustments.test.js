@@ -88,6 +88,37 @@ test("amount discounts and paise allocations reconcile exactly across multiple l
   assert.equal(Number(result.lines.reduce((sum, item) => sum + item.total, 0).toFixed(2)), result.totals.total);
 });
 
+test("freight and other charges split independently without changing the invoice total or GST", () => {
+  const items = [line(100, 5, 0, 2), line(300, 18, 0, 3)];
+  const charges = { billDiscountBasis: "after_gst", billDiscountValue: 20, billDiscountSplit: false,
+    freightCharge: 40, freightGstRate: 18, otherCharges: 12, otherChargesGstRate: 5 };
+  const allSplit = calculatePurchaseInvoice(items, charges, { strict: true });
+  for (const [freightSplit, otherChargesSplit] of [[false, true], [true, false], [false, false]]) {
+    const result = calculatePurchaseInvoice(items, { ...charges, freightSplit, otherChargesSplit }, { strict: true });
+    assert.equal(result.totals.total, allSplit.totals.total);
+    assert.equal(result.totals.tax, allSplit.totals.tax);
+    assert.equal(result.totals.freightSplit, freightSplit);
+    assert.equal(result.totals.otherChargesSplit, otherChargesSplit);
+    assert.equal(Number(result.lines.reduce((sum, item) => sum + item.freightCharge, 0).toFixed(2)), freightSplit ? 40 : 0);
+    assert.equal(Number(result.lines.reduce((sum, item) => sum + item.otherCharges, 0).toFixed(2)), otherChargesSplit ? 12 : 0);
+    result.lines.forEach((item, index) => {
+      const base = calculatePurchaseInvoice([items[index]], { billDiscountBasis: "after_gst", billDiscountSplit: false }).lines[0];
+      if (!freightSplit && !otherChargesSplit) assert.equal(item.receivedUnitCost, base.receivedUnitCost);
+    });
+  }
+  assert.equal(allSplit.totals.freightSplit, true);
+  assert.equal(allSplit.totals.otherChargesSplit, true);
+});
+
+test("a split bill discount cannot make an item negative when charges stay at invoice level", () => {
+  const result = calculatePurchaseInvoice([line(100, 0)], { billDiscountBasis: "after_gst", billDiscountValue: 110,
+    billDiscountSplit: true, freightCharge: 20, freightSplit: false }, { strict: true });
+  assert.equal(result.totals.total, 10);
+  assert.equal(result.totals.billDiscountAllocated, 100);
+  assert.equal(result.lines[0].total, 0);
+  assert.equal(result.lines[0].receivedUnitCost, 0);
+});
+
 test("zero adjustments preserve historical receiving cost rounding", () => {
   const result = calculatePurchaseInvoice([line(100, 5, 0, 3)], {});
   assert.equal(result.totals.total, 105);

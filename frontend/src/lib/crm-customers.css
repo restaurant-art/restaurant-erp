@@ -120,3 +120,180 @@
 .crm-analysis-empty { background: var(--theme-surface, #fff); border: 1px dashed var(--theme-border, #d9e4df); border-radius: 13px; display: grid; gap: 7px; padding: 22px; }
 .crm-analysis-empty strong { color: var(--theme-text, #163a30); }
 .crm-analysis-empty span { font-size: 13px; }
+.crm-directory { border: 1px solid var(--theme-border, #d9e4df); border-radius: 16px; background: var(--theme-surface, #fff); overflow: hidden; box-shadow: 0 5px 20px #123b2e06; }
+.crm-directory-head { padding: 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; background: linear-gradient(120deg, #eef7f2, var(--theme-surface, #fff)); }
+.crm-directory-head span { font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--theme-primary); }
+.crm-directory-head h2 { margin: 8px 0; display: flex; align-items: center; gap: 10px; font-size: 24px; }
+.crm-directory-head p { margin: 0; font-size: 13px; color: var(--theme-muted); }
+.crm-directory-exports { display: flex; gap: 8px; flex-wrap: wrap; }
+.crm-directory button, .crm-directory select, .crm-directory input { min-height: 42px; border-radius: 8px; border: 1px solid var(--theme-border, #d9e4df); color: var(--theme-text); background: var(--theme-surface, #fff); padding: 9px 12px; font: inherit; }
+.crm-directory-exports button { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
+.crm-directory-exports button:first-child { background: var(--theme-primary, #17634f); color: white; border-color: transparent; }
+.crm-directory button:disabled { opacity: .5; }
+.crm-directory-toolbar { display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(3, minmax(140px, 1fr)) auto; gap: 12px; align-items: end; padding: 20px 24px; border-bottom: 1px solid var(--theme-border, #d9e4df); }
+.crm-directory-toolbar label { display: grid; gap: 7px; min-width: 0; font-size: 12px; font-weight: 650; }
+.crm-directory-toolbar select, .crm-directory-toolbar input { width: 100%; min-width: 0; font-size: 13px; font-weight: 400; }
+.crm-directory-search > div { display: flex; align-items: center; border: 1px solid var(--theme-border, #d9e4df); border-radius: 8px; padding-left: 10px; }
+.crm-directory-search input { border: 0; background: transparent; }
+.crm-directory > .screen { padding: 0; }
+.crm-directory .table-panel { border: 0; border-radius: 0; box-shadow: none; margin: 0; padding: 8px 24px 24px; }
+.crm-directory table { min-width: 800px; }
+.crm-directory tbody tr:hover { background: color-mix(in srgb, var(--theme-primary) 4%, transparent); }
+@media (max-width: 1200px) { .crm-directory-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .crm-directory-toolbar { grid-template-columns: 1fr; padding: 16px; } .crm-directory-head { padding: 16px; } }
+
+.crm-directory { overflow: visible; }
+.crm-directory-toolbar { grid-template-columns: minmax(220px, 1fr) auto; }
+.crm-directory-view-controls { padding: 0 24px 16px; }
+.crm-directory .master-view-toolbar { margin-top: 0; }
+.crm-directory .master-sort-menu { z-index: 30; }
+@media (max-width: 600px) { .crm-directory-view-controls { padding: 0 16px 16px; } }
+
+.crm-credit-panel.crm-loyalty-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.crm-loyalty-panel > * { min-width: 0; }
+.crm-loyalty-panel > .crm-credit-head {
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+}
+.crm-loyalty-panel h2 { font-size: clamp(24px, 2vw, 32px); }
+.crm-loyalty-panel h3 { margin: 0; font-size: 16px; line-height: 1.4; }
+.crm-loyalty-panel .crm-loyalty-summary { padding: 0; border: 0; background: transparent; }
+.crm-loyalty-summary > div {
+  border-color: var(--theme-border);
+  background: var(--theme-surface);
+}
+.crm-loyalty-summary > div:nth-child(2) {
+  background: #165c49;
+  border-color: #165c49;
+}
+.crm-loyalty-summary > div:nth-child(2) span { color: #d4e9df; }
+.crm-loyalty-summary > div:nth-child(2) strong { color: white; }
+.crm-loyalty-summary strong { font-size: 26px; font-variant-numeric: tabular-nums; }
+.crm-loyalty-panel .crm-loyalty-settings,
+.crm-loyalty-panel .loyalty-balances,
+.crm-loyalty-panel .crm-redemption-history {
+  border: 1px solid var(--theme-border, #d9e4df);
+  border-radius: 14px;
+  background: var(--theme-surface, white);
+}
+.loyalty-balances { overflow: hidden; }
+.loyalty-balances h3 { padding: 18px 20px; }
+.loyalty-balances .crm-credit-table { min-width: 640px; }
+.loyalty-balances .crm-credit-table :is(th, td):nth-child(n+4) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.loyalty-balances .crm-credit-table td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.crm-loyalty-panel .crm-credit-head > label:focus-within { outline: 2px solid var(--theme-primary, #17634f); }
+@media (max-width: 600px) {
+  .crm-loyalty-panel { gap: 12px; }
+  .crm-loyalty-summary > div { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; }
+  .crm-loyalty-summary strong { font-size: 20px; }
+  .crm-loyalty-panel .crm-loyalty-settings { padding: 16px; }
+}
+
+.loyalty-purchases-dialog {
+  width: min(820px, 94vw);
+  max-height: 80vh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--theme-border, #d9e4df);
+  border-radius: 16px;
+  background: var(--theme-surface, white);
+  color: var(--theme-text, #163a30);
+}
+.loyalty-purchases-dialog::backdrop { background: rgb(12 35 29 / 55%); }
+.loyalty-purchases-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 20px; }
+.loyalty-purchases-dialog h2 { margin: 0; font-size: 21px; }
+.loyalty-purchases-dialog p { padding: 0 20px 20px; }
+.loyalty-purchases-dialog .crm-credit-table { min-width: 520px; }
+.loyalty-purchases-dialog td:nth-child(3) { white-space: normal; }
+.loyalty-view-purchases, .loyalty-purchases-dialog button {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--theme-border, #c5d9cf);
+  color: var(--theme-primary, #17634f);
+  background: var(--theme-surface, white);
+  font-weight: 650;
+  cursor: pointer;
+}
+.crm-ranking-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px,100%), 1fr)); gap: 12px; }
+.crm-ranking-filters label { min-width: 0; }
+.crm-ranking-help { color: var(--theme-muted); font-size: 13px; margin: 16px 0; }
+table.crm-ranking-table { min-width: 620px; }
+.crm-ranking-table small { display: block; color: var(--theme-muted); }
+.crm-ranking-table td { font-variant-numeric: tabular-nums; }
+
+.crm-credit-limit-cell { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.crm-credit-limit-cell button, .crm-credit-limit-dialog button { padding: 8px 12px; border: 1px solid var(--theme-border, #d9e4df); border-radius: 8px; background: var(--theme-surface, #fff); color: var(--theme-primary, #17634f); font: inherit; font-size: 13px; cursor: pointer; }
+.crm-credit-limit-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 0; border: 1px solid var(--theme-border, #d9e4df); border-radius: 18px; background: var(--theme-surface, #fff); color: var(--theme-text, #163a30); box-shadow: 0 24px 80px #102e3340; white-space: normal; text-align: left; }
+.crm-credit-limit-dialog::backdrop { background: rgb(12 35 29 / 55%); backdrop-filter: blur(3px); }
+.crm-credit-limit-dialog header { display: flex; justify-content: space-between; align-items: start; gap: 16px; padding: 22px; border-bottom: 1px solid var(--theme-border, #d9e4df); }
+.crm-credit-limit-dialog h2 { margin: 0; font-size: 21px; }
+.crm-credit-limit-dialog p { margin: 7px 0 0; color: var(--theme-muted, #6d8078); font-size: 13px; line-height: 1.5; }
+.crm-credit-limit-body { padding: 22px; }
+.crm-credit-limit-body label { display: grid; gap: 8px; margin-top: 20px; font-size: 14px; font-weight: 650; }
+.crm-credit-limit-body input { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--theme-border, #d9e4df); border-radius: 9px; background: var(--theme-surface, #fff); color: inherit; font: inherit; }
+.crm-credit-limit-due { display: flex; justify-content: space-between; gap: 16px; padding: 12px; border-radius: 9px; background: var(--theme-background, #f2f7f4); font-size: 14px; }
+.crm-credit-limit-body > .crm-credit-limit-due:last-child { margin-top: 18px; }
+.crm-credit-limit-dialog footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 22px; border-top: 1px solid var(--theme-border, #d9e4df); }
+.crm-credit-limit-dialog .crm-credit-limit-save { background: var(--theme-primary, #17634f); color: white; border-color: transparent; }
+/* Customer purchase history: fixed header and footer, independently scrolling bills. */
+.loyalty-purchases-dialog { width: min(1120px, calc(100vw - 32px)); height: min(900px, calc(100dvh - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; border-radius: 22px; box-shadow: 0 28px 100px #092a3650; }
+.loyalty-purchases-dialog[open] { display: flex; flex-direction: column; }
+.loyalty-purchases-dialog::backdrop { background: rgb(12 35 29 / 48%); backdrop-filter: blur(4px); }
+.loyalty-purchases-dialog .loyalty-purchases-header { padding: 12px 18px; align-items: center; flex-shrink: 0; border-bottom: 1px solid var(--theme-border, #d9e4df); }
+.loyalty-purchases-title { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.loyalty-purchases-title > div { min-width: 0; }
+.loyalty-purchases-icon { display: grid; place-items: center; width: 38px; height: 38px; flex-shrink: 0; border-radius: 15px; color: var(--theme-primary, #17634f); background: #e8f3ee; }
+.loyalty-purchases-eyebrow { display: none; color: var(--theme-muted, #60796f); font-size: 10px; font-weight: 750; letter-spacing: 1.4px; }
+.loyalty-purchases-dialog h2 { font-size: 18px; font-weight: 700; line-height: 1.3; margin: 0 0 3px; overflow-wrap: anywhere; }
+.loyalty-purchases-title small { display: flex; align-items: center; gap: 6px; color: var(--theme-muted, #60796f); font-size: 13px; }
+.loyalty-purchases-dialog .loyalty-purchases-close { display: grid; place-items: center; padding: 0; width: 38px; height: 38px; flex-shrink: 0; border-radius: 11px; }
+.loyalty-purchases-summary { display: grid; grid-template-columns: repeat(3, 1fr); margin: 10px 18px 0; padding: 10px 0; border: 1px solid var(--theme-border, #d9e4df); border-radius: 14px; background: var(--theme-surface, #fff); flex-shrink: 0; }
+.loyalty-purchases-summary > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 14px; min-width: 0; }
+.loyalty-purchases-summary > div + div { border-left: 1px solid var(--theme-border, #d9e4df); }
+.loyalty-purchases-summary span { color: var(--theme-muted, #60796f); font-size: 12px; }
+.loyalty-purchases-summary strong { color: var(--theme-primary, #17634f); font-size: 17px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.loyalty-purchases-list-title { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px 8px; flex-shrink: 0; }
+.loyalty-purchases-list-title h3 { font-size: 15px; font-weight: 700; margin: 0; }
+.loyalty-purchases-list-title > span { font-size: 12px; color: var(--theme-muted, #60796f); }
+.loyalty-purchases-dialog .loyalty-purchases-scroll { overflow: auto; flex: 1 1 0; min-height: 0; margin: 0 18px; overscroll-behavior: contain; scrollbar-width: thin; }
+.loyalty-purchases-dialog .crm-credit-table { min-width: 640px; width: 100%; }
+.loyalty-purchases-dialog .crm-credit-table th { position: sticky; top: 0; z-index: 1; background: var(--theme-background, #f2f6f4); padding: 10px 12px; font-size: 11px; letter-spacing: .4px; }
+.loyalty-purchases-dialog .crm-credit-table td { padding: 10px 12px; font-size: 13px; vertical-align: top; }
+.loyalty-purchases-dialog .crm-credit-table td:last-child, .loyalty-purchases-dialog .crm-credit-table th:last-child { text-align: right; white-space: nowrap; }
+.loyalty-purchases-dialog .crm-credit-table td:nth-child(3) { width: 42%; }
+.loyalty-purchases-bill { font-weight: 650; color: var(--theme-primary, #17634f); }
+.loyalty-purchases-dialog time { color: var(--theme-muted, #60796f); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.loyalty-purchases-items { display: grid; gap: 4px; }
+.loyalty-purchases-items > div { display: flex; justify-content: space-between; gap: 14px; align-items: baseline; }
+.loyalty-purchases-qty { padding: 2px 7px; border-radius: 5px; background: #edf4f0; color: #17634f; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.loyalty-purchases-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 18px; border-top: 1px solid var(--theme-border, #d9e4df); flex-shrink: 0; }
+.loyalty-purchases-footer > span { font-size: 12px; color: var(--theme-muted, #60796f); }
+.loyalty-purchases-dialog .loyalty-purchases-footer button { background: var(--theme-primary, #17634f); color: white; border-color: transparent; padding: 7px 22px; }
+.loyalty-purchases-dialog button:focus-visible { outline: 3px solid #83b6a3; outline-offset: 3px; }
+.loyalty-purchases-empty { display: grid; justify-items: center; gap: 10px; padding: 40px 20px; color: var(--theme-muted, #60796f); text-align: center; }
+.loyalty-purchases-empty h3 { margin: 0; }
+@media (max-width: 600px) {
+  .loyalty-purchases-dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 24px); border-radius: 16px; }
+  .loyalty-purchases-dialog .loyalty-purchases-header { padding: 10px 12px; }
+  .loyalty-purchases-icon { display: none; }
+  .loyalty-purchases-dialog h2 { font-size: 17px; }
+  .loyalty-purchases-summary { margin: 8px 12px 0; padding: 8px 0; }
+  .loyalty-purchases-summary > div { display: grid; gap: 3px; padding: 0 8px; }
+  .loyalty-purchases-summary strong { font-size: 17px; }
+  .loyalty-purchases-summary span { font-size: 11px; }
+  .loyalty-purchases-list-title { padding: 10px 12px 8px; }
+  .loyalty-purchases-dialog .loyalty-purchases-scroll { margin: 0 12px; }
+  .loyalty-purchases-footer { padding: 8px 12px; }
+}

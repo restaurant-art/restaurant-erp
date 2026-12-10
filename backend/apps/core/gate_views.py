@@ -3,6 +3,7 @@ import re
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes
@@ -31,7 +32,15 @@ def allowed(access, store, capability):
     role = next((r for r in roles if r.get('name') == linked.get('role') and r.get('storeId') == store and r.get('status') != 'Inactive'), None)
     if role is None:
         role = next((r for r in roles if r.get('name') == linked.get('role') and r.get('storeId') == 'GLOBAL' and r.get('status') != 'Inactive'), {})
-    return 'gate' in (role.get('modules') or []) and f'access:gate:{capability}' in (role.get('permissions') or [])
+    modules = role.get('modules') or []
+    permissions = role.get('permissions') or []
+    if 'gate' in modules and f'access:gate:{capability}' in permissions:
+        return True
+    inventory_access = 'inventory' in modules and (
+        'access:inventory:gate-pass' in permissions
+        or not any(str(permission).startswith('access:') for permission in permissions)
+    )
+    return inventory_access and capability in ('view', 'entry', 'exit')
 
 
 class BillInput(serializers.Serializer):
@@ -107,6 +116,18 @@ def visits(request):
         return Response({'error': 'Gate access is not allowed for this branch.'}, status=403)
     if request.method == 'GET':
         qs = GateVisit.objects.filter(store_id=store).select_related('entered_by', 'exit').prefetch_related('bills').order_by('-entered_at')
+        if request.query_params.get('capabilities') == '1':
+            today = timezone.localdate()
+            summary = {
+                'inside': qs.exclude(status='EXITED').count(),
+                'entries_today': qs.filter(entered_at__date=today).count(),
+                'exits_today': qs.filter(exit__exited_at__date=today).count(),
+            }
+            # Keep every vehicle still inside available even after many newer visits.
+            recent = qs.values_list('pk', flat=True)[:1000]
+            records = qs.filter(Q(pk__in=recent) | ~Q(status='EXITED'))
+            return Response({'visits': [as_record(v) for v in records], 'summary': summary,
+                'permissions': {name: allowed(access, store, name) for name in ('view', 'entry', 'exit', 'approve')}})
         return Response([as_record(v) for v in qs[:1000]])
     serializer = EntryInput(data=request.data)
     serializer.is_valid(raise_exception=True)

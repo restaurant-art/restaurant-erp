@@ -110,7 +110,7 @@ export function PosBillCustomer({ training = false, whatsappBilling = false, nam
         <div className="pos-selected-customer-info">
           <small>Bill customer</small>
           <div className="pos-selected-customer-name"><strong title={name || "Customer"}>{name || "Customer"}</strong>{walletBalance > 0 && <span className="pos-customer-wallet-balance">Wallet {walletBalance.toLocaleString("en-IN", { style: "currency", currency: "INR" })}</span>}</div>
-          <div className="pos-selected-customer-meta">{mobile && <span className="pos-customer-mobile" title={displayMobile(mobile)}><Phone size={12} />{displayMobile(mobile)}</span>}{location && <span className="pos-customer-location" title={location}><MapPin size={12} />{location}</span>}{creditBalance > 0 && <span className="pos-customer-credit-due"><BadgeIndianRupee size={12} />Credit due ₹{creditBalance.toFixed(2)}</span>}</div>
+          <div className="pos-selected-customer-meta">{mobile && <span className="pos-customer-mobile" title={displayMobile(mobile)}><Phone size={12} />{displayMobile(mobile)}</span>}{location && <span className="pos-customer-location" title={location}><MapPin size={12} />{location}</span>}</div>
         </div>
         <div className="pos-selected-customer-actions">
           <button type="button" className="pos-customer-edit" onClick={openEditCustomer} aria-label="Edit customer"><Pencil size={14} /><span>Edit</span></button>

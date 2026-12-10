@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { selectAutomaticOffer, selectCouponOffer } from './pos-auto-offers.js';
 import { evaluatePromotion, newPromotion } from './promotion-rules.js';
 const cart = [{ id: 'pepsi', price: 40, qty: 1, tax: 40 }];
-const offer = (id, value, extra = {}) => ({ ...newPromotion('percent'), id, name: id, status: 'Active', discountValue: String(value), startTime:'00:00',endTime:'23:59', ...extra });
+const offer = (id, value, extra = {}) => ({ ...newPromotion('percent'), allDay:false, id, name: id, status: 'Active', discountValue: String(value), startTime:'00:00',endTime:'23:59', ...extra });
 const evaluate = (rule, items, code, context) => evaluatePromotion(rule, items, { now:new Date(2026,9,17,12), ...context, couponEntry: code });
 test('automatically chooses best eligible discount without stacking', () => {
   const result = selectAutomaticOffer([offer('ten',10),offer('twenty',20)],cart,evaluate);

@@ -3,6 +3,13 @@ const normalized = value => String(value || '').toLowerCase().replace(/[^a-z]/g,
 
 export const normalizeCustomerMobile = value => String(value || '').replace(/\D/g, '').slice(-10);
 
+// Walk-in bills stay in sales history, but their generated display names are
+// not customer details. Apply this after edits so supplied details are retained.
+export function hasCustomerDetails(name, mobile, location) {
+  const placeholder = value => ['', 'customer', 'walkin', 'walkincustomer', 'guest', 'cashcustomer', 'anonymous', 'notprovided', 'na', 'unknown'].includes(String(value || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+  return !placeholder(name) || /[1-9]/.test(normalizeCustomerMobile(mobile)) || !placeholder(location);
+}
+
 export function customerRecordKey(customer = {}) {
   const mobile = normalizeCustomerMobile(customer.mobile ?? customer.customerMobile);
   const name = String(customer.name ?? customer.customerName ?? '').trim().toLowerCase();
@@ -55,7 +62,7 @@ export function normalizeCustomerStore(value, legacyCustomers = [], legacySettle
     const id = entry.id || `${entry.customerKey || customerRecordKey(entry)}-${entry.direction || ''}-${entry.createdAt || entry.date || ''}-${entry.amount || 0}`;
     if (!walletEntriesById.has(id)) walletEntriesById.set(id, entry);
   }
-  return { overrides, customers, settlements: [...settlementsById.values()], walletEntries: [...walletEntriesById.values()], loyaltySettings: source.loyaltySettings || null };
+  return { overrides, customers, settlements: [...settlementsById.values()], walletEntries: [...walletEntriesById.values()], creditLimits: source.creditLimits || {}, loyaltySettings: source.loyaltySettings || null };
 }
 
 export function billCustomerTypes(bill) {
@@ -107,7 +114,7 @@ export function buildCustomerRows(salesLedger = [], overrides = [], customerMast
     const types = customerTypes.filter(type => customer.types.has(type));
     if (!types.length) types.push('Retail');
     return Object.assign([...values, types.join(' · ')], { recordId: customer.id, customerTypes: types, location: customer.location, pointsEarned: customer.points });
-  }).sort((a, b) => Number(b[2]) - Number(a[2]));
+  }).filter(row => hasCustomerDetails(row[0], row[1], row.location)).sort((a, b) => Number(b[2]) - Number(a[2]));
 }
 
 // Only rows in the active filter may be edited/deleted. Hidden customers survive.

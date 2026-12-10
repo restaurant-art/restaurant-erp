@@ -456,3 +456,17 @@ test("KDS can be disabled on a branch with no previous setting", async () => {
   assert.equal(rows.get("vestora-kds-settings-A").state_value.enabled, false);
   assert.equal(JSON.parse(a.raw.getItem("vestora-kds-settings-A")).enabled, false);
 });
+
+
+test("direct draft saves acknowledge metadata and an empty active bill without replaying stale state", async () => {
+  const key = "vestora-pos-drafts-A";
+  const bill = { id: "stable", orderNumber: "ORD-1", orderCreatedAt: "2026-12-08T00:00:00.000Z", items: [{ lineId: "one", qty: 1 }] };
+  const rows = new Map([[key, { state_key: key, state_value: { cashier: { active: bill, held: [] } }, updated_at: "r1" }]]);
+  const a = device(rows); await a.ready();
+  await a.saveActivePosDraft(key, "cashier", { ...bill, customerName: "Updated" });
+  assert.equal(JSON.parse(a.raw.getItem(key)).cashier.active.customerName, "Updated");
+  await a.saveActivePosDraft(key, "cashier", null);
+  await a.syncLocalStateToCloud();
+  assert.equal(rows.get(key).state_value.cashier.active, null);
+  assert.equal(JSON.parse(a.raw.getItem(key)).cashier.active, null);
+});

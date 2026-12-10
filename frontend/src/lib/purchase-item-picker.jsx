@@ -1,3 +1,4 @@
+import { unitLabel } from "./unit-display.js";
 import React, { useId, useRef, useState, useEffect } from "react";
 import { matchesPurchaseItem, purchaseItemOptions } from "./purchase-batches.js";
 import { filterPurchasableProducts } from "./product-availability.js";
@@ -69,7 +70,7 @@ export function PurchaseItemPicker({ items, value, batchKey, onSelect, inputRef,
           onMouseDown={(event) => event.preventDefault()} onClick={() => choose(item)}>
           <strong>{item.displayName}</strong>
           {item.itemId !== "__new__" && <>
-            <small>SKU {item.sku || "—"} · {Number(item.stock || 0)} {item.unit || ""} {item.sharedStock ? "product stock" : "on hand"}</small>
+            <small>SKU {item.sku || "—"} · {Number(item.stock || 0)} {unitLabel(item.unit || "")} {item.sharedStock ? "product stock" : "on hand"}</small>
             {(item.batchBarcode || item.batchMrp !== "") && <small>{item.batchBarcode ? `EAN ${item.batchBarcode}` : "EAN not set"}{item.batchMrp !== "" ? ` · MRP ₹${item.batchMrp}` : ""}</small>}
           </>}
         </button>)}

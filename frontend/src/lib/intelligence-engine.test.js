@@ -53,7 +53,7 @@ test('financial, attendance, production, and kitchen alerts include evidence and
 });
 
 test('promotion analysis checks actual availability and respects offer submenu access',()=>{
-  const promo={...newPromotion('product-discounts'),name:'Special',startTime:'10:00',endTime:'14:00',status:'Active',productDiscounts:[{itemId:'rice',offerPrice:'30'}]};
+  const promo={...newPromotion('product-discounts'),name:'Special',allDay:false,startTime:'10:00',endTime:'14:00',status:'Active',productDiscounts:[{itemId:'rice',offerPrice:'30'}]};
   assert.ok(run({inventory:[item('rice')],offers:[promo]}).insights.some(i=>i.id==='promo-cost'));
   assert.ok(!run({inventory:[item('rice')],offers:[promo],canAccessOption:()=>false}).insights.some(i=>i.id==='promo-cost'));
   assert.ok(!run({inventory:[item('rice')],offers:[{...promo,endTime:'11:00'}]}).insights.some(i=>i.id==='promo-cost'));

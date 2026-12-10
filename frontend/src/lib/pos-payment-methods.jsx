@@ -13,7 +13,7 @@ const methods = [
 const money = (amount) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 }).format(Number(amount) || 0);
 const signedMoney = (amount) => `${Number(amount) >= 0 ? "+" : "−"}${money(Math.abs(Number(amount) || 0))}`;
 
-export function PaymentMethodDialog({ training = false, busy = false, availableMethods, terminal = false, cloudUpi = false, total, exactTotal = total, roundOffEnabled = false, roundOffAdjustment = 0, itemCount, orderNumber, initialMethod = "", customer = null, error, couponInput = "", appliedCouponCode = "", couponMessage = "", couponSavings = 0, couponName = "", onCouponInputChange, onApplyCoupon, onRemoveCoupon, onRoundOffChange, onClose, onConfirm }) {
+export function PaymentMethodDialog({ training = false, busy = false, availableMethods, terminal = false, cloudUpi = false, total, exactTotal = total, roundOffEnabled = false, roundOffAdjustment = 0, itemCount, orderNumber, initialMethod = "", customer = null, showWhatsAppChoice = false, whatsAppReceiptOptIn = false, onWhatsAppReceiptChange, error, couponInput = "", appliedCouponCode = "", couponMessage = "", couponSavings = 0, couponName = "", onCouponInputChange, onApplyCoupon, onRemoveCoupon, onRoundOffChange, onClose, onConfirm }) {
   const [selected, setSelected] = useState(initialMethod);
   const [keepChangeInWallet, setKeepChangeInWallet] = useState(false);
   const [cashReceived, setCashReceived] = useState(() => String(Math.ceil(Number(exactTotal || total || 0))));
@@ -102,6 +102,18 @@ export function PaymentMethodDialog({ training = false, busy = false, availableM
           {cashChange > 0 && !keepChangeInWallet && <p className="pos-change-return">Return {money(cashChange)} to the customer</p>}
           {cashChange > 0 && keepChangeInWallet && <p className="pos-change-return">Credit {money(cashChange)} to {customer?.name || "the customer's"} wallet</p>}
         </div>}
+        {customer && <section className="pos-payment-credit-summary" aria-label="Customer credit details">
+          <strong>{customer.name || "Bill customer"}</strong>
+          <dl>
+            <div><dt>Credit limit</dt><dd>{customer.creditLimit == null ? "Unlimited" : money(customer.creditLimit)}</dd></div>
+            <div><dt>Current credit due</dt><dd>{money(customer.creditBalance)}</dd></div>
+            <div><dt>Available credit</dt><dd>{customer.creditLimit == null ? "Unlimited" : money(Math.max(0, Number(customer.creditLimit) - Number(customer.creditBalance || 0)))}</dd></div>
+          </dl>
+        </section>}
+        {showWhatsAppChoice && <label className="whatsapp-receipt-choice">
+          <input type="checkbox" checked={whatsAppReceiptOptIn} disabled={busy} onChange={event => onWhatsAppReceiptChange?.(event.target.checked)} />
+          <span><strong>Send bill on WhatsApp after sale</strong><small>{whatsAppReceiptOptIn ? "Send to the selected customer's mobile number" : "No WhatsApp message for this bill"}</small></span>
+        </label>}
         <fieldset className="pos-payment-options">
           <legend>Payment method</legend>
           <div className="pos-payment-option-grid">

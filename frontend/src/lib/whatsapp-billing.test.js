@@ -10,14 +10,16 @@ test("preserves country codes and never turns an overlong number into a valid sh
   assert.equal(validBillingMobile(billingMobile("+1 (415) 555-2671")), true);
 });
 
-test("attaching a customer number requests a WhatsApp bill and preserves an opt-out for that number", () => {
+test("attaching or changing a customer leaves WhatsApp off until explicitly selected", () => {
   const mobile = "7510322280";
   const requested = receiptChoiceForCustomer({ mobile });
-  assert.equal(requested, true);
-  assert.equal(wantsWhatsAppReceipt({ mobile, requested }), true);
+  assert.equal(requested, false);
+  assert.equal(wantsWhatsAppReceipt({ mobile, requested }), false);
+  assert.equal(receiptChoiceForCustomer({ previousMobile: mobile, mobile, requested: true }), true);
+  assert.equal(receiptChoiceForCustomer({ previousMobile: mobile, mobile: "9249536161", requested: true }), false);
   assert.equal(receiptChoiceForCustomer({ previousMobile: mobile, mobile, requested: false }), false);
   assert.equal(receiptChoiceForCustomer({ previousMobile: "+917510322280", mobile, requested: false }), false);
-  assert.equal(receiptChoiceForCustomer({ previousMobile: mobile, mobile: "9249536161", requested: false }), true);
+  assert.equal(receiptChoiceForCustomer({ previousMobile: mobile, mobile: "9249536161", requested: false }), false);
 });
 
 test("missing or invalid numbers, training, and unconfigured cloud never request a message", () => {

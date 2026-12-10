@@ -1,3 +1,5 @@
+import { nextProductCode } from "./product-codes.js";
+
 const UNIT_GRAMS = { mg: 0.001, g: 1, kg: 1000 };
 
 export function normalizeRepackWeightUnit(unit) {
@@ -107,7 +109,7 @@ export function reverseBulkRepack(products = [], productId, packCount, { id = `T
       id, type: "Bulk Repacking Reversal", direction: "reverse",
       sourceItemId: source.id, sourceItemName: source.name, sourceQuantity: plan.bulkQuantityReturned, sourceUnit: source.unit,
       outputItemId: product.id, outputItemName: product.name, outputQuantity: plan.packCount, outputUnit: "pcs",
-      packSizeGrams: Number(product.packSizeGrams), barcode: product.barcode,
+      packSizeGrams: Number(product.packSizeGrams), barcode: product.internalBarcode || product.barcode,
       date: now.slice(0, 10), createdAt: now,
     },
   };
@@ -138,16 +140,6 @@ export function makeUniqueEan13(products = [], seed = Date.now()) {
   throw new Error("Could not generate a unique barcode. Please try again.");
 }
 
-export function makeUniqueRepackSku(products = [], seed = Date.now()) {
-  const used = new Set((products || []).map((product) => String(product.sku || "").trim()));
-  const baseSeed = Math.abs(Math.trunc(Number(seed) || 0));
-  for (let offset = 0; offset < 10000; offset += 1) {
-    const candidate = `9${String(baseSeed + offset).slice(-10).padStart(10, "0")}`;
-    if (!used.has(candidate)) return candidate;
-  }
-  throw new Error("Could not generate a unique SKU. Please try again.");
-}
-
 export function createRepackProduct(source, plan, { sellingPrice, mrp = "", products = [], id = `INV-RPK-${Date.now()}`, now = new Date().toISOString() } = {}) {
   const salePrice = Number(sellingPrice);
   const retailMrp = mrp === "" || mrp === null || mrp === undefined ? "" : Number(mrp);
@@ -159,13 +151,16 @@ export function createRepackProduct(source, plan, { sellingPrice, mrp = "", prod
   const unitPrice = Number(source.price || source.sellingPrice || 0) * packQuantityInSourceUnits;
   const sizeLabel = formatRepackWeight(plan.packGrams);
   const barcode = makeUniqueEan13(products);
+  const sku = nextProductCode([...products, source]);
   return {
     ...source,
     id,
     name: `${String(source.name || "Product").trim()} - ${sizeLabel} pack`,
-    sku: makeUniqueRepackSku(products),
+    sku,
     barcode,
-    internalBarcode: undefined,
+    internalBarcode: sku,
+    legacySkuBarcodes: [],
+    retiredSkuBarcodes: [],
     additionalBarcodes: [],
     eanMrpOptions: [],
     pluEnabled: false,
@@ -186,6 +181,7 @@ export function createRepackProduct(source, plan, { sellingPrice, mrp = "", prod
     parentProductId: undefined,
     parentProductName: undefined,
     variantLabel: undefined,
+    expiryDate: "",
     repackedFromProductId: source.id,
     repackedFromName: source.name,
     packSizeGrams: plan.packGrams,
@@ -195,10 +191,11 @@ export function createRepackProduct(source, plan, { sellingPrice, mrp = "", prod
   };
 }
 
-export function createBulkRepackTransaction(source, product, plan, { id = `TRN-RPK-${Date.now()}`, date = new Date().toISOString().slice(0, 10), now = new Date().toISOString() } = {}) {
+export function createBulkRepackTransaction(source, product, plan, { expiryDate = "", id = `TRN-RPK-${Date.now()}`, date = new Date().toISOString().slice(0, 10), now = new Date().toISOString() } = {}) {
   return {
     id,
     type: "Bulk Repacking",
+    expiryDate,
     sourceItemId: source.id,
     sourceItemName: source.name,
     sourceQuantity: plan.sourceQuantityUsed,
@@ -208,7 +205,7 @@ export function createBulkRepackTransaction(source, product, plan, { id = `TRN-R
     outputQuantity: plan.packCount,
     outputUnit: "pcs",
     packSizeGrams: plan.packGrams,
-    barcode: product.barcode,
+    barcode: product.internalBarcode || product.barcode,
     date,
     createdAt: now,
   };

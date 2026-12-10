@@ -61,7 +61,7 @@ fs.mkdirSync(output, { recursive: true });
     await login.setViewportSize({ width: 390, height: 844 });
     await capture(login, 'login-mobile');
     const page = await contextFor(true, { width: 1440, height: 1000 });
-    await page.getByRole('heading', { name: 'Your business, at a glance.' }).waitFor();
+    await page.getByRole('heading', { name: 'Operational reports' }).waitFor();
     await page.waitForFunction(() => window.vestoraCloudStateReady === true);
     await capture(page, 'dashboard-desktop');
     if (process.env.CHECK_PRODUCT_GST_ENTER === '1') {
@@ -73,6 +73,7 @@ fs.mkdirSync(output, { recursive: true });
       const gstRate = productDialog.getByRole('combobox', { name: 'GST rate', exact: true });
       await gstRate.focus();
       await gstRate.press('Enter');
+      await productPage.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Price before GST');
       assert.equal(await productPage.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Price before GST');
       await capture(productPage, 'product-gst-enter-focus');
       await productPage.context().close();

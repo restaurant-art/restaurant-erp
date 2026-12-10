@@ -1,3 +1,4 @@
+import { unitLabel } from "./unit-display.js";
 import React, { useEffect, useId, useRef } from "react";
 import { Minus, Plus, ShoppingCart, Trash2 } from "lucide-react";
 import { resolvePosItemMrp } from "./pos-item-mrp.js";
@@ -48,7 +49,7 @@ export function PosOrderedItems({ cart, getItemKey, recentlyAddedKey, lineDiscou
                 <tr key={itemKey} data-cart-item-key={itemKey} className={recentlyAddedKey === itemKey ? "is-recent" : ""}>
                   <td className="erp-line-number">{index + 1}</td>
                   <td className="erp-product-name"><strong>{item.name}</strong><small>GST {Number(item.tax ?? 5)}%</small>{(item.barcode || item.sku) && <small>{item.barcode ? `Barcode ${item.barcode}` : `SKU ${item.sku}`}</small>}{item.wholesaleFallback && <small>Retail price applied</small>}</td>
-                  <td className="erp-product-unit">{item.salesUnit || item.unit || "—"}{renderUnitActions?.(item)}</td>
+                  <td className="erp-product-unit">{unitLabel(item.salesUnit || item.unit || "—")}{renderUnitActions?.(item)}</td>
                   <td className="erp-number">{formatAmount(resolvePosItemMrp(item))}</td>
                   <td className="erp-number erp-unit-price">{lineDiscount > 0 ? <><del>{formatAmount(item.price)}</del><strong>{formatAmount(discountedUnitPrice)}</strong>{quantity !== 1 && <small>avg. per unit</small>}</> : formatAmount(item.price)}</td>
                   <td><div className="erp-order-quantity">

@@ -1,3 +1,6 @@
+import { customerCreditAmount } from "./customer-ledger.js";
+import { customerAccountBalances } from "./customer-wallet-credit.js";
+import { unitLabel } from "./unit-display.js";
 const text = (value) => String(value ?? "").trim();
 const number = (value) => {
   const parsed = Number(value);
@@ -16,6 +19,12 @@ const dateMatchesPeriod = (value, period = {}) => {
 };
 
 export const financeReportGroups = [
+  { title: "Customer credit & wallet", reports: [
+    ["Customer Credit Sales", "Full credit and split-payment credit sales by customer", "customer"],
+    ["Customer Credit Settlements", "Credit repayments including cash, bank and wallet settlements", "payment"],
+    ["Customer Outstanding Balances", "Credit sales, settlements, refunds and outstanding balances as of the end date", "trade"],
+    ["Customer Wallet Transactions", "Wallet deposits, usage and credit settlements", "payment"],
+  ] },
   {
     title: "Financial reports",
     reports: [
@@ -187,6 +196,29 @@ function classifyBalanceAccount(account, ledgerMasters = []) {
 }
 
 export function buildFinanceReport(name, data = {}, period = {}) {
+  const posted = (entry) => !entry.training && !["cancelled", "canceled", "reversed", "draft", "void", "voided"].includes(text(entry.status).toLowerCase());
+  const store = data.customerAccounts || {};
+  const movementDate = (entry) => entry.date || entry.createdAt;
+  if (name === "Customer Credit Sales") return makeReport(
+    ["Date", "Bill", "Customer", "Mobile", "POS", "Payment", "Bill total", "Credit amount"],
+    (data.salesLedger || []).filter(entry => posted(entry) && customerCreditAmount(entry) > 0 && dateMatchesPeriod(saleDate(entry), period)).map(entry => row(saleDate(entry), entry.salesChannel || entry.orderSource || "POS", [saleDate(entry), entry.orderNumber || entry.id, entry.customerName, entry.customerMobile, entry.salesChannel || entry.orderSource || "POS", entry.payment, number(entry.total), customerCreditAmount(entry)])),
+    { moneyColumns: [6, 7], filterLabel: "POS" });
+  if (name === "Customer Credit Settlements") return makeReport(
+    ["Date", "Customer", "Mobile", "Reference", "Method", "Source", "Amount"],
+    (store.settlements || []).filter(entry => posted(entry) && dateMatchesPeriod(movementDate(entry), period)).map(entry => row(movementDate(entry), entry.method || "Other", [dateOnly(movementDate(entry)), entry.name || entry.customerName, entry.mobile || entry.customerMobile, entry.reference || entry.id, entry.method, entry.source || "Credit settlement", number(entry.amount)])),
+    { moneyColumns: [6], filterLabel: "Method" });
+  if (name === "Customer Wallet Transactions") return makeReport(
+    ["Date", "Customer", "Mobile", "Reference", "Activity", "Method", "Money in", "Money out"],
+    (store.walletEntries || []).filter(entry => posted(entry) && dateMatchesPeriod(movementDate(entry), period)).map(entry => row(movementDate(entry), entry.source || entry.direction, [dateOnly(movementDate(entry)), entry.name || entry.customerName, entry.mobile || entry.customerMobile, entry.reference || entry.orderNumber || entry.id, entry.source || entry.direction, entry.method, entry.direction === "credit" ? number(entry.amount) : 0, entry.direction === "debit" ? number(entry.amount) : 0])),
+    { moneyColumns: [6, 7], filterLabel: "Activity" });
+  if (name === "Customer Outstanding Balances") {
+    const throughEnd = entry => posted(entry) && dateMatchesPeriod(movementDate(entry), { to: period.to });
+    const accounts = customerAccountBalances({ ...store, settlements: (store.settlements || []).filter(throughEnd), walletEntries: (store.walletEntries || []).filter(throughEnd) },
+      (data.salesLedger || []).filter(entry => posted(entry) && dateMatchesPeriod(saleDate(entry), { to: period.to })), (data.refundLedger || []).filter(throughEnd));
+    return makeReport(["Customer", "Mobile", "Credit sales to date", "Settled to date", "Credit refunds to date", "Outstanding", "Status"],
+      accounts.filter(entry => entry.creditSales || entry.settled || entry.creditRefunds).map(entry => row("", entry.balance > 0 ? "Outstanding" : "Settled", [entry.name, entry.mobile, entry.creditSales, entry.settled, entry.creditRefunds, entry.balance, entry.balance > 0 ? "Outstanding" : "Settled"])),
+      { moneyColumns: [2, 3, 4, 5], filterLabel: "Status" });
+  }
   const effectivePeriod = ["Trial Balance", "Balance Sheet"].includes(name) ? { from: "", to: period.to } : period;
   const sales = (data.salesLedger || []).filter((entry) => dateMatchesPeriod(saleDate(entry), effectivePeriod));
   const refunds = (data.refundLedger || []).filter((entry) => dateMatchesPeriod(entry.createdAt || entry.date, effectivePeriod));
@@ -369,8 +401,8 @@ export function buildFinanceReport(name, data = {}, period = {}) {
   }
 
   if (name === "Stock Ledger") {
-    const records = purchaseLines.map((entry) => row(entry.date, entry.item || "Item", [entry.date, entry.item || "Item", "Purchase", entry.purchaseId || entry.invoice, number(entry.stockQuantity ?? entry.quantity), 0, number(entry.total), entry.stockUnit || entry.unit || ""]));
-    sales.forEach((bill) => (bill.items || []).forEach((item) => records.push(row(saleDate(bill), item.name || "Item", [saleDate(bill), item.name || "Item", "Sale", bill.orderNumber || bill.id, 0, number(item.qty || item.quantity || 1), -number(item.total || item.price * number(item.qty || 1)), item.unit || ""]))));
+    const records = purchaseLines.map((entry) => row(entry.date, entry.item || "Item", [entry.date, entry.item || "Item", "Purchase", entry.purchaseId || entry.invoice, number(entry.stockQuantity ?? entry.quantity), 0, number(entry.total), unitLabel(entry.stockUnit || entry.unit || "")]));
+    sales.forEach((bill) => (bill.items || []).forEach((item) => records.push(row(saleDate(bill), item.name || "Item", [saleDate(bill), item.name || "Item", "Sale", bill.orderNumber || bill.id, 0, number(item.qty || item.quantity || 1), -number(item.total || item.price * number(item.qty || 1)), unitLabel(item.unit || "")]))));
     return makeReport(["Date", "Item", "Movement", "Reference", "Quantity in", "Quantity out", "Value movement", "Unit"], records, { moneyColumns: [6], numberColumns: [4, 5], filterLabel: "Item" });
   }
 
@@ -387,7 +419,7 @@ export function buildFinanceReport(name, data = {}, period = {}) {
       if (dateOnly(entry.date) >= current.latestDate) { current.latest = rate; current.latestDate = dateOnly(entry.date); }
       groups.set(key, current);
     });
-    return makeReport(["Item", "Quantity purchased", "Minimum rate", "Maximum rate", "Average rate", "Latest rate", "Latest purchase", "Stock unit"], [...groups.values()].map((entry) => row(entry.latestDate, entry.item, [entry.item, entry.quantity, Math.min(...entry.rates), Math.max(...entry.rates), entry.rates.reduce((sum, rate) => sum + rate, 0) / entry.rates.length, entry.latest, entry.latestDate, entry.unit])), { moneyColumns: [2, 3, 4, 5], numberColumns: [1], filterLabel: "Item" });
+    return makeReport(["Item", "Quantity purchased", "Minimum rate", "Maximum rate", "Average rate", "Latest rate", "Latest purchase", "Stock unit"], [...groups.values()].map((entry) => row(entry.latestDate, entry.item, [entry.item, entry.quantity, Math.min(...entry.rates), Math.max(...entry.rates), entry.rates.reduce((sum, rate) => sum + rate, 0) / entry.rates.length, entry.latest, entry.latestDate, unitLabel(entry.unit)])), { moneyColumns: [2, 3, 4, 5], numberColumns: [1], filterLabel: "Item" });
   }
 
   return makeReport(["Date", "Details"], [], { filterLabel: "Category" });

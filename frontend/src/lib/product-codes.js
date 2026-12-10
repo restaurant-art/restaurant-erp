@@ -1,4 +1,4 @@
-export const isFiveDigitProductCode = (value) => /^[1-9][0-9]{4}$/.test(String(value ?? "").trim());
+export const isFiveDigitProductCode = (value) => /^[1-9][0-9]{3,63}$/.test(String(value ?? "").trim());
 
 function identifiers(product) {
   return [product.sku, product.internalBarcode, product.barcode, product.batchBarcode, product.plu, product.pluNumber,

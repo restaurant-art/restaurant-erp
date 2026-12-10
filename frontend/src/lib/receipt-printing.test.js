@@ -87,7 +87,7 @@ test("QZ sends one unscaled receipt and preserves the pre-send cancellation guar
   Object.defineProperty(document, "styleSheets", { get: () => assert.fail("QZ must not copy the app stylesheet") });
   const runtime = vm.createContext({ document, URL, receiptFontSize, receiptPaperWidth, buildQzReceiptHtml, receiptPrintCss: css,
     configureQzSecurity: async () => {}, window: { location: { href: "https://www.uvpro.in/" } },
-    qz: { websocket: { isActive: () => true }, configs: { create: (name, settings) => ({ name, settings }) }, print: async (config, data) => printed.push({ config, data }) } });
+    qz: { websocket: { isActive: () => true }, printers: { find: async () => ["Essae PR-55"] }, configs: { create: (name, settings) => ({ name, settings }) }, print: async (config, data) => printed.push({ config, data }) } });
   const start = source.indexOf("async function printReceiptWithQz(");
   vm.runInContext(source.slice(start, source.indexOf("\nconst offerWeekdays", start)), runtime);
   await runtime.printReceiptWithQz({ printerName: "Essae PR-55", paper: "80mm", copies: 1, selector: ".completed-print-receipt" });
@@ -98,6 +98,9 @@ test("QZ sends one unscaled receipt and preserves the pre-send cancellation guar
   assert.ok(printed[0].data[0].data.includes("font-size:17px!important"));
   assert.equal(await runtime.printReceiptWithQz({ printerName: "Essae PR-55", paper: "80mm", selector: "receipt", beforeSend: async () => false }), false);
   assert.equal(printed.length, 1);
+  runtime.qz.printers.find = async () => ["Barcode Label Printer"];
+  await assert.rejects(runtime.printReceiptWithQz({ printerName: "Essae PR-55", paper: "80mm", selector: "receipt" }), /Billing printer.*not installed/);
+  assert.equal(printed.length, 1);
 });
 
 for (const autoCut of [true, false]) {
@@ -107,7 +110,7 @@ for (const autoCut of [true, false]) {
     const runtime = vm.createContext({ document: { querySelector: () => ({}) },
       configureQzSecurity: async () => {}, printerBytesToBase64,
       prepareRasterReceipt: async (options) => { prepared.push(options); return buildRasterReceiptJob(pixels, options); },
-      qz: { websocket: { isActive: () => true }, configs: { create: (name, settings) => ({ name, settings }) }, print: async (config, data) => printed.push({ config, data }) },
+      qz: { websocket: { isActive: () => true }, printers: { find: async () => ["Essae PR-55"] }, configs: { create: (name, settings) => ({ name, settings }) }, print: async (config, data) => printed.push({ config, data }) },
     });
     const start = source.indexOf("async function printReceiptWithQz(");
     vm.runInContext(source.slice(start, source.indexOf("\nconst offerWeekdays", start)), runtime);

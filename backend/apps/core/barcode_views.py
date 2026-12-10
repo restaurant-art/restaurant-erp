@@ -76,6 +76,17 @@ def existing_records(prefix, store_id):
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
+def repack_label_runs(store_id):
+    by_product = {}
+    # The stock movement ledger prepends each posted run, newest first.
+    for entry in existing_records("inventory-transactions", store_id):
+        if entry.get("type") == "Bulk Repacking" and entry.get("id") and entry.get("outputItemId"):
+            by_product.setdefault(str(entry["outputItemId"]), []).append({
+                "id": str(entry["id"]), "date": text(entry.get("date")), "expiry": text(entry.get("expiryDate")),
+            })
+    return by_product
+
+
 def product_catalog(store_id, site):
     products = products_for(site) if site else {
         str(row["id"]): row for row in existing_records("inventory", store_id) if row.get("id")
@@ -113,15 +124,16 @@ def catalog(request, store_id):
     access = rights(request.user, store_id, site)
     require_right(access, "catalog")
     products, owners, batches = product_catalog(store_id, site)
+    runs = repack_label_runs(store_id) if any(p.get("repackedFromProductId") for p in products.values()) else {}
     item_id = request.query_params.get("item")
     if item_id:
         if item_id not in products:
             raise NotFound("Product not found in this store.")
-        return Response(item_label(products[item_id], products, owners, batches))
+        return Response(item_label(products[item_id], products, owners, batches, runs.get(item_id)))
     query = text(request.query_params.get("q")).casefold().split()
     rows = []
     for product in products.values():
-        label = item_label(product, products, owners, batches)
+        label = item_label(product, products, owners, batches, runs.get(str(product["id"])))
         if search_match(query, label["name"], label["sku"], label["id"], label["category"], label["brand"],
                         " ".join(code["barcode"] for code in label["codes"]), product.get("plu")):
             rows.append(label)
@@ -214,7 +226,7 @@ def purchase_document(receipts, reference, products, owners, batches, site):
             "purchase_quantity": text(receipt.get("qty") or f'{receipt.get("quantity", "")} {receipt.get("unit", "")}'),
             "default_quantity": purchase_label_count(receipt, product),
             "batch": text(receipt.get("batchLabel") or receipt.get("batchNumber") or master.get("batch")),
-            "expiry": text(receipt.get("expiryDate") or receipt.get("expires_at") or expiry.get(f"{prefix}{index + 1}")),
+            "expiry": text(receipt.get("expiryDate") or receipt.get("expires_at") or expiry.get(f"{prefix}{index + 1}") or master.get("expiry")),
             "can_generate": False,
         })
     return doc
@@ -330,7 +342,8 @@ def jobs(request, store_id):
                 reference, products, owners, batches, site
             )["rows"]}
         else:
-            rows = {item_id: item_label(product, products, owners, batches) for item_id, product in products.items()}
+            runs = repack_label_runs(store_id)
+            rows = {item_id: item_label(product, products, owners, batches, runs.get(item_id)) for item_id, product in products.items()}
         seen, labels = set(), []
         for selection in selections:
             if not isinstance(selection, dict):
@@ -345,8 +358,15 @@ def jobs(request, store_id):
             if option is None or option["issue"]:
                 fail(f'{item["name"]}: {option["issue"] if option else "Select a valid saved barcode."}')
             quantity = bounded(selection.get("quantity"), "Label quantity", 1, MAX_LABELS, integer=True)
+            expiry = item.get("expiry")
+            if selection.get("repack_movement"):
+                run = next((r for r in item.get("repack_runs", []) if r["id"] == selection["repack_movement"]), None)
+                if source == "purchase" or not run:
+                    fail("Choose a repack run for this product.")
+                expiry = run["expiry"]
             labels.append({
-                **{field: item.get(field) for field in ("name", "sku", "unit", "price", "batch", "expiry")},
+                **{field: item.get(field) for field in ("name", "sku", "unit", "price", "batch")},
+                "expiry": expiry,
                 "id": item_id, "store": store, "barcode": option["barcode"], "format": option["format"],
                 "mrp": item.get("mrp") if source == "purchase" or option["mrp"] is None else option["mrp"],
                 "price": item.get("price") if source == "purchase" or option["price"] is None else option["price"],
@@ -374,6 +394,6 @@ def handoff(request, store_id, job_id):
     job = visible_jobs(access, store_id).filter(pk=job_id, actor=request.user).first()
     if not job:
         raise NotFound("Print job not found.")
-    job.status = "print_dialog_requested" if job.action == "print" else "pdf_download_started"
+    job.status = "sent_to_qz_tray" if job.action == "print" else "pdf_download_started"
     job.save(update_fields=["status"])
     return Response({"status": job.status})

@@ -101,6 +101,8 @@ export function decorateInventoryStockRows(expected, data) {
       ...row,
       product_id: row.product_id ?? product?.id ?? item?.legacy_key,
       product_updated_at: product?.updatedAt,
+      saved_unit_cost: row.count_unit && String(row.count_unit).trim().toLowerCase() === String(product?.unit || "").trim().toLowerCase()
+        ? product?.cost : undefined,
       enabled: isProductEnabled(product),
       parent_disabled: Boolean(parent && !isProductEnabled(parent)),
       needs_conversion: Boolean(row.needs_conversion || row.count_factor === null || row.configuration_error),
@@ -110,6 +112,52 @@ export function decorateInventoryStockRows(expected, data) {
       barcode: row.barcode ?? product?.barcode ?? "",
       reference: row.reference || (row.new ? "No stock recorded" : row.debt ? "Negative stock balance" : balance?.reference || "Lot " + row.lot),
     };
+  });
+}
+
+// Count quantities use six decimal places in the ledger. Sum scans in millionths
+// so repeated fractional weights and large counts retain their entered precision.
+function countMillionths(value) {
+  const match = /^(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(value).trim());
+  if (!match || !(match[1] || match[2])) return null;
+  const fraction = match[2] || "";
+  const digits = (match[1] + fraction).replace(/^0+/, "");
+  if (!digits) return 0n;
+  const shift = 6 + Number(match[3] || 0) - fraction.length;
+  if (digits.length + shift > 20 || digits.length + shift < 1) return null;
+  if (shift >= 0) return BigInt(digits + "0".repeat(shift));
+  return /^0+$/.test(digits.slice(shift)) ? BigInt(digits.slice(0, shift)) : null;
+}
+
+export function addStockCountQuantity(previous, additional) {
+  const before = countMillionths(previous === "" ? 0 : previous ?? 0);
+  const increment = countMillionths(additional);
+  if (before === null || increment === null) return null;
+  const total = before + increment;
+  if (total >= 10n ** 20n) return null;
+  const fraction = String(total % 1000000n).padStart(6, "0").replace(/0+$/, "");
+  return String(total / 1000000n) + (fraction ? "." + fraction : "");
+}
+
+export function stockTakeProducts(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const sku = String(row.sku || "").trim();
+    const key = sku ? "sku:" + sku : "item:" + row.item;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return Array.from(groups, ([key, lots]) => {
+    const product = lots.find((row) => !row.debt) || lots[0];
+    const sealed = product.count_basis === "sealed";
+    const incompatible = lots.some((row) => !row.debt && (row.count_unit !== product.count_unit ||
+      row.count_basis !== product.count_basis || Number(row.count_factor) !== Number(product.count_factor)));
+    const blocked = lots.find((row) => row.read_only_reason || row.configuration_error || row.needs_conversion || row.needs_link);
+    const current = lots.reduce((sum, row) => sum + (sealed && !row.debt ? Number(row.sealed_packages || 0) :
+      Number(row.quantity) / Number(product.count_factor || 1)), 0);
+    return { ...product, balance: key, lots, quantity: current, count_factor: 1, sealed_packages: current,
+      reference: "", new: false, debt: false, read_only_reason: incompatible ? "Check this SKU’s stock units in Product Master." :
+        blocked?.read_only_reason || blocked?.configuration_error || (blocked ? "Check the product’s stock configuration." : "") };
   });
 }
 

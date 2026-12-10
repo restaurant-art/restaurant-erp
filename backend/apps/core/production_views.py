@@ -9,8 +9,10 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from .models import Branch, SharedAppState
+from .models import Branch, ProductChange, SharedAppState, User
+from .user_names import actor_display_name, staff_directory
 from .production_products import validate_import_product
+from .product_history import record_product_changes
 from .production_access import CAPABILITIES, allowed_branches, require_access
 from .production_batch_sales import batch_sales_report
 from .production_cutover import review  # registers cutover commands
@@ -19,7 +21,7 @@ from .production_domain import fail, quantity
 from .production_models import *
 from .production_reports import availability, batch_report, posted_sale_costs, report, trace
 from .production_service import execute, latest_recipes, recipe_snapshot, serial
-from .production_setup import setup_options, branch_from_directory
+from .production_setup import setup_options, branch_from_directory, create_branch_ledger
 from .production_void_security import require_bill_cancellation
 from .void_security import mark_void_approvals
 
@@ -54,6 +56,64 @@ def inventory_unit_factor(item):
 
 
 @api_view(["GET"])
+def product_history(request, store_id):
+    site = site_for(request, store_id)
+    require_access(request.user, store_id, site.branch if site else None, "product")
+    product = request.query_params.get("product")
+    if not product:
+        fail("Choose a product to view its change history.")
+    before = request.query_params.get("before")
+    if before is not None and not (before.isascii() and before.isdigit() and len(before) <= 18):
+        fail("Invalid change history cursor.")
+    events = ProductChange.objects.filter(store_id=store_id, product_id=product)
+    if before:
+        events = events.filter(pk__lt=int(before))
+    fields = ["id", "occurred_at", "action", "actor_id", "actor_name", "login_id"]
+    latest = request.query_params.get("latest") == "1"
+    if not latest:
+        fields.extend(["changes", "reason"])
+    rows = list(events.order_by("-id").values(*fields)[:1 if latest else 51])
+    legacy = [row for row in rows if not row["actor_name"] or "@" in row["actor_name"]]
+    if legacy:
+        users = User.objects.in_bulk({row["actor_id"] for row in legacy})
+        staff = staff_directory()
+        for row in legacy:
+            user = users.get(row["actor_id"])
+            row["actor_name"] = actor_display_name(user, staff) if user else "Name unavailable"
+    return Response({"rows": rows[:50], "next": rows[49]["id"] if len(rows) > 50 else None})
+
+
+@api_view(["GET"])
+def stock_adjustments(request, store_id):
+    site = site_for(request, store_id)
+    product_id = request.query_params.get("product")
+    if not product_id:
+        fail("Choose a product to view stock adjustments.")
+    before = request.query_params.get("before")
+    if before is not None and not (before.isascii() and before.isdigit() and len(before) <= 18):
+        fail("Invalid adjustment history cursor.")
+    if not site:
+        return Response({"rows": [], "next": None})
+
+    inventory = SharedAppState.objects.filter(state_key=f"vestora-inventory-{store_id}").values_list("state_value", flat=True).first() or []
+    product_ids = {product_id}
+    product_ids.update(str(row["id"]) for row in inventory if isinstance(row, dict) and row.get("id") is not None
+                       and str(row.get("parentProductId", "")) == product_id)
+    movements = KitchenMovement.objects.filter(transaction__site=site, category="count_adjustment",
+        balance__lot__item__site=site, balance__lot__item__legacy_key__in=product_ids)
+    if before:
+        movements = movements.filter(pk__lt=int(before))
+    page = list(movements.select_related("transaction__actor", "balance__location", "balance__lot__item").order_by("-pk")[:51])
+    staff = staff_directory() if page else []
+    rows = [{"id": m.pk, "posted": m.transaction.created_at, "location": m.balance.location.name,
+             "lot": m.balance.lot.reference, "change": str(m.quantity), "unit": m.balance.lot.item.base_unit,
+             "sealed": m.sealed_delta, "loose": str(m.open_delta), "packed": bool(m.balance.lot.pack_size),
+             "reason": m.transaction.reason, "actor_id": m.transaction.actor_id,
+             "actor_name": actor_display_name(m.transaction.actor, staff)} for m in page[:50]]
+    return Response({"rows": rows, "next": rows[-1]["id"] if len(page) > 50 else None})
+
+
+@api_view(["GET"])
 def workspace(request, store_id):
     site = site_for(request, store_id)
     if not site:
@@ -74,7 +134,7 @@ def workspace(request, store_id):
               "production_consumption": item.production_consumption, "pack_size": item.pack_size,
               "inventory_unit": item.inventory_item.unit,
               "inventory_factor": inventory_unit_factor(item)} for item in KitchenItem.objects.filter(site=site).select_related("inventory_item")]
-    return Response({"configured": True, "enabled": site.enabled, "branch": site.branch.name,
+    return Response({"configured": True, "enabled": site.enabled, "branch": site.branch.name, "branchId": site.branch_id,
         "storeId": store_id, "menu": SharedAppState.objects.filter(state_key=f"vestora-menu-items-{store_id}").values_list("state_value", flat=True).first() or [],
         "inventory": SharedAppState.objects.filter(state_key=f"vestora-inventory-{store_id}").values_list("state_value", flat=True).first() or [],
         "cutover_at": site.cutover_at, "closed_through": site.closed_through,
@@ -116,10 +176,8 @@ def setup(request, store_id):
             fail("This store is already bound to another branch.")
         if ProductionSite.objects.filter(branch=branch).exclude(store_id=store_id).exists():
             fail("This branch is already bound to a different store.")
-        site, _ = ProductionSite.objects.get_or_create(store_id=store_id, defaults={"branch": branch})
-        for name in ("Main store", "Kitchen"):
-            KitchenLocation.objects.get_or_create(site=site, name=name)
-    return Response({"configured": True, "enabled": site.enabled})
+        site = create_branch_ledger(request.user, store_id, branch)
+    return Response({"configured": True, "enabled": site.enabled, "connectionIssue": getattr(site, "connection_issue", "")})
 
 
 @api_view(["POST"])
@@ -224,7 +282,8 @@ def product_import(request, store_id):
         state.state_value = [*created, *current]
         state.updated_at = timezone.now()
         state.save(update_fields=["state_value", "updated_at"])
-        return Response({"products": created})
+        record_product_changes(store_id, [], created, request.user, "Product imported")
+    return Response({"products": created})
 
 
 @api_view(["POST"])

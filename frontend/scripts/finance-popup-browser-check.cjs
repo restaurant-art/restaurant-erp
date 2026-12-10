@@ -57,7 +57,7 @@ fs.mkdirSync(output, { recursive: true });
 
   try {
     const page=await contextFor(true,{width:1440,height:1000});
-    await page.getByRole('heading',{name:'Your business, at a glance.'}).waitFor();
+    await page.getByRole('heading',{name:'Operational reports'}).waitFor();
     await page.waitForFunction(()=>window.vestoraCloudStateReady===true);
     const nav=page.getByRole('navigation');
     await nav.getByRole('button',{name:'Finance',exact:true}).click();
@@ -103,7 +103,7 @@ fs.mkdirSync(output, { recursive: true });
     await dialog.waitFor();
     await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
 
-    for(const [view,action] of [['Bank accounts','Add bank account'],['Vendor payments','Record vendor payment'],['Journal entries','Record journal'],['General ledger','Post journal entry']]){
+    for(const [view,action] of [['Bank accounts','Add bank account'],['Vendor payments','Record vendor payment'],['Journal entries','Manual journal'],['General ledger','Post journal entry']]){
       await nav.getByRole('button',{name:view,exact:true}).click();
       const opener=page.getByRole('button',{name:action,exact:true});
       await opener.click();

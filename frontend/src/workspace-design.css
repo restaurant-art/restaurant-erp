@@ -316,3 +316,90 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+.inventory-category-setup-screen > .inventory-page-head {
+  padding: clamp(16px, 2vw, 28px);
+  border-radius: 16px;
+  background: linear-gradient(110deg, #143c32, #215847);
+  color: white;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.inventory-category-setup-screen .inventory-page-head .inventory-title-block h2 { color: white; }
+.inventory-category-setup-screen .inventory-page-head .inventory-title-block :is(p, div > span) { color: #cfebe0; }
+.inventory-category-setup-screen .inventory-page-head .inventory-title-icon { background: #e0f1e8; color: #195842; }
+.inventory-category-setup-screen .inventory-page-head button.primary { background: #effaf3; color: #163e32; border-color: transparent; }
+.inventory-category-setup-screen .inventory-setup-tabs { margin: 0; }
+.inventory-category-setup-screen .category-setup-list { min-width: 0; }
+.master-reference { padding: clamp(14px, 2vw, 24px); background: var(--surface, white); border: 1px solid var(--border, #d8e3dc); border-radius: 14px; }
+.master-reference h3 { margin: 0 0 14px; font-size: 1rem; }
+.master-reference-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); align-items: start; gap: 8px; }
+.master-reference details { border: 1px solid var(--border, #d8e3dc); border-radius: 9px; overflow: hidden; }
+.master-reference summary { display: flex; align-items: center; gap: 6px; padding: 12px 10px; font-size: .85rem; font-weight: 650; cursor: pointer; }
+.master-reference summary::before { content: '›'; font-size: 1rem; }
+.master-reference details[open] summary::before { transform: rotate(90deg); }
+.master-reference summary small { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .75; }
+.master-reference summary:focus-visible { outline: 2px solid #329478; outline-offset: -3px; }
+.master-reference ul { list-style: none; padding: 0 10px; margin: 0; max-height: 15rem; overflow: auto; scrollbar-width: thin; }
+.master-reference li { padding: 7px 0; border-top: 1px solid var(--border, #d8e3dc); font-size: .84rem; overflow-wrap: anywhere; }
+.master-reference p { margin: 0 10px 10px; }
+.inventory-directory-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.inventory-directory-toolbar .directory-launch { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 9px; border: 1px solid #176b56; background: #176b56; color: white; cursor: pointer; font-weight: 650; }
+dialog.inventory-directory-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1600px, 96vw);
+  height: 90dvh;
+  max-height: 96dvh;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  border-radius: 18px;
+  box-shadow: 0 24px 90px rgb(8 30 24 / 28%);
+}
+.inventory-directory-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.inventory-directory-dialog::backdrop { background: rgb(9 31 24 / .55); backdrop-filter: blur(3px); }
+.inventory-directory-dialog > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px clamp(16px, 2vw, 30px);
+  background: linear-gradient(110deg, #123c32, #206347);
+}
+.inventory-directory-dialog > header h3 { margin: 0; font-size: clamp(1.3rem, 2vw, 1.75rem); font-weight: 700; color: white; }
+.inventory-directory-dialog > header button { background: #f1faf5; color: #164836; border-radius: 9px; width: 40px; height: 40px; }
+.inventory-directory-dialog .master-reference-groups {
+  padding: clamp(12px, 1.6vw, 24px);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  align-content: start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--theme-bg);
+}
+.inventory-directory-dialog details { background: var(--surface); border-color: var(--design-border); border-radius: 12px; }
+.inventory-directory-dialog summary { padding: 14px 12px; background: color-mix(in srgb, var(--surface) 92%, #22966e); font-size: .96rem; }
+.inventory-directory-dialog summary small { background: var(--surface); padding: 3px 8px; border-radius: 12px; opacity: 1; }
+.inventory-directory-dialog ul { max-height: none; overflow: visible; padding: 0 12px; }
+.inventory-directory-dialog li { padding: 8px 2px; font-size: .94rem; border-color: var(--design-border); }
+@media (max-width: 960px) {
+  .inventory-directory-dialog .master-reference-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .inventory-directory-dialog .master-reference-groups { grid-template-columns: 1fr; }
+}
+.inventory-directory-dialog li { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.inventory-directory-dialog li span { min-width: 0; }
+.inventory-directory-dialog .directory-delete { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; color: var(--danger); background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.inventory-directory-dialog .directory-delete:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); border-color: currentColor; }
+.inventory-directory-dialog .directory-delete:disabled { opacity: .4; cursor: default; }
+.inventory-directory-dialog .directory-add { display: flex; align-items: center; justify-content: center; gap: 6px; width: calc(100% - 24px); margin: 10px 12px; padding: 8px; background: #176b56; color: white; border: 0; border-radius: 7px; cursor: pointer; }
+.directory-add-form { padding: 12px; border-bottom: 1px solid var(--design-border); }
+.directory-add-form label { display: grid; gap: 5px; margin-bottom: 10px; font-size: .85rem; }
+.directory-add-form :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px; }
+.directory-add-form > div { display: flex; gap: 6px; }
+.directory-add-form button { padding: 7px 12px; border-radius: 6px; border: 1px solid var(--design-border); }
+.directory-add-form button[type="submit"] { background: #176b56; color: white; }
+.directory-add-form p[role="alert"] { color: var(--danger); margin: 0 0 8px; }

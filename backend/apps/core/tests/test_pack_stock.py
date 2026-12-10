@@ -70,6 +70,21 @@ class PackFixture(KitchenFixture):
 
 
 class PackStockTests(PackFixture, TestCase):
+    def test_damage_deducts_selected_packs_once_and_keeps_its_report_category(self):
+        from apps.core.production_reports import report
+        item = self.product()
+        self.purchase_packs(item, 5)
+        balance = KitchenBalance.objects.get(lot__item=item)
+        payload = {"category": "damage", "item": item.pk, "location": self.store.pk,
+                   "quantity": "2", "unit": item.inventory_item.unit,
+                   "selected_lots": [balance.lot_id], "source": "damage-check", "reason": "Broken packaging"}
+        result = self.cmd("usage", payload, "damage-check")
+        self.assertEqual(result, self.cmd("usage", payload, "damage-check"))
+        self.balance(item, 3, 0, 300)
+        movement = KitchenMovement.objects.get(category="damage", balance=balance)
+        self.assertEqual(movement.quantity, D(-200))
+        self.assertTrue(any(row["category"] == "damage" for row in report(self.site, timezone.localdate())["usage"]))
+
     def test_single_product_correction_counts_stock_missing_from_ledger(self):
         item = self.product()
         count = self.cmd("start_count", {"location": self.store.pk, "mode": "single", "item": item.pk})

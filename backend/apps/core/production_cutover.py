@@ -76,13 +76,49 @@ def import_legacy(tx, data):
     return {"imported": imported}
 
 
+def connect_saved_stock(tx, legacy):
+    from .production_products import configure_product
+
+    if any(batch.get("status") not in ("Completed", "Cancelled") for batch in legacy["production-batches"]):
+        fail("An unfinished production batch needs its issued materials reconciled.")
+    if legacy["finished-goods"] or any(row.get("available") not in (None, "", 0, "0") for row in legacy["food-stock"]):
+        fail("Reconcile the saved finished stock with its measured kitchen lots.")
+    main = KitchenLocation.objects.get(site=tx.site, name="Main store")
+    for product in legacy["inventory"]:
+        if not all(product.get(field) for field in ("id", "name", "unit")):
+            fail("An opening product needs its ID, name and stock unit.")
+        item = KitchenItem.objects.filter(site=tx.site, legacy_key=str(product["id"])).select_related("inventory_item").first()
+        if item is None:
+            item = configure_product(tx, product)
+        stock = number(product.get("stock", 0))
+        amount = quantity(item, stock, product["unit"])
+        cost = number(product.get("cost", 0), "Opening unit cost", precision=Decimal("0.00000001"))
+        value = money(stock * cost)
+        balances = KitchenBalance.objects.filter(lot__item=item)
+        totals = balances.aggregate(q=Sum("quantity"), v=Sum("value"))
+        if (totals["q"] or 0, totals["v"] or 0) != (amount, value):
+            if balances.exists() or product.get("stockLocations") or item.pack_size:
+                fail(f"{product['name']}: reconcile the saved quantity and value with its opening lots.")
+            receive(tx, item, main, amount, value, f"opening:{item.legacy_key}", "opening")
+        if not stock:
+            item.inventory_item.valuation_rate = money(cost)
+            item.inventory_item.save(update_fields=["valuation_rate"])
+
+
 def activate(tx, data):
     if tx.site.enabled:
         fail("This branch already uses the production ledger.")
-    if not tx.reason or not data.get("openings_reviewed") or not data.get("legacy_wip_reconciled"):
+    automatic = data.get("connect_saved_stock") is True
+    if automatic:
+        SharedAppState.objects.select_for_update().filter(state_key=f"vestora-inventory-{tx.site.store_id}").first()
+        connect_saved_stock(tx, legacy_data(tx.site))
+    elif not tx.reason or not data.get("openings_reviewed") or not data.get("legacy_wip_reconciled"):
         fail("Confirm opening quantities/values and legacy WIP reconciliation, with an audit explanation.")
     audit = review(tx.site)
-    unresolved = [issue for issue in audit["issues"] if not issue.startswith("Legacy batch")]
+    # Serving recipes are configured per menu item. Missing serving portions
+    # must not block unrelated inventory, purchasing or production.
+    unresolved = [issue for issue in audit["issues"] if not issue.startswith("Legacy batch")
+                  and not (automatic and issue.startswith("Menu "))]
     if unresolved:
         fail(unresolved)
     tx.site.legacy_snapshot = serial({**audit["legacy"], "reconciliation": tx.reason, "opening_comparison": audit["reconciliation"], "actor": tx.actor_id,

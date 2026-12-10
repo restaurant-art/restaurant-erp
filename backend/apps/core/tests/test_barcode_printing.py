@@ -1,15 +1,43 @@
 import copy
 import uuid
+from importlib import import_module
+from types import SimpleNamespace
 
+from django.apps import apps
+from django.db import connection
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.core.barcode_labels import DEFAULT_SETTINGS, barcode_format, purchase_label_count
+from apps.core.barcode_labels import DEFAULT_SETTINGS, barcode_format, label_settings, purchase_label_count
 from apps.core.models import BarcodePrintJob, Branch, Restaurant, SharedAppState, User
 from apps.core.production_models import ProductionSite
 
 
 class BarcodePrintingTests(TestCase):
+    def test_shelf_edge_job_keeps_layout_prices_and_reprint_snapshot(self):
+        row = self.client.get(self.root + "catalog/?item=0").json()
+        settings = {"layout": "shelf_edge", "paper": "a4", "width": 70, "height": 35,
+                    "columns": 2, "margin": 10}
+        spec = self.specification("bulk", [row], quantity=2, copies=2, settings=settings)
+        response = self.post("jobs/", spec)
+        self.assertEqual(response.status_code, 200, response.content)
+        job = response.json()
+        self.assertEqual(job["settings"]["layout"], "shelf_edge")
+        self.assertEqual(job["label_count"], 4)
+        self.assertEqual(job["labels"][0]["price"], row["codes"][0]["price"])
+        self.assertEqual(self.post("jobs/", spec).json()["id"], job["id"])
+        reprint = self.post("jobs/", {"id": str(uuid.uuid4()), "action": "pdf", "reprint_of": job["id"]}).json()
+        self.assertEqual(reprint["settings"], job["settings"])
+        self.assertEqual(reprint["labels"], job["labels"])
+        invalid = self.post("jobs/", self.specification("bulk", [row], settings={**settings, "width": 38}))
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_legacy_38_by_25_settings_use_two_across_roll(self):
+        settings = label_settings({"width": 38, "height": 25, "orientation": "landscape"})
+        self.assertEqual(settings["thermal_columns"], 2)
+        self.assertEqual(settings["orientation"], "portrait")
+        self.assertEqual(label_settings({**settings, "thermal_columns": 1})["thermal_columns"], 1)
+
     def setUp(self):
         self.restaurant = Restaurant.objects.create(name="Label Store", slug="label-store")
         self.branch = Branch.objects.create(restaurant=self.restaurant, name="Label Branch", code="LABEL")
@@ -35,10 +63,50 @@ class BarcodePrintingTests(TestCase):
     def post(self, path, data):
         return self.client.post(self.root + path, data, format="json")
 
+    def test_existing_repack_gets_stable_short_sku_for_one_small_sticker(self):
+        old = "95035876741112002"
+        pack = dict(self.products[0], sku=old, internalBarcode=old, repackedFromProductId="bulk")
+        self.inventory.state_value = [pack, dict(self.products[1], sku="10000")]
+        self.inventory.save()
+        upgrade = import_module("apps.core.migrations.0025_short_repack_barcodes").shorten_pack_codes
+        upgrade(apps, SimpleNamespace(connection=connection))
+        upgrade(apps, SimpleNamespace(connection=connection))
+        self.inventory.refresh_from_db()
+        saved = self.inventory.state_value[0]
+        self.assertEqual((saved["id"], saved["stock"], saved["legacySkuBarcodes"]), (pack["id"], pack["stock"], [old]))
+        self.assertEqual(saved["sku"], "10001")
+        row = self.client.get(self.root + "catalog/?item=0").json()
+        self.assertTrue(row["repacked"])
+        response = self.post("jobs/", self.specification("bulk", [row], settings={"width": 38, "height": 25, "dpi": 203}))
+        self.assertIn(response.status_code, (200, 201), response.content)
+        job = response.json()
+        self.assertEqual((job["labels"][0]["barcode"], job["label_count"]), ("10001", 1))
+
     def save_state(self, key, value, version=None):
         return self.client.put("/api/cloud/state/", {
             "key": key, "value": value, "expectedUpdatedAt": version, "mutationId": str(uuid.uuid4()),
         }, format="json")
+
+    def test_printed_expiry_comes_from_the_selected_repack_run(self):
+        self.products[0]["repackedFromProductId"] = "bulk-sugar"
+        self.inventory.state_value = self.products
+        self.inventory.save()
+        self.invoice.state_value = [
+            {"id": "run-a", "type": "Bulk Repacking", "outputItemId": "0", "expiryDate": "2027-01-15"},
+            {"id": "run-b", "type": "Bulk Repacking", "outputItemId": "0", "expiryDate": "2027-02-15"},
+        ]
+        self.invoice.save()
+        row = self.client.get(self.root + "catalog/?item=0").json()
+        self.assertEqual(row["expiry"], "2027-01-15")
+        self.assertEqual([r["id"] for r in row["repack_runs"]], ["run-a", "run-b"])
+        for mode, run, expected in (("bulk", None, "2027-01-15"), ("single", "run-b", "2027-02-15")):
+            job = self.specification(mode, [row], settings={"width": 38, "height": 25, "visible": {"expiry": False, "bars": True}})
+            if run:
+                job["lines"][0]["repack_movement"] = run
+            result = self.post("jobs/", job)
+            self.assertIn(result.status_code, (200, 201), result.content)
+            self.assertEqual(result.json()["labels"][0]["expiry"], expected)
+            self.assertTrue(result.json()["settings"]["visible"]["expiry"])
 
     def specification(self, source, rows, quantity=1, **kwargs):
         return {"id": str(uuid.uuid4()), "action": "pdf", "source": source,
@@ -65,6 +133,8 @@ class BarcodePrintingTests(TestCase):
         reprint = self.post("jobs/", {"id": str(uuid.uuid4()), "action": "print", "reprint_of": spec["id"]})
         self.assertEqual(reprint.data["labels"], response.data["labels"])
         self.assertEqual(reprint.data["label_count"], 20)
+        print_handoff = self.post(f'jobs/{reprint.data["id"]}/handoff/', {})
+        self.assertEqual(print_handoff.data["status"], "sent_to_qz_tray")
         duplicate = {**spec, "id": str(uuid.uuid4()), "lines": [spec["lines"][0]] * 2}
         self.assertEqual(self.post("jobs/", duplicate).status_code, 400)
 

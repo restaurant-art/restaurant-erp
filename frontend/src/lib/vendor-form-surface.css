@@ -6,14 +6,102 @@
   box-shadow: 0 24px 80px rgb(10 30 24 / 25%); overflow-y: auto;
 }
 .purchase-vendor-dialog::backdrop { background: rgb(10 25 20 / 48%); backdrop-filter: blur(3px); }
-.purchase-vendor-dialog .vendor-editor { margin: 0; padding: 24px; border: 0; background: transparent; }
-.purchase-vendor-dialog .inventory-editor-head { align-items: flex-start; gap: 16px; }
-.purchase-vendor-dialog .inventory-editor-head p { margin: 8px 0 20px; line-height: 1.5; color: var(--theme-muted, #50645d); }
-.purchase-vendor-dialog .purchase-meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.purchase-vendor-dialog .purchase-meta-grid > label:first-child,
-.purchase-vendor-dialog .purchase-meta-grid > label:last-child { grid-column: 1 / -1; }
-.purchase-vendor-dialog .inventory-editor-actions { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--design-border, #d2ded9); }
-@media (max-width: 600px) {
-  .purchase-vendor-dialog .vendor-editor { padding: 20px; }
-  .purchase-vendor-dialog .purchase-meta-grid { grid-template-columns: minmax(0, 1fr); }
+.inventory-workspace.vendor-form-workspace { padding: 0; overflow: hidden; }
+.vendor-editor.vendor-details-form {
+  --vendor-border: #dce6e1;
+  --vendor-muted: #667b71;
+  --vendor-tint: #f5f9f7;
+  margin: 0; padding: 0; border: 0; background: var(--theme-surface, #fff);
+  color: var(--theme-text, #173b30);
+}
+.vendor-form-section {
+  display: grid; grid-template-columns: minmax(190px, 0.75fr) minmax(0, 2fr);
+  gap: 40px; padding: 32px;
+}
+.vendor-form-section + .vendor-form-section { border-top: 1px solid var(--vendor-border); }
+.vendor-section-heading { display: flex; align-items: flex-start; gap: 13px; }
+.vendor-section-icon {
+  display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px;
+  border: 1px solid var(--vendor-border); border-radius: 12px; background: var(--vendor-tint); color: #28765b;
+}
+.vendor-section-heading h3 { margin: 2px 0 6px; font-size: 17px; font-weight: 700; line-height: 1.4; }
+.vendor-section-heading p { margin: 0; color: var(--vendor-muted); font-size: 13px; line-height: 1.7; }
+.vendor-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 22px; }
+.vendor-fields-grid > label { display: grid; align-content: start; min-width: 0; gap: 9px; }
+.vendor-fields-grid > label > span { font-size: 13px; font-weight: 650; color: inherit; }
+.vendor-fields-grid em, .vendor-form-footer > p > span { color: #a44b35; font-style: normal; }
+.vendor-fields-grid small { font-size: 12px; font-weight: 400; color: var(--vendor-muted); line-height: 1.5; }
+.vendor-fields-grid input, .vendor-fields-grid textarea {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 46px; padding: 12px 14px;
+  border: 1px solid #ccdcd3; border-radius: 9px;
+  background: var(--theme-surface, #fff); color: inherit; font: inherit; font-size: 14px;
+  transition: border-color 140ms, box-shadow 140ms;
+}
+.vendor-fields-grid input::placeholder, .vendor-fields-grid textarea::placeholder { color: #8a9992; opacity: 1; }
+.vendor-fields-grid input:focus, .vendor-fields-grid textarea:focus {
+  outline: none; border-color: #398568; box-shadow: 0 0 0 3px rgb(57 133 104 / 12%);
+}
+.vendor-fields-grid textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
+.vendor-fields-grid .vendor-address-field { grid-column: 1 / -1; }
+.vendor-form-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  padding: 20px 32px; border-top: 1px solid var(--vendor-border); background: var(--vendor-tint);
+}
+.vendor-form-footer > p { margin: 0; color: var(--vendor-muted); font-size: 12px; }
+.vendor-form-footer .inventory-editor-actions { margin: 0; padding: 0; border: 0; gap: 10px; }
+.vendor-form-footer .inventory-editor-actions button { min-height: 44px; padding: 0 20px; border-radius: 9px; }
+.vendor-form-footer .inventory-editor-actions .primary { background: #155d47; border-color: #155d47; color: #fff; box-shadow: 0 3px 5px rgb(16 60 43 / 10%); }
+.vendor-form-footer .inventory-editor-actions .primary:hover:not(:disabled) { background: #104b39; }
+.vendor-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px; border-bottom: 1px solid var(--vendor-border); }
+.vendor-dialog-heading h3 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+.vendor-dialog-heading p { margin: 0; color: var(--vendor-muted); font-size: 13px; line-height: 1.6; }
+.purchase-vendor-dialog .vendor-form-section { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 24px; }
+.purchase-vendor-dialog .vendor-form-footer { padding: 20px 24px; flex-wrap: wrap; }
+.purchase-vendor-dialog .vendor-form-footer .inventory-editor-actions { margin-left: auto; }
+.dark .vendor-details-form { --vendor-border: #314b40; --vendor-muted: #a3b8ae; --vendor-tint: #1b332a; }
+.dark .vendor-fields-grid input, .dark .vendor-fields-grid textarea { border-color: #3b584b; background: #162d24; color: #e5f0ea; }
+.dark .vendor-section-icon { color: #9dceb9; }
+.dark .vendor-management-screen .inventory-title-block h2 { color: var(--theme-text, #f3f6f4); }
+.dark .vendor-management-screen .inventory-title-block p,
+.dark .vendor-management-screen .inventory-title-block > div > span { color: var(--theme-muted, #a7b5af); }
+.dark .vendor-management-screen .inventory-title-icon { border-color: #314b40; background: #1b332a; color: #9dceb9; }
+.dark .vendor-management-screen .inventory-head-actions > button { border-color: #3b584b; background: var(--theme-surface, #1b2421); color: var(--theme-text, #f3f6f4); }
+@media (min-width: 901px) {
+  .vendor-management-screen:has(.vendor-form-workspace) { padding-top: 18px; padding-bottom: 20px; gap: 14px; }
+  .vendor-management-screen:has(.vendor-form-workspace) .inventory-title-block h2 { font-size: 26px; }
+  .vendor-management-screen:has(.vendor-form-workspace) .inventory-title-block p { margin-top: 3px; font-size: 13px; }
+  .vendor-management-screen .vendor-form-section {
+    grid-template-columns: minmax(170px, 0.6fr) minmax(0, 2fr); gap: 24px; padding: 20px 24px;
+  }
+  .vendor-management-screen .vendor-section-heading { gap: 11px; }
+  .vendor-management-screen .vendor-section-heading h3 { margin-bottom: 4px; font-size: 16px; }
+  .vendor-management-screen .vendor-section-heading p { font-size: 12px; line-height: 1.6; }
+  .vendor-management-screen .vendor-fields-grid { gap: 14px 20px; }
+  .vendor-management-screen .vendor-fields-grid > label { gap: 7px; }
+  .vendor-management-screen .vendor-fields-grid input { min-height: 42px; padding: 10px 12px; }
+  .vendor-management-screen .vendor-fields-grid textarea { height: 74px; min-height: 74px; padding: 10px 12px; }
+  .vendor-management-screen .vendor-form-footer { padding: 14px 24px; }
+  .vendor-management-screen .vendor-form-footer .inventory-editor-actions button { min-height: 42px; }
+}
+@media (min-width: 901px) and (max-height: 820px) {
+  .vendor-management-screen .vendor-form-section { padding: 14px 20px; }
+  .vendor-management-screen .vendor-fields-grid { row-gap: 10px; }
+  .vendor-management-screen .vendor-fields-grid textarea { height: 64px; min-height: 64px; }
+  .vendor-management-screen .vendor-form-footer { padding: 10px 20px; }
+}
+@media (max-width: 900px) {
+  .vendor-form-section { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 28px; }
+  .vendor-section-heading p br { display: none; }
+  .vendor-form-footer { padding: 20px 28px; }
+}
+@media (max-width: 560px) {
+  .vendor-management-screen .inventory-page-head { align-items: flex-start; gap: 18px; }
+  .vendor-management-screen .inventory-head-actions { justify-content: flex-start; }
+  .vendor-form-section, .purchase-vendor-dialog .vendor-form-section { padding: 22px 18px; gap: 20px; }
+  .vendor-fields-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .vendor-form-footer, .purchase-vendor-dialog .vendor-form-footer { padding: 18px; flex-direction: column; align-items: stretch; gap: 16px; }
+  .vendor-form-footer .inventory-editor-actions, .purchase-vendor-dialog .vendor-form-footer .inventory-editor-actions { display: flex; width: 100%; margin: 0; }
+  .vendor-form-footer .inventory-editor-actions button { flex: 1; padding: 0 12px; white-space: nowrap; }
+  .vendor-form-footer .inventory-editor-actions button.primary { flex: 1.5; }
+  .vendor-dialog-heading { padding: 22px 18px; }
 }

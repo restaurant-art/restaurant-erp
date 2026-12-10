@@ -89,6 +89,19 @@ class CashierPosAssignmentTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
 
+    def test_staff_names_are_unique_and_edits_can_keep_their_name(self):
+        url = "/api/cloud/staff-account/"
+        payload = {"action": "create", "name": "Anu   Paul", "email": "anu@example.test",
+                   "storeId": "STORE-A", "role": "Cashier", "posAssignment": "erp", "password": "test-password"}
+        created = self.client.post(url, payload, format="json")
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(created.data["staff"]["name"], "Anu Paul")
+        duplicate = self.client.post(url, {**payload, "name": " ANU PAUL ", "email": "other@example.test"}, format="json")
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertFalse(User.objects.filter(email="other@example.test").exists())
+        updated = self.client.post(url, {**payload, "action": "update", "id": created.data["staff"]["id"]}, format="json")
+        self.assertEqual(updated.status_code, 200)
+
     def test_new_cashier_requires_pos_and_signs_in_only_to_assigned_pos(self):
         payload = {
             "action": "create", "name": "Cashier A", "email": "pos-cashier@example.test",

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {blankFlyerProduct,blankPoster,drawPoster,flyerGrid,flyerSizes,imageTransformForBox,posterSizes,validateFlyerProducts,validatePosterRates} from "./poster-renderer.js";
+import {applyPosterTemplate,posterTemplates,blankFlyerProduct,blankPoster,drawPoster,flyerGrid,flyerSizes,imageTransformForBox,posterSizes,validateFlyerProducts,validatePosterRates} from "./poster-renderer.js";
 
 test("poster prices are optional and old saved designs remain valid",()=>{
   assert.equal(validatePosterRates(blankPoster()),"");
@@ -74,5 +74,25 @@ test("every flyer count and column request fits all cards inside the printable g
     assert.ok(g.top+(g.rows-1)*(g.height+g.gap)+g.height<=g.bottom+1);
     assert.ok(g.pad+(g.columns-1)*(g.width+g.gap)+g.width<=w-g.pad+1);
     if(count===1)assert.equal(g.columns,1);
+  }
+});
+
+
+test("template changes preserve entered content and product photos",()=>{
+  const draft={...blankPoster("Store","flyer"),headline:"My offer",actualRate:"200",offerRate:"150",image:"photo",products:[{...blankFlyerProduct(),name:"Rice",image:"rice-photo"}]};
+  for(const template of posterTemplates){
+    const next=applyPosterTemplate(draft,template.id);
+    assert.equal(next.headline,draft.headline);assert.equal(next.brand,draft.brand);
+    assert.equal(next.image,draft.image);assert.equal(next.actualRate,"200");
+    assert.equal(next.offerRate,"150");assert.equal(next.products,draft.products);
+    assert.equal(next.size,draft.size);
+  }
+});
+test("all template styles render across poster and flyer formats",async()=>{
+  for(const template of posterTemplates)for(const size of [...Object.keys(posterSizes),...Object.keys(flyerSizes)]){
+    const ctx={font:"",createLinearGradient(){return {addColorStop(){}};},fillRect(){},beginPath(){},roundRect(){},clip(){},save(){},restore(){},arc(){},fill(){},stroke(){},moveTo(){},lineTo(){},measureText(text){return {width:text.length*12};},fillText(){}};
+    const canvas={getContext:()=>ctx};
+    await drawPoster(canvas,{...applyPosterTemplate(blankPoster("Store",flyerSizes[size]?"flyer":"poster"),template.id),size});
+    assert.ok(canvas.width>0&&canvas.height>0);
   }
 });

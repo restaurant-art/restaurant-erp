@@ -1,10 +1,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { barcodeModules, labelGrid, labelPosition, renderLabel, sheetLabels } from "./barcode-print-layout.js";
+import { barcodeModules, labelGrid, labelPosition, renderLabel, shelfEdgeSettings, sheetLabels } from "./barcode-print-layout.js";
 
 const settings = { paper: "thermal", orientation: "portrait", width: 50, height: 30, gap_x: 2, gap_y: 2,
   margin: 0, columns: 3, offset_x: 0, offset_y: 0, dpi: 203, font: 7, barcode_height: 8, barcode_width: 100,
   visible: { store: true, product: true, bars: true, number: true, mrp: true, price: true } };
+
+test("shelf edge labels emphasize selling price and fit a 70 by 35 mm A4 grid", () => {
+  const shelf = shelfEdgeSettings(settings);
+  assert.equal(labelGrid(shelf).perPage, 14);
+  const text = [];
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({
+      fillRect() {},
+      measureText(value) { return { width: value.length * parseFloat(this.font.split(" ")[1]) / 2 }; },
+      fillText(value) { text.push({ value, font: parseFloat(this.font.split(" ")[1]) }); },
+    }),
+    toDataURL: () => "shelf-image",
+  }) };
+  try {
+    const label = { store: "Sample Store", name: "Rice", sku: "10001", barcode: "10001",
+      format: "CODE128", mrp: 350, price: 329, unit: "piece" };
+    assert.equal(renderLabel(label, shelf), "shelf-image");
+    assert(text.some((row) => row.value.includes("MRP") && row.value.includes("PCS")));
+    assert(text.some((row) => row.value === "SKU 10001"));
+    assert(text.find((row) => row.value.includes("329")).font > text.find((row) => row.value === "Rice").font);
+    const thermal = shelfEdgeSettings(settings, true);
+    assert.equal(renderLabel(label, thermal), "shelf-image");
+    assert.deepEqual([labelGrid(thermal).pageWidth, labelGrid(thermal).pageHeight], [70, 35]);
+    assert.throws(() => renderLabel(label, { ...shelf, width: 38 }), /at least/);
+  } finally {
+    delete globalThis.document;
+  }
+});
 
 test("encodes exact POS values in CODE128, EAN-13, EAN-8 and UPC", () => {
   const internal = barcodeModules({ barcode: "9212345678", format: "CODE128" });
@@ -27,6 +55,16 @@ test("fits thermal rotation and exact A4 grid, including calibration", () => {
   assert.deepEqual(labelPosition(4, sheet, grid), { left: 57.5, top: 36 });
   assert.throws(() => labelGrid({ ...sheet, columns: 5 }), /does not fit/);
   assert.equal([...sheetLabels([{ label: { quantity: 3 } }, { label: { quantity: 2 } }], 2)].length, 10);
+});
+
+test("lays out 38 × 25 mm labels in two lanes on an 80 mm thermal roll", () => {
+  const twoAcross = { ...settings, width: 38, height: 25, thermal_columns: 2, gap_x: 2, gap_y: 2 };
+  const grid = labelGrid(twoAcross);
+  assert.deepEqual([grid.pageWidth, grid.pageHeight, grid.columns, grid.perPage, grid.rotate], [80, 27, 2, 2, false]);
+  assert.deepEqual(labelPosition(0, twoAcross, grid), { left: 1, top: 0 });
+  assert.deepEqual(labelPosition(1, twoAcross, grid), { left: 41, top: 0 });
+  assert.deepEqual(labelPosition(2, twoAcross, grid), { left: 1, top: 27 });
+  assert.equal(labelGrid({ ...twoAcross, orientation: "landscape" }).rotate, false);
 });
 
 test("keeps long names and mixed prices within label edges and rejects unreadable widths", () => {

@@ -13,9 +13,14 @@ function openDatabase() {
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(storeName)) request.result.createObjectStore(storeName);
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => { database.close(); databasePromise = null; };
+      database.onclose = () => { databasePromise = null; };
+      resolve(database);
+    };
     request.onerror = () => reject(request.error || new Error("Could not open offline QZ signing storage"));
-  });
+  }).catch((error) => { databasePromise = null; throw error; });
   return databasePromise;
 }
 
@@ -84,6 +89,7 @@ export async function saveOfflineQzSigner(certificatePem, privateKeyPem) {
   const matches = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, signature, probe);
   if (!matches) throw new Error("That private key does not belong to the selected QZ certificate");
   await storeRequest("readwrite", (store) => store.put({ certificate, privateKey, savedAt: Date.now() }, signerKey));
+  await globalThis.navigator?.storage?.persist?.().catch(() => false);
   return { certificate, savedAt: Date.now() };
 }
 

@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from .production_models import *
@@ -183,4 +183,6 @@ def report(site, day, location=None):
             .exclude(category__in=("valuation", "serving", "production_input", "production_receipt"))
             .values("transaction_id", "transaction__source", "transaction__reason", "category", "quantity", "value", "balance_id"))),
         "dispositions": serial(list(KitchenTransaction.objects.filter(site=site, kind="disposition", business_date=day).values("id", "source", "reason", "result"))),
-        "counts": serial(list(KitchenCount.objects.filter(site=site).values("id", "location_id", "mode", "scope", "cutoff", "expected", "physical", "adjustment_id")))}
+        "counts": serial(list(KitchenCount.objects.filter(site=site).values(
+            "id", "location_id", "mode", "scope", "cutoff", "expected", "physical", "adjustment_id",
+            posted_at=F("adjustment__created_at"), reason=F("adjustment__reason"))))}

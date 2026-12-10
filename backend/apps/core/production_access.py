@@ -5,6 +5,7 @@ from .models import Branch
 
 ADMIN = {"owner", "restaurant_admin"}
 CAPABILITIES = {
+    "branch_transfer": "inventory.branch_transfer",
     "product": "inventory.products",
     "product_import": "inventory.products",
     "product_status": "inventory.products",
@@ -21,10 +22,10 @@ CAPABILITIES = {
     "policy": "production.cutover", "quarantine": "production.adjust", "close_period": "production.adjust",
 }
 DEFAULTS = {
-    "branch_manager": {"inventory.products", "inventory.stock_count", "production.recipes", "production.post", "production.serve", "production.adjust", "production.purchase"},
+    "branch_manager": {"inventory.products", "inventory.stock_count", "inventory.branch_transfer", "production.recipes", "production.post", "production.serve", "production.adjust", "production.purchase"},
     "manager": {"production.post", "production.serve"},
     "chef": {"production.post", "production.serve"}, "kitchen_staff": {"production.post", "production.serve"},
-    "cashier": {"production.serve"}, "waiter": {"production.serve"}, "inventory_manager": {"inventory.products", "inventory.stock_count", "production.post"},
+    "cashier": {"production.serve"}, "waiter": {"production.serve"}, "inventory_manager": {"inventory.products", "inventory.stock_count", "inventory.branch_transfer", "production.post"},
     "purchase_manager": {"production.purchase"},
 }
 
@@ -56,12 +57,13 @@ def require_access(user, store_id, branch=None, action=None):
              and str(role.get("storeId")) in (str(store_id), "GLOBAL")]
     role = next((r for r in roles if str(r.get("storeId")) == str(store_id)), next(iter(roles), None))
     if role is not None:
-        if action == "repack":
+        if action in ("repack", "branch_transfer"):
+            option = "repacking" if action == "repack" else "branch-transfer"
             grants = role.get("permissions", [])
             if (role.get("status") != "Inactive" and "inventory" in role.get("modules", []) and
-                    (not any(str(p).startswith("access:") for p in grants) or "access:inventory:repacking" in grants)):
+                    (not any(str(p).startswith("access:") for p in grants) or f"access:inventory:{option}" in grants)):
                 return
-            raise PermissionDenied("Bulk Repacking access is required.")
+            raise PermissionDenied("Bulk Repacking access is required." if action == "repack" else "Branch Transfer access is required.")
         if action in ("product", "product_import", "product_status") or str(action).startswith("inventory_"):
             grants = role.get("permissions", [])
             option = "access:inventory:create" if action in ("product", "product_import", "product_status") else "access:inventory:stock-count"

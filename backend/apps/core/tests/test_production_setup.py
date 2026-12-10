@@ -1,3 +1,5 @@
+import uuid
+
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -17,6 +19,60 @@ class DirectoryKitchenSetupTests(TestCase):
         SharedAppState.objects.create(state_key="vestora-stores", state_value=self.stores)
         SharedAppState.objects.create(state_key="vestora-sales-ledger", state_value=[{"id": "BILL-1", "storeId": "TEST", "total": 100}])
 
+    def save_directory(self, value):
+        version = SharedAppState.objects.get(state_key="vestora-stores").updated_at.isoformat()
+        return self.client.put("/api/cloud/state/", {"key": "vestora-stores", "value": value,
+            "expectedUpdatedAt": version, "mutationId": str(uuid.uuid4())}, format="json")
+
+    def test_directory_save_activates_each_new_operating_branch_before_first_visit(self):
+        branches = [{**self.stores[1], "id": key, "branchCode": key} for key in ("NEW", "NEXT")]
+        directory = [*self.stores, *branches]
+        saved = self.save_directory(directory)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        for row in branches:
+            site = ProductionSite.objects.get(store_id=row["id"])
+            self.assertTrue(site.enabled)
+            self.assertIsNotNone(site.cutover_at)
+            self.assertCountEqual(KitchenLocation.objects.filter(site=site).values_list("name", flat=True), ["Kitchen", "Main store"])
+            self.assertEqual(site.kitchentransaction_set.filter(kind="activate").count(), 1)
+        self.assertFalse(ProductionSite.objects.filter(store_id__in=["PARENT", "TEST"]).exists())
+        self.assertEqual(self.save_directory(directory).status_code, 200)
+        self.assertEqual(ProductionSite.objects.count(), 2)
+        main = KitchenLocation.objects.get(site__store_id="NEW", name="Main store")
+        product = self.client.post("/api/production/NEW/command/", {"command": "product", "key": "rice",
+            "data": {"product": {"id": "rice", "name": "Rice", "unit": "kg"}}}, format="json")
+        self.assertEqual(product.status_code, 200, product.data)
+        count = self.client.post("/api/production/NEW/command/", {"command": "inventory_start_count", "key": "first",
+            "data": {"location": main.pk, "mode": "items"}}, format="json")
+        self.assertEqual(count.status_code, 200, count.data)
+        self.assertEqual(len(count.data["expected"]), 1)
+        self.assertFalse(KitchenMovement.objects.exists())
+
+    def test_inactive_branch_waits_until_opened_and_incomplete_stock_is_preserved(self):
+        row = {**self.stores[1], "id": "LATER", "branchCode": "L", "status": "Inactive"}
+        self.assertEqual(self.save_directory([*self.stores, row]).status_code, 200)
+        self.assertFalse(ProductionSite.objects.filter(store_id="LATER").exists())
+        SharedAppState.objects.create(state_key="vestora-inventory-LATER", state_value=[{"id": "old", "stock": 7}])
+        self.assertEqual(self.save_directory([*self.stores, {**row, "status": "Active"}]).status_code, 200)
+        self.assertFalse(ProductionSite.objects.get(store_id="LATER").enabled)
+        self.assertFalse(KitchenMovement.objects.exists())
+
+    def test_directory_opening_connects_existing_stock_once_with_saved_cost_and_menu(self):
+        sid = "IMPORTED"
+        row = {**self.stores[1], "id": sid, "branchCode": "I"}
+        SharedAppState.objects.create(state_key=f"vestora-inventory-{sid}", state_value=[
+            {"id": "rice", "name": "Rice", "stock": 3, "unit": "kg", "cost": 20},
+            {"id": "flour", "name": "Flour", "stock": 0, "unit": "kg", "cost": 45}])
+        SharedAppState.objects.create(state_key=f"vestora-menu-items-{sid}", state_value=[{"id": "lunch", "name": "Lunch"}])
+        self.assertEqual(self.save_directory([*self.stores, row]).status_code, 200)
+        for _ in range(2):
+            result = self.client.post(f"/api/production/{sid}/setup/", {"branch": "directory"}, format="json")
+            self.assertTrue(result.data["enabled"], result.data)
+        workspace = self.client.get(f"/api/production/{sid}/").data
+        self.assertEqual([(p["stock"], p["cost"]) for p in workspace["inventory"]], [(3, 20), (0, 45)])
+        self.assertEqual([p["name"] for p in workspace["menu"]], ["Lunch"])
+        self.assertEqual(KitchenMovement.objects.filter(transaction__site__store_id=sid, category="opening").count(), 1)
+
     def test_imported_branch_opens_without_an_existing_sql_branch_and_retries_safely(self):
         before = dict(SharedAppState.objects.values_list("state_key", "state_value"))
         options = self.client.get("/api/production/TEST/")
@@ -33,7 +89,8 @@ class DirectoryKitchenSetupTests(TestCase):
         self.assertEqual(KitchenLocation.objects.count(), 2)
         workspace = self.client.get("/api/production/TEST/").data
         self.assertTrue(workspace["configured"])
-        self.assertFalse(workspace["enabled"])
+        self.assertTrue(workspace["enabled"])
+        self.assertIn("BILL-1", ProductionSite.objects.get(store_id="TEST").legacy_snapshot["historic_order_references"])
         self.assertIn("recipe", workspace["capabilities"])
         self.assertIn("draft_batch", workspace["capabilities"])
         self.assertEqual(dict(SharedAppState.objects.values_list("state_key", "state_value")), before)
