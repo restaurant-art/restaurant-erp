@@ -126,6 +126,24 @@ class VestyTests(TestCase):
             response = self.post()
             self.assertEqual(len(response.json()["reports"]), 2)
 
+    def test_all_report_names_unique_and_requested_dates_preserved(self):
+        reports = catalog({"reports", "inventory", "finance", "production"})
+        self.assertEqual(len({r["name"] for r in reports}), 74)
+        call = {"type": "function_call", "name": "find_reports", "call_id": "dates", "arguments": '{"search":"Trial Balance","from_date":"2026-12-01","to_date":"2026-12-10"}'}
+        final = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "Loading report figures."}]}]}
+        with patch("apps.core.vesty.model_response", side_effect=[{"output": [call]}, final]):
+            result = self.post().json()
+            self.assertEqual(result["reports"][0]["period"], {"from": "2026-12-01", "to": "2026-12-10"})
+
+    @override_settings(GROQ_API_KEY="", OPENAI_API_KEY="")
+    def test_all_reports_list_does_not_need_provider_and_is_tenant_scoped(self):
+        response = self.client.get("/api/vesty/A/reports/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["reports"]), 74)
+        outsider = get_user_model().objects.create_user(username="report-outsider", user_type="cashier")
+        self.client.force_authenticate(outsider)
+        self.assertEqual(self.client.get("/api/vesty/A/reports/").status_code, 403)
+
     def test_provider_failure_not_exposed(self):
         with patch("apps.core.vesty.model_response", side_effect=URLError("private-provider-details")):
             response = self.post()

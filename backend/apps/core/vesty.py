@@ -86,6 +86,16 @@ def catalog(modules):
     return [r for r in reports if r["permission"] in modules]
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def report_directory(request, store_id):
+    require_access(request.user, store_id)
+    site = ProductionSite.objects.select_related("branch").filter(store_id=store_id).first()
+    if site:
+        require_access(request.user, store_id, site.branch)
+    return Response({"reports": catalog(modules_for(request.user, store_id))})
+
+
 def records(store_id, name):
     prefix, _, shared = DATASETS[name]
     value = _state_value(f"vestora-{prefix}" if shared else f"vestora-{prefix}-{store_id}", [])
@@ -251,8 +261,10 @@ TOOLS = [{"type": "function", "name": "read_business_records", "description": "R
               "to_date": {"type": "string"}, "offset": {"type": "integer"}},
               "required": ["dataset", "search", "from_date", "to_date", "offset"], "additionalProperties": False}}]
 TOOLS.append({"type": "function", "name": "find_reports", "description": "Find reports in the permitted directory and show buttons to open them. Empty search lists all reports.",
-              "strict": True, "parameters": {"type": "object", "properties": {"search": {"type": "string"}},
-              "required": ["search"], "additionalProperties": False}})
+              "strict": True, "parameters": {"type": "object", "properties": {"search": {"type": "string"},
+              "from_date": {"type": "string", "description": "Requested YYYY-MM-DD start or empty"},
+              "to_date": {"type": "string", "description": "Requested YYYY-MM-DD end or empty"}},
+              "required": ["search", "from_date", "to_date"], "additionalProperties": False}})
 
 
 def provider_config():
@@ -323,6 +335,7 @@ def chat(request, store_id):
         "General answers do not need business tools. You have no web browsing; do not claim current internet facts. "
         "Write plain text with short paragraphs or simple bullets; this chat does not render Markdown tables or links. "
         "Never invent report URLs. find_reports creates real buttons in the chat; tell the user to click the named button. "
+        "For a named report request, call find_reports with its name and requested dates. The application loads exact report figures into chat after your answer. Say you are loading the figures, not merely directing the user elsewhere. Never claim figures you have not retrieved. "
         "Preserve recorded stock units exactly. A product name containing kg does not convert a PCS stock unit into kg. "
         f"Current business time: {timezone.now().astimezone(ZoneInfo('Asia/Kolkata')).isoformat()}. Business timezone: Asia/Kolkata. Branch ID: {store_id}. "
         "Use find_reports to look up available reports and provide open buttons; do not guess report names."
@@ -352,8 +365,16 @@ def chat(request, store_id):
                     if call["name"] == "find_reports":
                         search = str(args.get("search", "")).casefold()[:100]
                         matches = [r for r in reports if search in (r["name"] + " " + r["description"]).casefold()]
-                        links = matches
-                        data = {"reports": matches}
+                        start, end = args.get("from_date") or "", args.get("to_date") or ""
+                        for value in (start, end):
+                            if value:
+                                date.fromisoformat(value)
+                        if start and end and start > end:
+                            raise ValueError("Invalid report date range")
+                        period = {"from": start, "to": end} if start or end else None
+                        links = [{**r, **({"period": period} if period else {})} for r in matches]
+                        # Buttons carry descriptions/permissions locally, not in model context.
+                        data = {"reports": [{"name": r["name"], "period": period} for r in matches], "figures": "The UI loads actual report calculations when one report is selected."}
                     else:
                         data = read_data(store_id, modules, args)
                     if data.get("dataset"):

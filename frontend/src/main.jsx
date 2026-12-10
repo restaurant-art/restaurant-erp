@@ -1,3 +1,4 @@
+import { ledgerReportDatePreset } from "./lib/ledger-report.js";
 import { calculateAttendanceStatus, isLateAttendance, summarizeAttendance, calculateAttendancePayroll } from "./lib/attendance-status.js";
 import { creditFilterFields, creditSortGroups, creditFilterValue, filterCreditCustomers } from "./lib/crm-credit-filters.js";
 import { buildProductionMenuCatalog } from "./lib/pos-catalog.js";
@@ -3077,7 +3078,7 @@ function AuthenticatedApp() {
     settings: <SettingsView salesLedger={scopedSalesLedger} notify={notify} billTemplate={billTemplate} setBillTemplate={setBillTemplate} kotPrinter={kotPrinter} setKotPrinter={setKotPrinter} billingPrinter={billingPrinter} setBillingPrinter={setBillingPrinter} canManage={canManage} canManageAll={canManageAll} activeStore={activeStore} setStores={setStores} menuItems={productItems} themeConfig={{ ...themeConfig, mode: dark ? "Dark" : "Light" }} setThemeConfig={setThemeConfig} setDark={setDark} displayScale={displayScale} setDisplayScale={(value) => setThemeConfig((current) => ({ ...current, displayScale: value }))} canManageMeta={canManageMeta} selectedSetting={selectedSetting} setSelectedSetting={setSelectedSetting} />,
   }[activeModule];
   const vesty = <VestyAssistant key={`${currentUser.id}-${activeStore.id}`} store={activeStore}
-    onOpenReport={(report) => report.module === "finance" ? openFinanceReport(report.name) : report.module === "production" ? openProductionReport(report.name) : openReportView(report.name)} />;
+    onOpenReport={(report) => report.module === "finance" ? openFinanceReport(report.name, report.period) : report.module === "production" ? openProductionReport(report.name) : openReportView(report.name)} />;
 
   if (activeModule === "pos" || activeModule === "supermarket-pos") {
     return (
@@ -15767,6 +15768,8 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
   const [range, setRange] = useState(initialRange || (activeView === "Open counter shifts" ? "All" : "Today"));
   const [reportSearch, setReportSearch] = useState("");
   const [reportDate, setReportDate] = useState("");
+  const [vestyPeriod, setVestyPeriod] = useState(null);
+  const matchesReportPeriod = value => vestyPeriod ? (!vestyPeriod.from || localDateKey(value) >= vestyPeriod.from) && (!vestyPeriod.to || localDateKey(value) <= vestyPeriod.to) : reportDate ? isOnReportDate(value, reportDate) : isInReportRange(value, range);
   const [reportFilter, setReportFilter] = useState("All");
   const [reportCategory, setReportCategory] = useState("");
   const [closingShift, setClosingShift] = useState(null);
@@ -15822,7 +15825,7 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     const isDaily = selectedReport === "Daily sales";
     if (isDaily && !isCompletedOperationalSale(bill)) return false;
     const posted = isDaily ? bill.completedAt || bill.createdAt : bill.createdAt;
-    return reportDate ? isOnReportDate(posted, reportDate) : isInReportRange(posted, range);
+    return matchesReportPeriod(posted);
   });
   const todayLedger = salesLedger.filter((bill) => isTodayDate(bill.createdAt));
   const ledgerSales = rangeLedger.reduce((sum, bill) => sum + Number(bill.total || 0), 0);
@@ -15941,8 +15944,8 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     row.category,
   ]);
   const latestRows = rangeLedger.slice(0, 10).map((bill) => [bill.id, reportDateLabel(localDateKey(bill.createdAt)), bill.orderType, bill.payment, formatMoney(bill.total || 0)]);
-  const rangeVoids = voidLedger.filter((entry) => reportDate ? isOnReportDate(entry.createdAt, reportDate) : isInReportRange(entry.createdAt, range));
-  const rangeRefunds = refundLedger.filter((entry) => reportDate ? isOnReportDate(entry.createdAt, reportDate) : isInReportRange(entry.createdAt, range));
+  const rangeVoids = voidLedger.filter((entry) => matchesReportPeriod(entry.createdAt));
+  const rangeRefunds = refundLedger.filter((entry) => matchesReportPeriod(entry.createdAt));
   const categoryMoneyColumns = [3, 4, 5, 6, 7];
   const categoryRows = selectedReport === "Category-wise sales" ? categorySalesRows(rangeLedger, rangeRefunds, salesLedger, categoryOf)
     .map((row) => [row.category, row.bills.size, row.lines, ...[row.gross, row.discount, row.refunds, row.tax, row.sales]
@@ -15981,7 +15984,7 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     formatMoney(summary.tax - summary.refundTax),
     formatMoney(summary.sales - summary.refunds),
   ]);
-  const comparisonRangeLedger = comparisonSalesLedger.filter((bill) => reportDate ? isOnReportDate(bill.createdAt, reportDate) : isInReportRange(bill.createdAt, range));
+  const comparisonRangeLedger = comparisonSalesLedger.filter((bill) => matchesReportPeriod(bill.createdAt));
   const branchComparisonRows = comparisonStores.map((store) => {
     const branchBills = comparisonRangeLedger.filter((bill) => normalizeStoreId(bill.storeId) === store.id);
     const branchSales = branchBills.reduce((sum, bill) => sum + Number(bill.total || 0), 0);
@@ -16009,11 +16012,11 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
   ]);
   const voidRefundRows = [...refundRows, ...voidRows];
   const openShiftRows = openCounterShifts(reportShifts, storeId)
-    .filter((shift) => reportDate ? isOnReportDate(shift.openedAt, reportDate) : isInReportRange(shift.openedAt, range))
+    .filter((shift) => matchesReportPeriod(shift.openedAt))
     .map((shift) => [shift.id || "Not recorded", shift.cashierName || "Not recorded",
       formatDateTime(shift.openedAt), Number(shift.openingBalance || 0), isPosShiftOvertime(shift) ? "Open · overtime (24h+)" : "Open"]);
   const shiftCloseRows = closedCounterShifts(reportShifts, storeId, lastShiftClose)
-    .filter((shift) => reportDate ? isOnReportDate(shift.closedAt, reportDate) : isInReportRange(shift.closedAt, range))
+    .filter((shift) => matchesReportPeriod(shift.closedAt))
     .map((shift) => {
       const variance = Number(shift.variance || 0);
       return [formatDateTime(shift.closedAt),
@@ -16117,7 +16120,13 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     selectedReport={selectedReport} reports={availableReports} onSelectReport={selectReport}
     onBack={onBackToDashboard || (() => selectReport("Sales reports", false))} backLabel={onBackToDashboard ? "Back to operational reports" : "Back to sales reports"}
     summaryColumns={selectedReport === "Daily sales" ? ["Total", "GST", "Discount"] : undefined}
-    range={range} onRangeChange={setRange} reportDate={reportDate} onDateChange={setReportDate}
+    fromDate={vestyPeriod?.from || ""} toDate={vestyPeriod?.to || ""}
+    onVestyPeriodChange={setVestyPeriod}
+    onFromDateChange={vestyPeriod ? value => setVestyPeriod(current => ({ from: value, to: current?.to || "" })) : undefined}
+    onToDateChange={vestyPeriod ? value => setVestyPeriod(current => ({ from: current?.from || "", to: value })) : undefined}
+    onDatePreset={preset => setVestyPeriod(preset === "All time" ? { from: "", to: "" } : ledgerReportDatePreset(preset))}
+    dateRangeValid={!vestyPeriod?.from || !vestyPeriod?.to || vestyPeriod.from <= vestyPeriod.to}
+    range={range} onRangeChange={value => { setVestyPeriod(null); setRange(value); }} reportDate={reportDate} onDateChange={setReportDate}
     search={reportSearch} onSearchChange={setReportSearch} filter={reportFilter} onFilterChange={setReportFilter}
     category={reportCategory} categoryOptions={categoryOptions} onCategoryChange={(value) => { setReportCategory(value); setReportFilter("All"); }}
     defaultHiddenColumns={activeTable.defaultHidden} autoUpdate={selectedReport === "Open counter shifts"}

@@ -33,5 +33,14 @@
 .dark .vesty-panel { color-scheme: dark; }
 .vesty-source { display: block; padding: 6px 3px; color: var(--theme-muted, #62766e); font-size: 10px; }
 .vesty-thinking { color: var(--theme-muted, #62766e); font-size: 12px; }
+.vesty-report-card { margin-top: 8px; padding: 10px; border: 1px solid var(--design-border, #dce6e1); border-radius: 10px; background: var(--theme-surface, #fff); }
+.vesty-report-card small { display: block; margin: 6px 0; font-size: 10px; color: var(--theme-muted, #62766e); }
+.vesty-report-table { max-height: 320px; overflow: auto; }
+.vesty-report-table table { border-collapse: collapse; width: 100%; font-size: 11px; }
+.vesty-report-table th, .vesty-report-table td { padding: 7px; border-bottom: 1px solid var(--design-border, #dce6e1); text-align: left; white-space: nowrap; }
+.vesty-report-table th, .vesty-report-table tfoot { background: var(--theme-bg, #f5f8f6); font-weight: 700; }
+.vesty-report-card button { margin-top: 8px; padding: 7px 10px; border: 0; border-radius: 7px; background: var(--theme-primary, #17604b); color: white; cursor: pointer; }
+.vesty-context button { margin-left: auto; border: 1px solid var(--design-border, #dce6e1); border-radius: 8px; padding: 5px 8px; color: var(--theme-primary, #17604b); background: var(--theme-surface, #fff); font-size: 10px; cursor: pointer; }
+.vesty-suggestions { max-height: 260px; overflow-y: auto; }
 @media (max-width: 760px) { .vesty-launcher { bottom: 14px; min-height: 46px; padding-left: 8px; } .vesty-panel, .vesty-shell.expanded .vesty-panel { width: 100vw; height: 100dvh; border-left: 0; border-radius: 0; } .vesty-head { padding: 13px; } .vesty-head-actions button:nth-child(2) { display: none; } .vesty-messages { padding: 14px 12px; } }
 @media print { .vesty-shell { display: none !important; } }

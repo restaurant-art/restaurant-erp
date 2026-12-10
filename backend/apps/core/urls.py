@@ -39,6 +39,7 @@ router.register("report-exports", views.ReportExportViewSet)
 
 urlpatterns = [
     path("vesty/<str:store_id>/chat/", vesty.chat),
+    path("vesty/<str:store_id>/reports/", vesty.report_directory),
     path("cloud/pine-labs/<str:store_id>/connection/", pine_cloud.connection),
     path("cloud/pine-labs/<str:store_id>/payment/<str:action>/", pine_cloud.payment),
     path("cloud/pine-labs/<str:store_id>/print/", pine_cloud.print_job),

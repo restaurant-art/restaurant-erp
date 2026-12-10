@@ -1,3 +1,4 @@
+import { useVestyReportSnapshot } from "./vesty-report-snapshot.js";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Download, FileBarChart, LogIn, LogOut, Printer, RefreshCw, Search, Truck } from "lucide-react";
@@ -33,6 +34,9 @@ export function GateReportWorkspace({ storeId, store, onBack, notify = () => {} 
   const [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState("");
   const [exporting, setExporting] = useState(""), [printing, setPrinting] = useState(null);
   const operation = useRef(null), opener = useRef(null);
+  useVestyReportSnapshot({ name: "Gate in / out", columns: GATE_REPORT_COLUMNS, rows: data ? gateReportRows(data.results, data.timezone) : [],
+    totalRows: data?.count || 0, loading, error, period: data ? data.filters.from_date + " to " + data.filters.to_date + " (loaded page)" : "",
+    applyRequest: request => { if (request.period && data && (data.filters.from_date !== request.period.from || data.filters.to_date !== request.period.to)) { const next = { ...filters, from_date: request.period.from, to_date: request.period.to }; setFilters(next); setRequest(current => ({ filters: next, page: 1, revision: current.revision + 1 })); return true; } return false; } });
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setError("");

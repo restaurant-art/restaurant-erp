@@ -1,5 +1,6 @@
+import { useVestyReportSnapshot } from "./vesty-report-snapshot.js";
 import { unitLabel, distinctUnitOptions } from "./unit-display.js";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ClipboardList, FileDown, FileUp, ListChecks, Plus, Save, Trash2 } from "lucide-react";
 import { loadKitchen, setupKitchen, kitchenCommand, loadKitchenReport, loadBatchProfit, reliableKitchenCommand, pendingKitchenCommand, resumeKitchenCommand } from "./production-api.js";
 import { KitchenStart } from "./kitchen-start.jsx";
@@ -1336,7 +1337,7 @@ function BatchProfitReport({ storeId, reportRefresh, initialDay }) {
     return () => { active = false; };
   }, [storeId, day, reportRefresh]);
   const selected = batches?.find((batch) => batch.id === selectedId) ?? batches?.[0];
-  return <>
+  return <VestyProductionReport.Provider value={{ name: "Batch profitability", setDay }}>
     <Card title="Batch profitability" subtitle="Review sales to date for the batches made on the selected production date. Net sales exclude GST and reflect recorded discounts and refunds.">
       <div className="kp-toolbar">
         <Field label="Production date"><input type="date" value={day} onChange={(event) => setDay(event.target.value)} /></Field>
@@ -1378,7 +1379,7 @@ function BatchProfitReport({ storeId, reportRefresh, initialDay }) {
           reportMoney(serving.gross_profit), reportMargin(serving.margin_pct)])} />
       {selected.servings.length > 0 && <p className="kp-help">When a serving uses stock from several batches, its sales value is shared in proportion to each batch’s posted cost.</p>}
     </Card>}
-  </>;
+  </VestyProductionReport.Provider>;
 }
 
 function downloadKitchenCsv(name, day, { columns, rows }) {
@@ -1391,7 +1392,11 @@ function downloadKitchenCsv(name, day, { columns, rows }) {
   URL.revokeObjectURL(url);
 }
 
+const VestyProductionReport = createContext(null);
 function ReportTable({ columns, rows, day, exportName, tableKey = exportName, empty, hasActions = false }) {
+  const context = useContext(VestyProductionReport);
+  useVestyReportSnapshot({ name: context?.name || (String(exportName).includes("batch") ? "Batch profitability" : undefined), section: tableKey, columns, rows: hasActions ? rows.map(row => row.slice(0, columns.length)) : rows, period: (day || "Current production report") + " (this report uses one business date)",
+    applyRequest: request => { const requestedDay = request.period?.to || request.period?.from; if (context?.setDay && requestedDay && requestedDay !== day) { context.setDay(requestedDay); return true; } return false; } });
   const selection = useReportColumns(`production:${tableKey}`, columns);
   const table = projectReportTable(columns, rows, selection.indices);
   return <>
@@ -1523,7 +1528,7 @@ function Reports({ name, data, storeId, salesLedger, reportRefresh }) {
     <div className="kp-toolbar"><Field label="Business date"><input type="date" value={day} onChange={(event) => setDay(event.target.value)} /></Field></div>
     {error && <p className="kp-error" role="alert">{error}</p>}
     {day && !result && !error && <p role="status">Loading report…</p>}
-    {content}
+    <VestyProductionReport.Provider value={{ name, setDay }}>{content}</VestyProductionReport.Provider>
   </Card>;
 }
 
