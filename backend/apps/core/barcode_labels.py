@@ -14,7 +14,7 @@ FIELDS = (
 )
 DEFAULT_SETTINGS = {
     "paper": "thermal", "orientation": "portrait", "width": 50, "height": 30,
-    "gap_x": 2, "gap_y": 2, "margin": 0, "columns": 3,
+    "gap_x": 2, "gap_y": 2, "margin": 0, "columns": 3, "thermal_columns": 1,
     "offset_x": 0, "offset_y": 0, "dpi": 203, "font": 7,
     "barcode_height": 8, "barcode_width": 100,
     "visible": {field: field in ("store", "product", "bars", "number", "mrp", "price") for field in FIELDS},
@@ -36,14 +36,26 @@ def bounded(value, title, low, high, integer=False):
 def label_settings(data):
     if not isinstance(data, dict):
         fail("Enter valid label settings.")
+    saved_thermal_columns = data.get("thermal_columns")
     data = {**DEFAULT_SETTINGS, **data}
     paper, orientation = data["paper"], data["orientation"]
     if paper not in ("thermal", "a4") or orientation not in ("portrait", "landscape"):
         fail("Choose thermal or A4 paper and a valid orientation.")
     width = bounded(data["width"], "Label width (mm)", 18, 150)
     height = bounded(data["height"], "Label height (mm)", 12, 100)
+    layout = data.get("layout", "barcode")
+    if layout not in ("barcode", "shelf_edge"):
+        fail("Choose a valid label layout.")
+    if layout == "shelf_edge" and (width < 60 or height < 30):
+        fail("Shelf edge labels need at least 60 × 30 mm.")
+    thermal_columns = bounded(
+        saved_thermal_columns if saved_thermal_columns is not None else (2 if width == 38 and height == 25 else 1),
+        "Labels across roll", 1, 4, integer=True,
+    )
     result = {
-        "paper": paper, "orientation": orientation, "width": width, "height": height,
+        "layout": layout,
+        "paper": paper, "orientation": "portrait" if paper == "thermal" and thermal_columns > 1 else orientation,
+        "width": width, "height": height, "thermal_columns": thermal_columns,
         "gap_x": bounded(data["gap_x"], "Horizontal gap (mm)", 0, 20),
         "gap_y": bounded(data["gap_y"], "Vertical gap (mm)", 0, 20),
         "margin": bounded(data["margin"], "Margin (mm)", 0, 25),
@@ -61,6 +73,7 @@ def label_settings(data):
     result["visible"] = {field: visible.get(field, False) for field in FIELDS}
     if not any(result["visible"].values()):
         fail("Show at least one label field.")
+    result["visible"]["expiry"] = True
     if paper == "a4":
         page_width, page_height = (297, 210) if orientation == "landscape" else (210, 297)
         left, top = result["margin"] + result["offset_x"], result["margin"] + result["offset_y"]
@@ -147,7 +160,7 @@ def first_batches(products):
     return batches
 
 
-def item_label(product, products, owners, batches):
+def item_label(product, products, owners, batches, repack_runs=None):
     parent = products.get(text(product.get("parentProductId")), {})
     master = parent or product
     identity = {**master, **product}
@@ -186,8 +199,11 @@ def item_label(product, products, owners, batches):
         "unit": unit_label, "stock": float(stock or 0),
         "stock_labels": int(stock) if stock is not None and stock > 0 and sale_unit == "piece" and stock == stock.to_integral_value() else None,
         "mrp": master_mrp, "price": primary_price,
-        "batch": text(product.get("batchNumber") or product.get("variantLabel")), "expiry": text(product.get("expiryDate")),
+        "batch": text(product.get("batchNumber") or product.get("variantLabel")),
+        "expiry": repack_runs[0]["expiry"] if repack_runs else text(product.get("expiryDate")),
+        "repack_runs": repack_runs or [],
         "internal_barcode": internal, "codes": entries, "can_generate": False,
+        "repacked": bool(product.get("repackedFromProductId")),
     }
 
 

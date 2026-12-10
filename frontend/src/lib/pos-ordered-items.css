@@ -64,3 +64,24 @@
   .pos-page .bill-panel.erp-bill-summary .bill-paper { flex: 1 1 0; min-height: 0; }
   .pos-page .bill-panel.erp-bill-summary .bill-actions { flex: 0 0 auto; }
 }
+
+/* Compact ERP checkout; reserve the main workspace for ordered products. */
+@media screen {
+  .pos-page .erp-pos-screen .bill-panel.erp-bill-summary { align-self: start; height: auto; min-height: 0; max-height: 100%; padding: 0 14px 12px; }
+  .pos-page .erp-pos-screen .erp-bill-summary .bill-paper { flex: 0 1 auto; min-height: 0; padding-top: 8px; }
+  .pos-page .erp-pos-screen .erp-bill-summary .bill-panel-top { display: flex; align-items: center; min-height: 48px; padding: 9px 0; gap: 8px; }
+  .pos-page .erp-pos-screen .erp-bill-summary .bill-panel-top .panel-head { flex: 1; }
+  .pos-page .erp-pos-screen .erp-bill-summary .bill-panel-top .panel-head h2 { font-size: 15px; }
+  .pos-page .erp-pos-screen .erp-bill-summary .totals { margin-top: 6px; padding-block: 6px; gap: 7px; font-size: 12px; }
+  .pos-page .erp-pos-screen .erp-bill-summary .bill-actions { gap: 6px; padding-block: 7px; }
+  .pos-page .erp-pos-screen .erp-bill-summary .bill-pay-footer { padding: 8px; }
+  .pos-page .erp-pos-screen .erp-order-workspace .toolbar { margin-bottom: 8px; }
+  .pos-page .erp-pos-screen .pos-food-stock-alert { margin-block: 0 8px; padding: 8px 12px; }
+  .pos-page .erp-pos-screen .erp-ordered-head { padding: 11px 14px; }
+  .pos-page .erp-pos-screen .erp-ordered-table tbody td { padding-block: 9px; }
+  .pos-page .erp-pos-screen .erp-ordered-footer { padding: 7px 14px; }
+}
+@media screen and (min-width: 1181px) {
+  .pos-page .pos-screen.erp-pos-screen { grid-template-columns: minmax(0, 1fr) clamp(350px, 27vw, 390px); gap: 12px; padding: 12px; }
+  .pos-page .erp-pos-screen .pos-catalog.erp-order-workspace { height: 100%; }
+}

@@ -25,6 +25,7 @@ from .internal_barcodes import (
 from .global_product_codes import assign_global_product_skus
 from .void_security import bill_void_target, saved_bill_changes, require_void_approvals, mark_void_approvals
 from .draft_void_security import saved_draft_changes
+from .user_names import NAME_TAKEN, introduces_duplicate_names, name_taken
 
 
 User = get_user_model()
@@ -499,6 +500,9 @@ def cloud_state(request):
                 operation.delete()
                 return _json_error("Cannot change an account assigned to another store", 403)
             value = value + [item for item in old if not _can_store(access, item.get("id") if key == "vestora-stores" else item.get("storeId", ""))]
+        if key == "vestora-users" and introduces_duplicate_names(previous_value, value):
+            operation.delete()
+            return _json_error(NAME_TAKEN, 409)
         if key in ("vestora-table-orders", "vestora-sales-ledger"):
             approvals.extend(require_void_approvals(request, saved_bill_changes(
                 previous_value, value, public_mirrors=key == "vestora-table-orders")))
@@ -521,6 +525,12 @@ def cloud_state(request):
             # overwrite the winner or leave a false successful replay entry.
             operation.delete()
             return _json_error("Data changed on another device; retry with the latest version", 409)
+        if key == inventory_key:
+            from .product_history import record_product_changes
+            record_product_changes(store_id, previous_value, value, request.user)
+        if key == "vestora-stores" and access["platform_admin"]:
+            from .production_setup import provision_new_branches
+            provision_new_branches(request.user, previous_value, value)
         for approval in approvals:
             approval.grant_used_at = timezone.now()
             approval.save(update_fields=("grant_used_at",))
@@ -555,6 +565,7 @@ def cashier_login(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def staff_account(request):
     access = _access(request)
     if not (access["platform_admin"] or request.user.user_type in ("owner", "restaurant_admin")):
@@ -584,28 +595,38 @@ def staff_account(request):
         SharedAppState.objects.update_or_create(state_key="vestora-users", defaults={"state_value": staff, "updated_at": timezone.now()})
         return Response({"deleted": True})
 
-    name = str(request.data.get("name", "")).strip()
+    name = " ".join(str(request.data.get("name") or "").split())
     role_label = str(request.data.get("role", "Cashier"))
     pos_assignment = str(request.data.get("posAssignment", "")).strip().lower()
     if role_label == "Cashier" and pos_assignment not in ("restaurant", "erp"):
         return _json_error("Select Restaurant POS or ERP POS for this cashier")
     password = str(request.data.get("password", ""))
-    if not name or role_label == "Super Admin":
+    if not name or len(name) > 150 or "@" in name or role_label == "Super Admin":
         return _json_error("Valid staff name and store role required")
     if (not account or password) and len(password) < 8:
         return _json_error("Use a password of at least 8 characters")
     if account and (account.is_superuser or account.user_type == "super_admin"):
         return _json_error("Super Admin accounts cannot be reassigned", 403)
+    directory, _ = SharedAppState.objects.select_for_update().get_or_create(state_key="vestora-users", defaults={"state_value": []})
+    if (not account or User.normalized_name(name) != User.normalized_name(account.get_full_name())) and name_taken(name, account, email, directory.state_value):
+        return _json_error(NAME_TAKEN, 409)
     account = account or User(username=email, email=email)
     account.email = email
     account.username = email
     account.first_name = name
+    account.last_name = ""
     account.user_type = ROLE_TYPES.get(role_label, "cashier")
     account.mobile = str(request.data.get("mobile", ""))[:30]
     account.is_active = str(request.data.get("status", "Active")).lower() == "active"
     if password:
         account.set_password(password)
-    account.save()
+    try:
+        with transaction.atomic():
+            account.save()
+    except IntegrityError:
+        if User.objects.exclude(pk=account.pk).filter(name_key=User.normalized_name(name)).exists():
+            return _json_error(NAME_TAKEN, 409)
+        raise
     record = _strip_secrets({
         "id": request.data.get("id") or str(uuid.uuid4()), "name": name, "email": email,
         "storeId": store_id, "role": role_label, "status": request.data.get("status", "Active"),
@@ -614,7 +635,7 @@ def staff_account(request):
         "authUserId": str(account.pk), "mobile": request.data.get("mobile", ""),
         "salary": request.data.get("salary", 0),
     })
-    staff = list(access["staff"])
+    staff = list(directory.state_value)
     index = next((i for i, entry in enumerate(staff) if str(entry.get("id")) == str(record["id"]) or str(entry.get("email", "")).lower() == email), None)
     if index is None:
         staff.append(record)

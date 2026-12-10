@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildFinanceReport, financeReportNames, summarizeFinanceReport } from "./finance-reports.js";
 
 test("finance reports catalog includes all core reports without duplicates", () => {
-  assert.equal(financeReportNames.length, 33);
+  assert.equal(financeReportNames.length, 37);
   assert.equal(new Set(financeReportNames).size, financeReportNames.length);
   for (const name of ["Trial Balance", "Balance Sheet", "Profit & Loss", "Ledger Report", "Cash Flow Statement", "GST Sales Register", "Cash Sales & Refunds", "Wholesale Sales & Returns", "Vendor Statement", "Stock Ledger"]) assert.ok(financeReportNames.includes(name));
 });
@@ -94,4 +94,25 @@ test("GST purchase register groups purchase lines into invoice totals", () => {
   assert.equal(report.records.length, 1);
   assert.equal(report.records[0].cells[1], "Vendor One");
   assert.match(report.records[0].cells[5], /354/);
+});
+
+test("customer reports include split credit, dated repayments and cumulative balances", () => {
+  const data = { salesLedger: [
+    { id: "s1", createdAt: "2026-12-01", customerName: "Asha", customerMobile: "9876543210", payment: "Split", splitPayments: [{ method: "Cash", amount: 60 }, { method: "Credit", amount: 40 }], total: 100 },
+    { id: "void", status: "void", createdAt: "2026-12-02", customerName: "Asha", customerMobile: "9876543210", payment: "Credit", total: 500 }
+  ], customerAccounts: { settlements: [
+    { id: "p1", name: "Asha", mobile: "9876543210", date: "2026-12-05", method: "Cash", amount: 15 },
+    { id: "future", name: "Asha", mobile: "9876543210", date: "2026-12-20", method: "Cash", amount: 25 }
+  ], walletEntries: [{ id: "w1", name: "Asha", mobile: "9876543210", date: "2026-12-05", direction: "credit", amount: 20, source: "Deposit" }] } };
+  const sales = buildFinanceReport("Customer Credit Sales", data, { to: "2026-12-10" });
+  assert.equal(sales.records.length, 1);
+  assert.equal(sales.records[0].rawValues[7], 40);
+  const period = { from: "2026-12-05", to: "2026-12-10" };
+  const settlements = buildFinanceReport("Customer Credit Settlements", data, period);
+  assert.equal(settlements.records.length, 1);
+  assert.equal(settlements.records[0].rawValues[6], 15);
+  const balance = buildFinanceReport("Customer Outstanding Balances", data, period);
+  assert.equal(balance.records[0].rawValues[5], 25);
+  const wallet = buildFinanceReport("Customer Wallet Transactions", data, period);
+  assert.deepEqual(wallet.records[0].rawValues.slice(6), [20, 0]);
 });

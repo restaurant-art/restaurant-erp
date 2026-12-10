@@ -1,6 +1,6 @@
 import React,{useEffect,useId,useRef,useState} from "react";
 import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,Check,Copy,Download,FlipHorizontal,ImagePlus,LayoutTemplate,Minus,Palette,Plus,Redo2,RotateCcw,Save,SlidersHorizontal,Sparkles,Trash2,Type,Undo2} from "lucide-react";
-import {blankFlyerProduct,blankPoster,creativeSizes,drawPoster,flyerGrid,flyerSizes,imageDefaults,posterSizes,posterTemplates,preparePosterImage,validateFlyerProducts,validatePosterRates} from "./poster-renderer.js";
+import {applyPosterTemplate,blankFlyerProduct,blankPoster,creativeSizes,drawPoster,flyerGrid,flyerSizes,imageDefaults,posterSizes,posterTemplates,preparePosterImage,validateFlyerProducts,validatePosterRates} from "./poster-renderer.js";
 import "./poster-design.css";
 
 function Range({label,value,min,max,suffix="",onChange}) {
@@ -27,6 +27,23 @@ function Upload({label,image,onChange,onRemove,compact=false}) {
     <label>{image?<img src={image} alt="Uploaded artwork"/>:<ImagePlus size={23}/>}<span><strong>{image?"Change ":"Add "}{label}</strong><small>PNG, JPG or WebP · up to 5 MB</small></span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label={`Upload ${label}`} onChange={onChange}/></label>
     {image&&<button type="button" aria-label={`Remove ${label}`} onClick={onRemove}><Trash2 size={14}/></button>}
   </div>;
+}
+function TemplatePreview({template,kind}) {
+  const ref=useRef(null);
+  useEffect(()=>{
+    let cancelled=false;
+    const design=applyPosterTemplate(blankPoster("YOUR STORE",kind),template.id);
+    design.headline=template.name;design.subtitle=template.tag;
+    design.badge=kind==="flyer"?"IN STORE":"FEATURED";design.offer="DISCOVER MORE";
+    const canvas=document.createElement("canvas");
+    drawPoster(canvas,design).then(()=>{
+      if(cancelled||!ref.current)return;
+      ref.current.width=216;ref.current.height=Math.round(216*canvas.height/canvas.width);
+      ref.current.getContext("2d").drawImage(canvas,0,0,ref.current.width,ref.current.height);
+    }).catch(()=>{});
+    return()=>{cancelled=true;};
+  },[template,kind]);
+  return <canvas ref={ref} aria-hidden="true"/>;
 }
 function CreativeDesign({storeId,brand,canManage,notify,kind="poster"}) {
   const isFlyer=kind==="flyer",label=isFlyer?"flyer":"poster",title=isFlyer?"Flyer Design":"Poster Design",sizes=isFlyer?flyerSizes:posterSizes;
@@ -92,11 +109,11 @@ function CreativeDesign({storeId,brand,canManage,notify,kind="poster"}) {
       <header className="creative-editor-heading"><div><SlidersHorizontal size={16}/><strong>Design tools</strong></div><small>Every detail, your way</small></header>
       <div className="creative-tabs" role="tablist" aria-label="Design tools">{tabs.map(([id,Icon,name])=><button id={`${kind}-tab-${id}`} type="button" role="tab" aria-selected={tab===id} aria-controls={`${kind}-tools-panel`} key={id} onClick={()=>setTab(id)}><Icon size={16}/>{name}</button>)}</div>
       <fieldset className="creative-panel" id={`${kind}-tools-panel`} role="tabpanel" aria-labelledby={`${kind}-tab-${tab}`} disabled={!canManage||busy} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))history.current.group=null;}}>
-        {tab==="style"&&<><div className="creative-section-title"><span>01</span><div><h3>Start with a mood</h3><p>Six curated palettes. Endless possibilities.</p></div></div>
-          <div className="poster-template-options">{posterTemplates.map(t=><button type="button" key={t.id} aria-pressed={draft.template===t.id} onClick={()=>commit(d=>({...d,template:t.id,accent:t.accent,background:t.background,foreground:t.foreground,secondary:t.secondary}))}><div className="creative-template-swatch" style={{background:`linear-gradient(135deg,${t.background},${t.secondary})`,color:t.foreground}}><span>Aa</span><i style={{background:t.accent}}/>{draft.template===t.id&&<Check size={14}/>}</div><strong>{t.name}</strong><small>{t.tag}</small></button>)}</div>
+        {tab==="style"&&<><div className="creative-section-title"><span>01</span><div><h3>Choose your template</h3><p>12 coordinated styles for food, retail and celebrations. Your text, photos and prices stay unchanged.</p></div></div>
+          <div className="poster-template-options">{posterTemplates.map(t=><button type="button" key={t.id} aria-label={"Use "+t.name+" template"} aria-pressed={draft.template===t.id} onClick={()=>commit(d=>applyPosterTemplate(d,t.id))}><div className="creative-template-preview" style={{background:t.background}}><TemplatePreview template={t} kind={kind}/>{draft.template===t.id&&<span className="creative-template-selected"><Check size={12}/> Selected</span>}</div><strong>{t.name}</strong><small>{t.tag}</small><div className="creative-template-colors" aria-hidden="true">{[t.background,t.foreground,t.accent].map((c,i)=><i key={i} style={{background:c}}/>)}</div></button>)}</div>
           <div className="creative-section-title"><span>02</span><div><h3>Your signature colors</h3><p>Fine-tune the palette to match your brand.</p></div></div>
           <div className="creative-colors">{[["background","Background"],["foreground","Text"],["accent","Accent"],["secondary","Gradient end"]].map(([key,name])=><label key={key}><input type="color" aria-label={`${name} color`} value={draft[key]} onChange={e=>change(key,e.target.value)}/><span>{name}<small>{draft[key].toUpperCase()}</small></span></label>)}</div>
-          <div className="creative-two"><Select label="Background style" value={draft.backgroundStyle} options={[["solid","Solid color"],["gradient","Soft gradient"]]} onChange={v=>change("backgroundStyle",v)}/><Select label="Decorative pattern" value={draft.pattern} options={[["none","None"],["orbits","Orbit lines"],["dots","Dotted texture"],["stripes","Diagonal lines"]]} onChange={v=>change("pattern",v)}/></div>
+          <div className="creative-two"><Select label="Background style" value={draft.backgroundStyle} options={[["solid","Solid color"],["gradient","Soft gradient"]]} onChange={v=>change("backgroundStyle",v)}/><Select label="Decorative pattern" value={draft.pattern} options={[["none","None"],["orbits","Orbit lines"],["dots","Dotted texture"],["stripes","Diagonal lines"],["frame","Double border"],["blocks","Color blocks"]]} onChange={v=>change("pattern",v)}/></div>
         </>}
         {tab==="content"&&<><div className="creative-section-title"><span>01</span><div><h3>Tell your story</h3><p>Write the words your customers will remember.</p></div></div>
           {[["name","Design name",60],["brand","Business name",50],["headline","Headline",100],["subtitle","Supporting text",100],["badge","Top badge",30],["offer","Call to action",60],["validity","Offer validity / dates",70],["footer","Footer / contact details",100]].map(([key,name,max])=><label className="creative-field" key={key}>{name}{key==="headline"?<textarea rows="3" value={draft[key]} maxLength={max} onChange={e=>change(key,e.target.value)}/>:<input value={draft[key]} maxLength={max} onChange={e=>change(key,e.target.value)}/>}</label>)}

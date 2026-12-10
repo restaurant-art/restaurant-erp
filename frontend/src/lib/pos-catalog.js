@@ -152,3 +152,10 @@ export function findPosBarcodeMatch(items, query) {
   return items.find((item) => [item.internalBarcode, item.barcode, ...(item.additionalBarcodes || [])]
     .some((value) => cleanText(value).toLowerCase() === code));
 }
+
+// Menu entries retain their own identity, price and production serving recipe.
+export function buildProductionMenuCatalog(menuItems = []) {
+  return filterSellableMenuItems(menuItems).map(item => ({
+    ...item, productionMenuKey: item.id, productMasterItem: false, productMasterId: null,
+  }));
+}

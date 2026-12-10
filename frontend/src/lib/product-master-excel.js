@@ -1,3 +1,4 @@
+import { unitLabel } from "./unit-display.js";
 // Product Master spreadsheets use the ordinary XLSX ZIP/XML format. No external
 // spreadsheet service or formula evaluation is involved.
 import { tableWorkbook } from "./xlsx-workbook.js";
@@ -19,7 +20,7 @@ const cellIndex = (reference) => [...String(reference).matchAll(/[A-Z]/g)].reduc
 
 export function productWorkbook(products = []) {
   const rows = products.map((product) => [
-    product.name, product.sku, product.unit, product.department, product.category, product.subcategory,
+    product.name, product.sku, unitLabel(product.unit), product.department, product.category, product.subcategory,
     product.hsnCode, product.gstRate, product.price, product.mrp, product.sellingPrice,
     product.wholesalePrice, product.ecommercePrice, product.cardPrice, product.reorder,
     product.brand, product.manufacturer, product.purchasable === false ? "No" : "Yes",
@@ -137,7 +138,7 @@ export function reviewProductRows(rows, existing = []) {
     const errors = [], name = normalize(source.Name), sku = normalize(source.SKU);
     if (!name) errors.push("Name is required");
     if (name && seenNames.has(name.toLowerCase())) errors.push("Product name already exists in this store or file");
-    if (sku && !/^[1-9]\d{4}$/.test(sku)) errors.push("SKU must be five digits from 10000 to 99999");
+    if (sku && !/^[1-9]\d{3,63}$/.test(sku)) errors.push("SKU must contain 4 to 64 digits starting with a non-zero digit");
     if (sku && seenCodes.has(sku)) errors.push("SKU is already used in this store or file");
     const unit = normalize(source["Stock unit"]), department = normalize(source.Department), category = normalize(source.Category);
     if (!unit) errors.push("Stock unit is required");

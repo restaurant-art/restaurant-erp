@@ -74,7 +74,7 @@ test("a saved number attaches only after selecting its customer", () => {
   const choice = nodes(results).find((node) => node.type === "button" && text(node).includes("Customer One"));
   choice.props.onClick();
   assert.deepEqual(field.selected, { name: "Customer One", mobile: "7510322280", location: "Town" });
-  assert.equal(field.requested, true);
+  assert.equal(field.requested, false);
 });
 
 test("touching an inline result retains focus until the intended customer is selected", () => {
@@ -88,7 +88,7 @@ test("touching an inline result retains focus until the intended customer is sel
   choice.props.onClick();
   assert.equal(field.selected.mobile, "7510322280");
   assert.equal(field.selected.name, "Customer One");
-  assert.equal(field.requested, true);
+  assert.equal(field.requested, false);
 });
 
 test("searching another number does not replace a selected saved customer", () => {

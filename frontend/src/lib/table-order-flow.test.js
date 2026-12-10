@@ -1,3 +1,4 @@
+import { customerRecordKey } from "./crm-customers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -690,7 +691,7 @@ function tableCheckoutHarness(app, { terminal = false, collect = async () => {},
     customerNameValid: true, customerMobileValid: true, orderHistory: [], customerOfferHistory: [], posOrderType: "Dine-in",
     calculatePosOffer: () => ({}), selectAutomaticOffer: () => ({ amount: 0, lineDiscounts: [] }), selectCouponOffer: () => ({ amount: 0, lineDiscounts: [] }),
     appliedOffer: null, offerDiscount: 0, offerCalculation: { lineDiscounts: [] },
-    appliedWalletRedemption: 0, appliedLoyaltyRedemption: 0, selectedBillCustomer: null, normalizedCustomerStore: {},
+    appliedWalletRedemption: 0, appliedLoyaltyRedemption: 0, selectedBillCustomer: null, customerRecordKey, normalizedCustomerStore: { creditLimits: {} },
     hasPineLabsBridge: () => terminal, cloudUpi: false, pricingMode: "Retail", orderNumber: snapshot.orderNumber,
     orderCreatedAt: "2026-11-26T10:15:00.000Z",
     currentUser: { id: "cashier", name: "Counter cashier" }, storeId: "STORE-1", stockLocation: "kitchen",
@@ -779,7 +780,7 @@ test("completing a sale includes the attached customer's WhatsApp receipt choice
     const ui = tableCheckoutHarness(app);
     ui.context.cloudConfigured = true;
     ui.context.customerMobile = "7510322280";
-    ui.context.whatsappReceiptOptIn = requested && receiptChoiceForCustomer({ mobile: ui.context.customerMobile });
+    ui.context.whatsappReceiptOptIn = requested;
     const receipt = await ui.pay("Cash");
     assert.equal(receipt.customerMobile, "7510322280");
     assert.equal(receipt.whatsappReceiptOptIn === true, requested);
@@ -798,15 +799,30 @@ test("settling one bill keeps a table occupied while another bill is open and do
   assert.equal(JSON.parse(app.writes.get("vestora-tables-STORE-1"))[0].status, "Occupied");
 });
 
-test("invalid split, declined manual confirmation and missing cashier access do not settle the bill", async () => {
-  for (const kind of ["split", "declined", "no-shift", "no-access"]) {
+test("invalid split and missing cashier access do not settle the bill", async () => {
+  for (const kind of ["split", "no-shift", "no-access"]) {
     const app = appHarness([bill()], [], kind === "no-shift" ? { currentShift: null } : kind === "no-access" ? { allowedModuleIds: ["tables"] } : {});
-    const ui = tableCheckoutHarness(app, { confirm: kind !== "declined" });
+    const ui = tableCheckoutHarness(app);
     const result = await ui.pay(kind === "split" ? "Split" : "UPI", kind === "split" ? [{ method: "Cash", amount: 2 }, { method: "UPI", amount: 3 }] : []);
     assert.equal(result, false, kind);
     assert.equal(app.sales.length, 0, kind);
     assert.equal(app.orders[0].status, "Taking order", kind);
     assert.equal(ui.completed.length, 0, kind);
+  }
+});
+
+test("manual UPI and card payments complete from checkout without a browser confirmation", async () => {
+  for (const method of ["UPI", "Card"]) {
+    const app = appHarness([bill()]);
+    const ui = tableCheckoutHarness(app);
+    ui.context.window.confirm = () => assert.fail("Manual payment must complete without a browser confirmation");
+    const receipt = await ui.pay(method);
+    assert.equal(receipt.payment, method);
+    assert.equal(receipt.paymentStatus, "Manually confirmed");
+    assert.equal(app.sales.length, 1);
+    assert.equal(app.orders[0].status, "Paid");
+    assert.equal(ui.completed.length, 1);
+    assert.equal(ui.pendingStorage.size, 0);
   }
 });
 

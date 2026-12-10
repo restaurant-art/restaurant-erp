@@ -49,6 +49,15 @@ test("inventory stock count has a separate grant without granting product editin
   assert.equal(roleCanAccessOption({ modules: ["inventory"], permissions: [roleAccessPermission("inventory", "create")] }, "inventory", "stock-count"), false);
 });
 
+test("vehicle Gate Pass is a separate Inventory option", () => {
+  const permission = roleAccessPermission("inventory", "gate-pass");
+  assert.ok(prepareRolePermissionsForEdit({ modules: ["inventory"], permissions: [] }).includes(permission));
+  const role = { modules: ["inventory"], permissions: [permission] };
+  assert.equal(roleCanAccessOption(role, "inventory", "gate-pass"), true);
+  assert.equal(roleCanAccessOption(role, "inventory", "create"), false);
+  assert.equal(roleCanAccessOption({ modules: ["inventory"], permissions: [roleAccessPermission("inventory", "create")] }, "inventory", "gate-pass"), false);
+});
+
 test("open counter shift reporting has its own report permission", () => {
   const permission = roleAccessPermission("reports", "Open counter shifts");
   assert.ok(prepareRolePermissionsForEdit({ modules: ["reports"], permissions: [] }).includes(permission));

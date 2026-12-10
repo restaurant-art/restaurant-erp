@@ -1,3 +1,4 @@
+import { unitLabel } from "./unit-display.js";
 import { tableWorkbook } from "./xlsx-workbook.js";
 
 export const STOCK_COUNT_COLUMNS = ["SKU", "Product", "Stock row", "Current stock", "Unit", "New stock quantity"];
@@ -6,7 +7,7 @@ export function stockCountWorkbook(rows = []) {
   return tableWorkbook(STOCK_COUNT_COLUMNS, rows.map((row) => {
     const factor = Number(row.count_factor || 1);
     const current = row.count_basis === "sealed" ? Number(row.sealed_packages || 0) : Number(row.quantity || 0) / factor;
-    return [row.sku || "", row.name || "", String(row.balance || ""), Number.isFinite(current) ? current : "", row.count_unit || "", ""];
+    return [row.sku || "", row.name || "", String(row.balance || ""), Number.isFinite(current) ? current : "", unitLabel(row.count_unit || ""), ""];
   }), "Stock count");
 }
 

@@ -1,4 +1,30 @@
 .purchase-sheet-help { margin-top: -6px; color: #60736a; font-size: 12px; line-height: 1.5; }
+.purchase-lines-head .purchase-lines-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.purchase-entry-recall { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 15px; border: 1px solid #b9ddd4; border-radius: 9px; background: #eef7f3; }
+.purchase-entry-recall .purchase-entry-recall-heading { display: grid; gap: 3px; width: 100%; }
+.purchase-entry-recall-types { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid #cbdad3; border-radius: 8px; background: #f7faf8; }
+.purchase-entry-recall-types button { min-height: 36px; padding: 6px 12px; border: 0; border-radius: 6px; background: transparent; color: #51675c; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.purchase-entry-recall-types button.active { background: #17604b; color: #fff; }
+.purchase-entry-recall-types button:focus-visible { outline: 2px solid #17604b; outline-offset: 2px; }
+.purchase-entry-recall strong { color: #10231f; font-size: 13px; }
+.purchase-entry-recall span, .purchase-entry-recall small { color: #60736a; font-size: 12px; }
+.purchase-entry-recall small { width: 100%; }
+.purchase-entry-recall-controls { display: flex; align-items: center; gap: 8px; flex: 1 1 440px; }
+.purchase-entry-recall-controls select { min-width: 0; flex: 1; }
+.purchase-entry-recall-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 12px; border: 1px solid #b9d4cc; border-radius: 8px; background: #fff; color: #17604b; font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.purchase-entry-recall-controls button:disabled { opacity: .5; cursor: not-allowed; }
+.purchase-entry-excel-review { display: grid; gap: 12px; margin: 0 0 16px; padding: 16px; border: 1px solid #bbd8ce; border-radius: 12px; background: #f2faf6; }
+.purchase-entry-excel-review > div:first-child { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; color: #143a30; }
+.purchase-entry-excel-review > div:first-child span { color: #63766e; font-size: 13px; }
+.purchase-entry-excel-review-list { display: grid; max-height: 220px; overflow: auto; border: 1px solid #dbe7e1; border-radius: 8px; background: #fff; }
+.purchase-entry-excel-review-list p { display: flex; justify-content: space-between; gap: 8px 16px; margin: 0; padding: 9px 12px; border-bottom: 1px solid #edf2ef; font-size: 12px; }
+.purchase-entry-excel-review-list p:last-child { border-bottom: 0; }
+.purchase-entry-excel-review-list p.has-error { color: #ab402c; background: #fff5f1; }
+.purchase-entry-excel-review-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.purchase-entry-excel-review-actions button { min-height: 38px; padding: 8px 12px; border: 1px solid #b9d4cc; border-radius: 8px; background: #fff; color: #17604b; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.purchase-entry-excel-review-actions button.primary { background: #17604b; color: #fff; }
+.purchase-entry-excel-review-actions button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 760px) { .purchase-entry-recall-types { width: 100%; } .purchase-entry-recall-types button { flex: 1; } .purchase-entry-recall-controls { flex-direction: column; align-items: stretch; } .purchase-lines-head { flex-wrap: wrap; } }
 .purchase-sheet-scroll {
   max-width: 100%;
   max-height: 52vh;
@@ -15,7 +41,7 @@
 .purchase-sheet-scroll:has(.purchase-gst-options) { padding-bottom: 140px; }
 .purchase-entry-modal .purchase-entry-sheet {
   width: 100%;
-  min-width: 1200px;
+  min-width: 1300px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
@@ -30,6 +56,7 @@
 .purchase-entry-sheet .sheet-discount { width: 62px; }
 .purchase-entry-sheet .sheet-tax { width: 68px; }
 .purchase-entry-sheet .sheet-net { width: 108px; }
+.purchase-entry-sheet .sheet-comparison { width: 116px; }
 .purchase-entry-sheet .sheet-total { width: 112px; }
 .purchase-entry-sheet .sheet-action { width: 36px; }
 .purchase-entry-modal .purchase-entry-sheet th {
@@ -156,4 +183,14 @@
   .purchase-entry-modal .purchase-entry-sheet input,
   .purchase-entry-modal .purchase-entry-sheet select,
   .purchase-entry-modal .purchase-entry-sheet .purchase-gst-trigger { height: 36px; }
+}
+.purchase-entry-sheet .purchase-line-product-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+.purchase-line-product-actions button:disabled {
+  opacity: .5;
+  cursor: default;
 }

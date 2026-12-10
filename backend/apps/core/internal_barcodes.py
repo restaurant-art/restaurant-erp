@@ -19,7 +19,7 @@ def _records(value):
 
 def short_code(value):
     code = str(value or "").strip()
-    return code if re.fullmatch(r"[1-9][0-9]{4}", code) else ""
+    return code if re.fullmatch(r"[1-9][0-9]{3,63}", code) else ""
 
 
 def reserved_short_codes(rows):

@@ -22,6 +22,23 @@ test("saved after-GST discounts produce the same receipt total and supplier bala
   assert.equal(payable.balance, 12000.6);
 });
 
+test("separate charge split choices survive a draft and control received stock cost", () => {
+  const products = [{ id: "rice", name: "Rice", unit: "pcs", stock: 0, cost: 0 }];
+  const entry = { invoice: "CHARGE-SPLIT", billDiscountBasis: "after_gst", freightCharge: 10,
+    freightGstRate: 5, freightSplit: false, otherCharges: 20, otherChargesGstRate: 18,
+    otherChargesSplit: true, lines: [{ itemId: "rice", quantity: 2, unit: "pcs", unitCost: 100, taxRate: 5 }] };
+  const saved = JSON.parse(JSON.stringify(savePurchaseDraftRecord([], entry, "draft-charges")))[0].entry;
+  assert.equal(saved.freightSplit, false);
+  assert.equal(saved.otherChargesSplit, true);
+  const result = applyPurchaseToInventory(products, saved.lines, { invoiceAdjustments: saved });
+  assert.equal(result.invoiceTotals.total, 244.1);
+  assert.equal(result.receivedLines[0].freightCharge, 0);
+  assert.equal(result.receivedLines[0].otherCharges, 20);
+  assert.equal(result.inventory[0].cost, 116.8);
+  const payable = buildPurchasePayables([{ ...result.receivedLines[0], type: "Purchase", purchaseId: "CHARGE-SPLIT", invoiceSummary: result.invoiceTotals }])[0];
+  assert.equal(payable.total, result.invoiceTotals.total);
+});
+
 test("reversing an approved purchase checks available stock before changing inventory", () => {
   const inventory = [{ id: "rice", name: "Rice", stock: 7, unit: "kg" }];
   const receipts = [{ itemId: "rice", quantity: 5 }];

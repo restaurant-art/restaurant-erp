@@ -2,6 +2,9 @@ import React, { useMemo, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { billCustomerTypes } from "./crm-customers.js";
 
+import { CustomerRankings } from "./crm-rankings.jsx";
+import { reportCategoryResolver } from "./sales-by-category.js";
+
 const ranges = [
   { id: "7", label: "Last 7 days" },
   { id: "30", label: "Last 30 days" },
@@ -50,7 +53,8 @@ function buildMonthlyBuckets(today, firstActivity) {
   });
 }
 
-function CustomerAnalysis({ salesLedger = [] }) {
+function CustomerAnalysis({ salesLedger = [], customerRows = [], catalog = [] }) {
+  const categoryOf = useMemo(() => reportCategoryResolver(catalog), [catalog]);
   const [range, setRange] = useState("30");
   const analysis = useMemo(() => {
     const now = new Date();
@@ -115,6 +119,7 @@ function CustomerAnalysis({ salesLedger = [] }) {
     });
 
     return {
+      activity: inRange,
       totalCustomers: lifetime.size,
       activeCustomers: customers.size,
       newCustomers,
@@ -137,6 +142,7 @@ function CustomerAnalysis({ salesLedger = [] }) {
       <label className="crm-analysis-range">Analysis period<select value={range} onChange={(event) => setRange(event.target.value)}>{ranges.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
     </div>
     <div className="crm-analysis-context"><strong>{analysis.totalCustomers.toLocaleString("en-IN")} known customers</strong><span>Showing bill activity for {rangeLabel.toLowerCase()} · Guest bills without customer details are not included.</span></div>
+    <CustomerRankings key={range} activity={analysis.activity} customerRows={customerRows} categoryOf={categoryOf} />
     <div className="crm-analysis-metrics">
       <article><span>Active customers</span><strong>{analysis.activeCustomers.toLocaleString("en-IN")}</strong><small>Customers with a bill in this period</small></article>
       <article><span>New customers</span><strong>{analysis.newCustomers.toLocaleString("en-IN")}</strong><small>First recorded visit in this period</small></article>

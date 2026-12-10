@@ -163,6 +163,9 @@ class StoreWhatsAppTests(APITestCase):
 
     def test_billing_requires_consent_actual_completed_bill_valid_number_and_connected_store(self):
         self.connect()
+        # Isolate receipt eligibility from production checkout validation.
+        from apps.core.production_models import ProductionSite
+        ProductionSite.objects.update(enabled=False)
         with patch.dict("os.environ", {"META_WHATSAPP_BILL_ENABLED": "true", "META_WHATSAPP_PHONE_NUMBER_ID": "999"}):
             bills = [self.bill(opt_in=False), self.bill(opt_in="true"), self.bill(mobile="0000000000"),
                      self.bill(id="TRAIN-1", training=True), self.bill(completedAt=""), self.bill(mobile=""),

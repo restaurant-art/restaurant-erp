@@ -20,6 +20,11 @@ export function normalizeGrnLines(lines = []) {
     .filter((line) => line.itemTypeBrand && Number.isFinite(line.quantity) && line.quantity > 0);
 }
 
+export function grnPrintLogo(record, template = {}) {
+  if (template.showLogo === false) return "";
+  return template.logoData || record?.company?.logoData || "";
+}
+
 function normalizeGrnFields(draft) {
   if (!String(draft.supplierName || "").trim()) throw new Error("Enter a supplier name to generate the GRN.");
   if (!String(draft.invoiceNo || "").trim()) throw new Error("Enter a supplier invoice number to generate the GRN.");

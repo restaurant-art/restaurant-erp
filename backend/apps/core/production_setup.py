@@ -1,13 +1,13 @@
 """Connect a directory branch to its kitchen without guessing another branch."""
 from hashlib import sha256
 
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from .cloud_views import _can_store, _user_access
 from .models import Branch, Restaurant, SharedAppState
 from .production_access import allowed_branches
 from .production_domain import fail
-from .production_models import ProductionSite
+from .production_models import KitchenLocation, ProductionSite
 
 
 def directory_store(rows, store_id):
@@ -33,6 +33,42 @@ def setup_options(user, store_id):
         "availableKitchens": [{"storeId": site.store_id, "name": site.branch.restaurant.name, "branch": site.branch.name}
                               for site in kitchens if site.store_id in known_stores and _can_store(access, site.store_id)],
     }
+
+
+def create_branch_ledger(user, store_id, branch):
+    """Called inside the store directory or manual setup transaction."""
+    from .production_service import execute
+
+    site, _ = ProductionSite.objects.select_for_update().get_or_create(store_id=store_id, defaults={"branch": branch})
+    for name in ("Main store", "Kitchen"):
+        KitchenLocation.objects.get_or_create(site=site, name=name)
+    if not site.enabled:
+        try:
+            execute(site, user, "activate", "directory-store-opening", {
+                "connect_saved_stock": True,
+                "reason": "Connected this store's saved opening inventory to Kitchen Operations.",
+            })
+        except ValidationError as exc:
+            # execute() rolls back the entire opening. Keep the branch and its
+            # original stock available for correction when source data conflicts.
+            site.connection_issue = " ".join(map(str, exc.detail))
+        else:
+            site.refresh_from_db()
+    return site
+
+
+def provision_new_branches(user, previous, stores):
+    if not isinstance(stores, list) or any(not isinstance(row, dict) for row in stores):
+        fail("The store directory must be a list of store records.")
+    previous_ids = {str(row["id"]) for row in (previous or [])
+                    if isinstance(row, dict) and row.get("id") and is_directory_branch(row)}
+    for row in stores:
+        if not row.get("id") or not is_directory_branch(row):
+            continue
+        store_id = str(row["id"])
+        if store_id not in previous_ids:
+            branch = branch_from_directory(user, store_id)
+            create_branch_ledger(user, store_id, branch)
 
 
 def branch_from_directory(user, store_id):

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newPromotion, evaluatePromotion, validatePromotion, editablePromotion, promotionTemplates, promotionAvailability } from './promotion-rules.js';
 const cart = [{id:'coffee',price:100,qty:6},{id:'snack',price:40,qty:3}];
-const make = (template, values={}) => ({...newPromotion(template),name:'Test offer',status:'Active',discountValue:'10',startTime:'00:00',endTime:'23:59',...values});
+const make = (template, values={}) => ({...newPromotion(template),allDay:false,name:'Test offer',status:'Active',discountValue:'10',startTime:'00:00',endTime:'23:59',...values});
 const evalOffer = (template,values={},items=cart,context={}) => evaluatePromotion(make(template,values),items,{now:new Date(2026,9,17,12),...context});
 test('new promotions are active by default so they are available in POS',()=>{
   assert.equal(newPromotion('product-discounts').status,'Active');
@@ -117,4 +117,31 @@ test('invalid schedules and date order are rejected; old untimed offers retain t
   assert.equal(editablePromotion(legacy).startTime,'');
   assert.equal(editablePromotion(legacy).scheduleVersion,1);
   assert.notEqual(promotionAvailability({...make('percent'),status:'Scheduled',scheduleVersion:undefined},new Date(2026,9,17,12)),'');
+});
+test('welcome coupons preserve first-purchase eligibility when edited',()=>{
+  const edited=editablePromotion({id:'welcome',name:'Welcome Coupon',type:'Coupon',discount:'₹100 off on first order',days:'New customers',status:'Active'});
+  assert.equal(edited.firstPurchaseOnly,true);
+  const values={couponCode:'WELCOME100',discountValue:'100',firstPurchaseOnly:true};
+  assert.equal(evalOffer('coupon',values,cart,{couponEntry:'WELCOME100',customerMobile:'9876543210',orderHistory:[]}).amount,100);
+  assert.equal(evalOffer('coupon',values,cart,{couponEntry:'WELCOME100',customerMobile:'9876543210',orderHistory:[{customerMobile:'+91 98765 43210'}]}).amount,0);
+  assert.equal(evalOffer('coupon',values,cart,{couponEntry:'WELCOME100',orderHistory:[]}).amount,0);
+  assert.equal(evalOffer('coupon',values,cart,{couponEntry:'WRONG',customerMobile:'9876543210',orderHistory:[]}).amount,0);
+});
+
+
+test('all-day offers cover midnight and the final minute but still obey weekdays and dates',()=>{
+  const offer=make('percent',{allDay:true,startTime:'',endTime:'',runDays:['Saturday'],startDate:'2026-10-17',endDate:'2026-10-17'});
+  assert.equal(validatePromotion(offer),'');
+  for(const now of [new Date(2026,9,17,0,0),new Date(2026,9,17,23,59)]) assert.equal(evaluatePromotion(offer,cart,{now}).amount,72);
+  assert.equal(evaluatePromotion(offer,cart,{now:new Date(2026,9,18,0,0)}).amount,0);
+  assert.equal(evaluatePromotion({...offer,startDate:'',endDate:''},cart,{now:new Date(2026,9,16,12)}).amount,0);
+  assert.notEqual(validatePromotion({...offer,allDay:false}),'');
+});
+
+test('legacy same-product BOGO edits use the same pool; untimed edits stay all day',()=>{
+  const offer=editablePromotion({id:'bogo',type:'BOGO',buyProductId:'coffee',freeProductId:'coffee',status:'Active'});
+  assert.equal(offer.template,'bogo');
+  assert.equal(evaluatePromotion({...offer,name:'Coffee'},[{id:'coffee',qty:2,price:100}],{now:new Date(2026,9,17,12)}).amount,100);
+  assert.equal(editablePromotion({...make('percent'),allDay:undefined,scheduleVersion:undefined}).allDay,true);
+  assert.equal(editablePromotion({...make('percent'),allDay:undefined}).allDay,false);
 });

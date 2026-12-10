@@ -31,13 +31,13 @@ export function PurchaseOrderVendorPicker({ vendors = [], value = "", onChange, 
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
   };
 
-  const chooseVendor = (name) => {
+  const chooseVendor = (name, restoreFocus = true) => {
     if (!name) return;
     onChange(name);
     setQuery("");
     setOpen(false);
     setActiveIndex(-1);
-    window.requestAnimationFrame(() => inputRef.current?.focus());
+    if (restoreFocus) window.requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const handleKeyDown = (event) => {
@@ -58,11 +58,11 @@ export function PurchaseOrderVendorPicker({ vendors = [], value = "", onChange, 
     }
     if (event.key === "Enter" && open) {
       event.preventDefault();
-      chooseVendor(options[activeIndex] || options[0]);
+      chooseVendor(options[activeIndex] || options[0], false);
     }
   };
 
-  return <div className={`purchase-order-vendor-picker${open ? " is-open" : ""}`} ref={rootRef}>
+  return <div className={`purchase-order-vendor-picker${open ? " is-open" : ""}`} ref={rootRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) { setOpen(false); setQuery(""); setActiveIndex(-1); } }}>
     <Search className="purchase-order-vendor-search-icon" size={17} aria-hidden="true" />
     <input
       ref={inputRef}

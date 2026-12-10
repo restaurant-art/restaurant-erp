@@ -37,8 +37,12 @@ def _identified(product, code, previous=None):
     # different stores after conversion. Keep them for audit, not scan lookup.
     aliases = _aliases(old, "legacySkuBarcodes")
     retired = _aliases(old, "retiredSkuBarcodes")
-    retired.extend(value for value in [*aliases, *old_codes] if short_code(value) and value != code)
-    active = [str(value).strip() for value in aliases if str(value).strip() and not short_code(value)]
+    def keep_alias(value):
+        # Older bulk packs were labelled with their long generated SKU.
+        return not short_code(value) or (old.get("repackedFromProductId") and len(value) > 5)
+
+    retired.extend(value for value in [*aliases, *old_codes] if not keep_alias(value) and value != code)
+    active = [value for value in aliases if keep_alias(value)]
     active.extend(value for value in old_codes if value and not short_code(value))
     for field, values in (("legacySkuBarcodes", active), ("retiredSkuBarcodes", retired)):
         values = list(dict.fromkeys(value for value in values if value != code))
@@ -101,11 +105,11 @@ def _lock_counter():
     return GlobalProductSkuCounter.objects.select_for_update().get(pk=1)
 
 
-def _scanner_codes():
+def _scanner_codes(store_id):
     from .models import SharedAppState
     codes = set()
     for key, products in SharedAppState.objects.filter(Q(state_key__startswith="vestora-inventory-") | Q(state_key__startswith="vestora-menu-items-")).values_list("state_key", "state_value"):
-        if is_inventory_key(key) or key.startswith("vestora-menu-items-"):
+        if key in (f"vestora-inventory-{store_id}", f"vestora-menu-items-{store_id}"):
             codes.update(reserved_short_codes(products))
             for product in _rows(products):
                 codes.update(short_code(value) for value in _aliases(product, "retiredSkuBarcodes") if short_code(value))
@@ -113,20 +117,20 @@ def _scanner_codes():
 
 
 def _reserve_locked(counter, store_id, product_id, preferred="", existing=False, avoid=()):
-    from .models import GlobalProductSku
+    from .models import StoreProductSku as GlobalProductSku
     found = GlobalProductSku.objects.filter(store_id=store_id, product_id=product_id).first()
     if found:
         return found.code
     if preferred and not short_code(preferred):
-        raise InternalBarcodeError("SKU must contain five digits from 10000 to 99999.")
-    occupied = set(GlobalProductSku.objects.values_list("code", flat=True))
-    reserved = _scanner_codes().union(avoid)
+        raise InternalBarcodeError("SKU must contain 4 to 64 digits, starting with a non-zero digit.")
+    occupied = set(GlobalProductSku.objects.filter(store_id=str(store_id)).values_list("code", flat=True))
+    reserved = _scanner_codes(store_id).union(avoid)
     if preferred:
         if preferred in occupied or (not existing and preferred in reserved):
-            raise InternalBarcodeError(f"SKU {preferred} is already reserved for a product across stores. Choose another SKU.")
+            raise InternalBarcodeError(f"SKU {preferred} is already reserved for a product in this store. Choose another SKU.")
         code = preferred
     else:
-        code = next((str(number) for number in range(counter.next_code, LAST_INTERNAL_BARCODE + 1)
+        code = next((str(number) for number in range(FIRST_INTERNAL_BARCODE, LAST_INTERNAL_BARCODE + 1)
                      if str(number) not in occupied and str(number) not in reserved), None)
         if code is None:
             raise InternalBarcodeError("All five-digit SKUs across all stores are in use.")
@@ -144,20 +148,19 @@ def reserve_product_sku(store_id, product_id, preferred=""):
 @transaction.atomic
 def reserve_product_skus_batch(store_id, products):
     """Reserve new product codes with one registry scan and one counter lock."""
-    from .models import GlobalProductSku
-
+    from .models import StoreProductSku as GlobalProductSku
     counter = _lock_counter()
-    occupied = set(GlobalProductSku.objects.values_list("code", flat=True)) | _scanner_codes()
+    occupied = set(GlobalProductSku.objects.filter(store_id=str(store_id)).values_list("code", flat=True)) | _scanner_codes(store_id)
     preferred = [str(product.get("sku") or "").strip() for product in products]
     explicit = [code for code in preferred if code]
     if any(not short_code(code) for code in explicit):
-        raise InternalBarcodeError("SKU must contain five digits from 10000 to 99999.")
+        raise InternalBarcodeError("SKU must contain 4 to 64 digits, starting with a non-zero digit.")
     if len(explicit) != len(set(explicit)):
         raise InternalBarcodeError("The import file contains a repeated SKU.")
     if any(code in occupied for code in explicit):
-        raise InternalBarcodeError("An imported SKU is already reserved for a product across stores.")
+        raise InternalBarcodeError("An imported SKU is already reserved for a product in this store.")
     occupied.update(explicit)
-    next_code = counter.next_code
+    next_code = FIRST_INTERNAL_BARCODE
     codes = []
     for code in preferred:
         if not code:
@@ -184,7 +187,7 @@ def assign_global_product_skus(store_id, products, previous, menu, strict_new=Fa
     """Canonicalize all server save paths against the durable global registry."""
     if not isinstance(products, list):
         return products
-    from .models import GlobalProductSku
+    from .models import StoreProductSku as GlobalProductSku
     counter = _lock_counter()
     old_by_id = {str(row["id"]): row for row in _rows(previous)}
     saved_bindings = dict(GlobalProductSku.objects.filter(store_id=str(store_id)).values_list("product_id", "code"))
@@ -205,9 +208,9 @@ def assign_global_product_skus(store_id, products, previous, menu, strict_new=Fa
             code = binding
         else:
             requested = product["sku"]
-            foreign = GlobalProductSku.objects.filter(code=requested).exists()
+            foreign = GlobalProductSku.objects.filter(store_id=str(store_id), code=requested).exists()
             if foreign and (old is not None or strict_new) and not repair_collisions:
-                raise InternalBarcodeError(f"SKU {requested} belongs to a different product in another store.")
+                raise InternalBarcodeError(f"SKU {requested} belongs to a different product in this store.")
             code = _reserve_locked(counter, str(store_id), product_id, "" if foreign else requested,
                                    existing=True, avoid=batch_codes if foreign else ())
             if foreign:

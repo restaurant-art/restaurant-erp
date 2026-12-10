@@ -127,3 +127,9 @@
   .pos-receipt-customer { display: grid; }
 }
 .pos-customer-offer-hint { margin: 5px 0; padding: 6px 8px; border-radius: 7px; background: #fff8e7; color: #80611e; font-size: 11px; }
+
+
+/* Keep the selected customer compact inside the bill preview. */
+.pos-bill-customer-compact .pos-bill-customer-card { padding: 6px 8px; gap: 4px 6px; }
+.pos-bill-customer-compact .pos-customer-account-actions { padding-top: 4px; gap: 4px; }
+.pos-bill-customer-compact .pos-bill-customer-card .pos-customer-account-actions button { min-height: 25px; padding: 3px 4px; }

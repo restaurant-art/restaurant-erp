@@ -1,7 +1,9 @@
+from datetime import timedelta
 from decimal import Decimal
 from tempfile import TemporaryDirectory
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
@@ -11,12 +13,44 @@ from .test_pack_stock import PackFixture
 
 
 class WorkflowRegressionTests(PackFixture, TestCase):
+    def test_repack_expiry_belongs_to_each_run(self):
+        source = self.product(key="loose-sugar", unit="kg")
+        limit = timezone.now() + timedelta(days=30)
+        self.cmd("receipt", {"item": source.pk, "location": self.store.pk, "quantity": 2000,
+                             "total_cost": 100, "source": "sugar-delivery", "reason": "Delivery",
+                             "expires_at": limit.isoformat()})
+        line = {"source_id": source.legacy_key, "pack_grams": 250, "pack_count": 2, "selling_price": 15}
+        def pack(day):
+            return self.cmd("repack", {"location": self.store.pk, "lines": [{**line, "expiry_date": day}]})
+
+        with self.assertRaisesRegex(ValidationError, "bulk stock used expires"):
+            pack((timezone.localdate(limit) + timedelta(days=1)).isoformat())
+        dates = [(timezone.localdate() + timedelta(days=7)).isoformat(), timezone.localdate(limit).isoformat()]
+        outputs = []
+        for day in dates:
+            result = pack(day)
+            output = result["outputs"][0]
+            outputs.append(output)
+            self.assertEqual(output["expiryDate"], day)
+            self.assertEqual(result["repack_transactions"][0]["expiryDate"], day)
+        self.assertEqual(outputs[0]["product"]["sku"], outputs[1]["product"]["sku"])
+        lots = KitchenBalance.objects.filter(lot__item__legacy_key=outputs[0]["product"]["id"]).order_by("lot__expires_at")
+        self.assertEqual([timezone.localdate(b.lot.expires_at).isoformat() for b in lots], dates)
+        self.assertEqual(lots.last().lot.expires_at, limit)
+
     def test_packing_is_atomic_and_unpacks_only_verified_stock(self):
         source = self.product(key="bulk-rice", unit="kg")
         self.cmd("receipt", {"item": source.pk, "location": self.store.pk,
             "quantity": 2000, "total_cost": 200, "source": "repack-opening", "reason": "Counted stock"})
-        lines = [{"source_id": source.legacy_key, "pack_grams": 125, "pack_count": 4, "selling_price": 15, "mrp": 20}]
+        lines = [{"source_id": source.legacy_key, "pack_grams": 125, "pack_count": 4, "selling_price": 15,
+                  "mrp": 20, "expiry_date": timezone.localdate().isoformat()}]
         payload = {"location": self.store.pk, "lines": lines}
+        for missing in ({}, {"expiry_date": ""}, {"expiry_date": None}):
+            second = {"source_id": source.legacy_key, "pack_grams": 250, "pack_count": 1, "selling_price": 20, **missing}
+            with self.assertRaisesRegex(ValidationError, "expiry date for pack line 2"):
+                self.cmd("repack", {**payload, "lines": [*lines, second]})
+            self.assertFalse(KitchenTransaction.objects.filter(kind="repack").exists())
+            self.assertEqual(KitchenBalance.objects.get(lot__item=source).quantity, 2000)
         with self.assertRaisesRegex(ValidationError, "Insufficient"):
             self.cmd("repack", {**payload, "lines": lines + [{**lines[0], "pack_grams": 250, "pack_count": 10}]})
         self.assertFalse(KitchenTransaction.objects.filter(kind="repack").exists())

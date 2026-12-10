@@ -5,6 +5,7 @@ import "./reports-workspace.css";
 import { SalesBillDialog } from "./sales-bill-dialog.jsx";
 import { ReportColumnControls, useReportColumns } from "./report-columns.jsx";
 import { projectReportTable } from "./report-columns.js";
+import { useVestyReportSnapshot } from "./vesty-report-snapshot.js";
 
 const descriptions = {
   "Daily sales": "Review bills, payments, discounts, and sales for your selected period.",
@@ -24,11 +25,24 @@ const numericValue = (value) => {
 };
 
 export function ReportsWorkspace({ rowAction, selectedReport, reports, onSelectReport, range, onRangeChange, reportDate, onDateChange, fixedPeriod,
-  fromDate = "", toDate = "", onFromDateChange, onToDateChange, onDatePreset, dateRangeValid = true,
+  fromDate = "", toDate = "", onVestyPeriodChange, onFromDateChange, onToDateChange, onDatePreset, dateRangeValid = true,
   search, onSearchChange, filter, onFilterChange, filterLabel, filterOptions, columns, rows, columnTotals, onAction,
   category = "", onCategoryChange, categoryOptions, columnScope = "sales", defaultHiddenColumns, formatCell = (value) => value,
   onBack, backLabel = "Back to finance reports", sourceAction, summaryColumns, eyebrow = "BUSINESS REPORTS", description = "", autoUpdate = false, bills = [], refunds = [] }) {
   const [selectedBill, setSelectedBill] = useState(null);
+  useVestyReportSnapshot({ name: selectedReport, columns, rows: rows.map(row => row.map(formatCell)), totals: columnTotals,
+    period: fixedPeriod || (onFromDateChange ? `${fromDate || "All dates"} to ${toDate || "Present"}` : reportDate || range || "Current report"),
+    applyRequest: request => {
+      let changed = false;
+      if (request.period && onVestyPeriodChange && (!onFromDateChange || fromDate !== request.period.from || toDate !== request.period.to)) { onVestyPeriodChange(request.period); return true; }
+      if (request.period && onFromDateChange && onToDateChange) {
+        if (fromDate !== request.period.from) { onFromDateChange(request.period.from); changed = true; }
+        if (toDate !== request.period.to) { onToDateChange(request.period.to); changed = true; }
+      }
+      if (search) { onSearchChange?.(""); changed = true; }
+      if (filter && filter !== "All") { onFilterChange?.("All"); changed = true; }
+      return changed;
+    } });
   const billsById = new Map(bills.map((bill) => [bill.id, bill]));
   useEffect(() => { setSelectedBill(null); }, [selectedReport]);
   const [page, setPage] = useState(0);

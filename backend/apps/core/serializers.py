@@ -1,7 +1,8 @@
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
+from .user_names import NAME_TAKEN, name_taken, staff_directory
 
 from .models import (
     Announcement,
@@ -56,6 +57,27 @@ class RoleSerializer(serializers.ModelSerializer):
 
 class UserSerializer(serializers.ModelSerializer):
     effective_permissions = serializers.ReadOnlyField()
+
+    def validate(self, attrs):
+        current = self.instance
+        first = attrs.get("first_name", getattr(current, "first_name", ""))
+        last = attrs.get("last_name", getattr(current, "last_name", ""))
+        name = " ".join(f"{first} {last}".split())
+        if not current and (not name or "@" in name):
+            raise serializers.ValidationError({"first_name": "Enter the user's name."})
+        if name and (not current or User.normalized_name(name) != User.normalized_name(current.get_full_name())):
+            if name_taken(name, current, attrs.get("email", getattr(current, "email", "")), staff_directory()):
+                raise serializers.ValidationError({"first_name": NAME_TAKEN})
+        return attrs
+
+    def save(self, **kwargs):
+        try:
+            with transaction.atomic():
+                return super().save(**kwargs)
+        except IntegrityError as exc:
+            if "name_key" in str(exc):
+                raise serializers.ValidationError({"first_name": NAME_TAKEN}) from exc
+            raise
 
     class Meta:
         model = User

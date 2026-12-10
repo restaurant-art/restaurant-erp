@@ -1,0 +1,446 @@
+[
+  {
+    "name": "Daily sales",
+    "description": "Bills, payments, GST, discounts, and daily totals.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Item-wise sales",
+    "description": "Products sold, quantities, selling rates, and sales values.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Category-wise sales",
+    "description": "Gross and net sales, discounts, refunds, and GST by product or menu category.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Hourly sales",
+    "description": "Sales and bill counts by time of day.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "GST",
+    "description": "Recorded sales tax and taxable amounts.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Open counter shifts",
+    "description": "Active cashiers, shift opening times, and opening cash.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Cashier closing",
+    "description": "Shift closing balances and cash variances.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Void and refund",
+    "description": "Cancelled items and recorded refunds with reasons.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Branch comparison",
+    "description": "Compare sales performance across accessible branches.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Inventory valuation",
+    "description": "Stock quantities, unit costs, and inventory value.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Food cost analysis",
+    "description": "Recipe costs and food cost against recorded sales.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Menu profitability",
+    "description": "Item sales, costs, gross profit, and margins.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Payroll",
+    "description": "Review recorded payroll values.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Supplier outstanding",
+    "description": "Supplier balances and unpaid purchase amounts.",
+    "permission": "reports",
+    "module": "sales"
+  },
+  {
+    "name": "Purchase register",
+    "description": "Approved invoices, bill totals, return credits, payments and balances.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Purchase return register",
+    "description": "Posted supplier returns with original invoice and credit value.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Item-wise purchases",
+    "description": "Invoice item quantities, units, rates and purchase values.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Item-wise purchase returns",
+    "description": "Returned items, units, tax credits and return values.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Vendor-wise purchases",
+    "description": "Purchases and related return credits grouped by supplier.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Purchase order register",
+    "description": "Purchase orders with vendor, delivery date, status and value.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Pending purchase order items",
+    "description": "Outstanding quantities on approved and partially received orders.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Purchase drafts & approvals",
+    "description": "Purchase entries still in draft or awaiting approval.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Goods receipt register",
+    "description": "GRN proof of receipt, supplier invoice, vehicle and receiver.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Vendor payment register",
+    "description": "Recorded supplier payments with invoice and payment method.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Low stock & reorder",
+    "description": "Current products at or below their reorder level.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Inventory movement register",
+    "description": "Recorded inventory transactions with quantity, unit and value.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Recent branch transfers",
+    "description": "Latest 100 incoming and outgoing transfers for this branch.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Gate in / out",
+    "description": "Vehicle entries, exits, approvals and time on premises.",
+    "permission": "inventory",
+    "module": "sales"
+  },
+  {
+    "name": "Customer Credit Sales",
+    "description": "Full credit and split-payment credit sales by customer",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Customer Credit Settlements",
+    "description": "Credit repayments including cash, bank and wallet settlements",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Customer Outstanding Balances",
+    "description": "Credit sales, settlements, refunds and outstanding balances as of the end date",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Customer Wallet Transactions",
+    "description": "Wallet deposits, usage and credit settlements",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Trial Balance",
+    "description": "Summary of all ledger balances showing debits and credits",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Balance Sheet",
+    "description": "Assets, liabilities, and equity at a point in time",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Profit & Loss",
+    "description": "Revenue, expenses, and profit for the selected period",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Day Book",
+    "description": "Chronological register of all posted entries",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Ledger Report",
+    "description": "Detailed transaction history for every ledger",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Cash Flow Statement",
+    "description": "Cash inflows and outflows by activity",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Trade Payables & Receivables",
+    "description": "Vendor balances and customer receivables",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "PDC Report",
+    "description": "Post-dated cheques pending and posted",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Daily MIS Report",
+    "description": "Daily sales, receipts, expenses, and funds",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Monthly MIS Report",
+    "description": "Monthly trading and expense comparison",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GSTR-1 Reconciliation Draft",
+    "description": "Recorded outward supplies before filing",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GSTR-3B Reconciliation Draft",
+    "description": "Output and input tax summary before filing",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST Sales Register",
+    "description": "Invoice-wise outward supplies and tax",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST Purchase Register",
+    "description": "Invoice-wise inward supplies and tax",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST Gross Input Tax Register",
+    "description": "Recorded purchase tax before eligibility assessment",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST Liability Summary",
+    "description": "Output tax, input tax, and net liability",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST HSN Summary",
+    "description": "HSN-wise taxable value and tax",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST Rate-wise Sales",
+    "description": "Sales turnover and tax split by GST rate",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST Place of Supply",
+    "description": "Interstate and local outward supplies",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST 0% Rate Supplies",
+    "description": "Zero-rated and exempt recorded supplies",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "GST E-way Threshold Candidates",
+    "description": "Invoices above the configured review threshold",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Cash Book",
+    "description": "Cash-in-hand ledger with running movement",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Cash Sales & Refunds",
+    "description": "Cash POS payments less cash refunds",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Wholesale Sales & Returns",
+    "description": "Wholesale bills less matching refunds",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Petty Cash Book",
+    "description": "Petty-cash ledger with running movement",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Bank Book",
+    "description": "Bank-account movements and balances",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Vendor Statement",
+    "description": "Vendor invoices, payments, and outstanding balance",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Customer Statement",
+    "description": "Customer receipts, credit sales, and balances",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Expense Register",
+    "description": "Expense vouchers by date, category, and payment method",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Sales by Payment Mode",
+    "description": "Tender reconciliation by payment method",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Payment Transaction Register",
+    "description": "POS and non-POS money movements",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Stock Ledger",
+    "description": "Product quantity and value movements",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Purchase Rate Analysis",
+    "description": "Latest, minimum, maximum, and average purchase rates",
+    "permission": "finance",
+    "module": "finance"
+  },
+  {
+    "name": "Daily Production",
+    "description": "Batches made, output quantities, and production cost.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Ingredient Consumption",
+    "description": "Actual ingredients used and their cost by batch.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Food Cost Report",
+    "description": "Estimated and posted serving costs, gross profit, and margin.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Serving category profitability",
+    "description": "Portions served, posted food costs, and gross food margin by menu category.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Batch profitability",
+    "description": "Actual sales, serving rates, cost, and margin by batch.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Serving & component consumption",
+    "description": "Servings posted, ingredients used, and bills awaiting service.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Wastage Report",
+    "description": "Waste, other stock usage, transfers, and serving dispositions.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Finished Goods Stock",
+    "description": "Opening stock, receipts, issues, and closing value.",
+    "permission": "production",
+    "module": "production"
+  },
+  {
+    "name": "Stock count reconciliation",
+    "description": "Compare expected stock with physical counts and posted adjustments.",
+    "permission": "production",
+    "module": "production"
+  }
+]

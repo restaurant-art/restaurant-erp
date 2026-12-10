@@ -98,7 +98,7 @@ test("refund receipt prints to the configured thermal printer and opens an A4 PD
   });
   vm.runInContext(extractFunction("printRefundReceipt"), context);
   await context.printRefundReceipt(false);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { printerName: "Counter", paper: "58mm", copies: 2, selector: ".refund-print-receipt" });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { printerName: "Counter", paper: "58mm", copies: 2, selector: ".refund-print-receipt", autoCut: true });
   context.printRefundReceipt(true);
   assert.equal(dialogs.length, 1);
   assert.equal(dialogs[0][0], "printing-refund-receipt");
@@ -107,29 +107,42 @@ test("refund receipt prints to the configured thermal printer and opens an A4 PD
   assert.equal(listeners[0][0], "afterprint");
 });
 
-for (const [name, selector] of [["printCompletedBill", ".completed-print-receipt"], ["reprintHistoryBill", ".history-print-receipt"]]) {
+for (const [name, selector] of [["printCompletedBill", ".completed-print-receipt:not(.history-print-receipt)"], ["reprintHistoryBill", ".history-print-receipt"]]) {
   test(`${name} sends the bill to the billing printer and respects disconnect`, async () => {
-    const calls = [], fallbacks = [];
+    const calls = [], fallbacks = [], notices = [];
     const context = vm.createContext({
       training: false,
       billingPrinter: billing, kotPrinter: { ...billing, name: "Kitchen" }, billingPrintOptions,
       completedBill: { id: "test" }, selectedHistoryBill: { id: "old" },
-      printReceiptWithQz: async (options) => calls.push(options), notify: () => {},
+      printReceiptWithQz: async (options) => calls.push(options), notify: (message) => notices.push(message), setAutoPrintStatus: (message) => notices.push(message),
       window: { confirm: () => true },
       openSystemPrintDialog: (...args) => fallbacks.push(args),
     });
     vm.runInContext(extractFunction(name), context);
     await context[name]();
-    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ printerName: "Counter", paper: "58mm", copies: 2, selector }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ printerName: "Counter", paper: "58mm", copies: 2, selector, autoCut: true }]);
     context.billingPrinter = { ...billing, enabled: false };
     await context[name]();
     assert.equal(calls.length, 1);
-    assert.equal(fallbacks.length, 1);
+    assert.equal(fallbacks.length, 0);
+    assert.ok(notices.some((message) => message.includes("Connect the billing receipt printer")));
     context.training = true;
     context.billingPrinter = billing;
     await context[name]();
     assert.equal(calls.length, 1, "Training must never send a bill to the live printer");
-    assert.equal(fallbacks.length, 2, "Training may open a marked print preview");
+    assert.equal(fallbacks.length, 1, "Training may open a marked print preview");
+  });
+
+  test(`${name} shows QZ errors instead of silently opening browser print`, async () => {
+    const notices = [];
+    const context = vm.createContext({ training: false, billingPrinter: billing, billingPrintOptions,
+      completedBill: { id: "test" }, selectedHistoryBill: { id: "old" },
+      printReceiptWithQz: async () => { throw new Error("Printer offline"); },
+      notify: (message) => notices.push(message), setAutoPrintStatus: (message) => notices.push(message),
+      openSystemPrintDialog: () => assert.fail("QZ failure must not silently start browser printing") });
+    vm.runInContext(extractFunction(name), context);
+    await context[name]();
+    assert.ok(notices.some((message) => message.includes("Printer offline")));
   });
 
   test(`${name} prepares Android printing without dispatching a duplicate desktop or system job`, async () => {
@@ -187,6 +200,10 @@ test("billing settings connect, test and disconnect independently of the shared 
   const render = () => context.PrinterConnectionSetup({ purpose: "billing", printer, setPrinter: (update) => { printer = update(printer); }, canManage: true, notify: (message) => notices.push(message) });
   const button = (text) => nodes(render()).find((node) => node.type === "button" && label(node) === text);
   await button("Connect printer").props.onClick();
+  assert.equal(printer.enabled, false, "Two installed printers need an explicit billing choice");
+  const name = nodes(render()).find((node) => node.type === "input" && node.props.placeholder === "Select or enter printer name");
+  name.props.onChange({ target: { value: "Counter" } });
+  await button("Connect printer").props.onClick();
   assert.equal(printer.name, "Counter");
   assert.equal(printer.enabled, true);
   const paper = nodes(render()).find((node) => node.type === "select" && node.props.value === "80mm");
@@ -196,6 +213,7 @@ test("billing settings connect, test and disconnect independently of the shared 
   assert.equal(printed[0].printerName, "Counter");
   assert.equal(printed[0].paper, "58mm");
   assert.equal(printed[0].selector, ".billing-test-receipt");
+  assert.equal(printed[0].autoCut, true);
   await button("Disconnect").props.onClick();
   assert.equal(printer.enabled, false);
   assert.ok(notices.includes("Billing printer disconnected"));

@@ -108,6 +108,9 @@ test("creates a sellable, barcode-ready POS product and a corresponding stock mo
   assert.equal(product.stock, 10);
   assert.equal(product.sellable, true);
   assert.equal(product.purchasable, false);
+  assert.match(product.sku, /^[1-9]\d{4}$/);
+  assert.equal(product.internalBarcode, product.sku);
+  assert.equal(movement.barcode, product.sku);
   assert.equal(product.barcode.length, 13);
   assert.equal(product.barcode.at(-1), ean13CheckDigit(product.barcode.slice(0, 12)));
   assert.equal(movement.sourceQuantity, 5);

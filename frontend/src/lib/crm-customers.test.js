@@ -15,6 +15,30 @@ const bills = [
   {customerName:'Sam',customerMobile:'9876543211',total:40},
   {total:50},
 ];
+test('CRM hides anonymous customer placeholders and preserves supplied customer details', () => {
+  const ledger = [
+    { customerName: 'Customer', total: 156 },
+    { customerName: 'Walk-in', total: 20 },
+    { customerName: 'Guest', total: 30 },
+    { customerName: 'aswin', customerMobile: '7510322280', total: 956 },
+    { customerName: 'Customer', customerMobile: '9876543210', total: 10 },
+    { customerName: 'Sam', total: 40 },
+  ];
+  const rows = buildCustomerRows(ledger, [], [{ name: 'Customer', mobile: '' }]);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(row => row.recordId).sort(), ['7510322280', '9876543210', 'sam']);
+  assert.equal(ledger.length, 6, 'Sales records are not removed');
+});
+
+test('provided CRM edits can identify a previously anonymous customer', () => {
+  const rows = buildCustomerRows([{ customerName: 'Customer', total: 156 }], [{ id: 'customer', values: ['Alex', 'Not provided', '156', 'Rice'] }]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][0], 'Alex');
+});
+
+test('customers with names in local languages are kept without a phone number', () => {
+  assert.equal(buildCustomerRows([{ customerName: 'അശ്വിൻ', total: 50 }]).length, 1);
+});
 test('deduplicates customers with multiple channels and preserves existing details', () => {
   const rows=buildCustomerRows(bills,[{id:'9876543210',values:['Alex Ltd','+91 9876543210','160','Rice']}]);
   assert.equal(rows.length,2);assert.equal(rows[0][0],'Alex Ltd');assert.equal(rows[0][2],'160');

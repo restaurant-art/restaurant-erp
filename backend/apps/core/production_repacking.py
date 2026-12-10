@@ -1,10 +1,15 @@
 """Post packing and unpacking to the same ledger used by purchasing and POS."""
 
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
+
+from django.utils import timezone
 
 from .production_domain import UNITS, fail, money, number, quantity
 from .production_models import KitchenItem, KitchenLocation
 from .production_products import save_product
+from .global_product_codes import reserve_product_sku
+from .internal_barcodes import InternalBarcodeError
 from .production_purchase import shared
 from .production_service import HANDLERS, allocate, issue_allocations, receive, scoped
 from .product_state import require_product_enabled
@@ -39,15 +44,13 @@ def output_product(tx, source, products, index, grams, line):
         product = {**existing, **prices}
     else:
         size = format(grams.normalize(), "f")
-        # Product Master assigns a five-digit barcode in the same transaction.
-        serial = tx.pk.int % 10**14
-        sku = f"9{serial:014d}{index:02d}"
-        used_skus = {str(row.get("sku")) for row in products.values()}
-        while sku in used_skus:
-            serial = (serial + 1) % 10**14
-            sku = f"9{serial:014d}{index:02d}"
+        product_id = f"RPK-{tx.pk.hex}-{index}"
+        try:
+            sku = reserve_product_sku(tx.site.store_id, product_id)
+        except InternalBarcodeError as error:
+            fail(str(error))
         product = {
-            "id": f"RPK-{tx.pk.hex}-{index}", "sku": sku,
+            "id": product_id, "sku": sku,
             "name": f"{source['name']} - {size} g pack", "unit": "pack", "status": "Active",
             "purchasable": False, "sellable": True, "productType": "sellable",
             "productionConsumption": False, "productionBaseUnit": "g", "productionUnitFactor": size,
@@ -79,6 +82,13 @@ def repack(tx, data):
     for index, line in enumerate(lines, 1):
         if not isinstance(line, dict):
             fail("Enter valid repack lines.")
+        if direction == "pack":
+            try:
+                day = date.fromisoformat(line.get("expiry_date"))
+            except (TypeError, ValueError):
+                fail(f"Enter a valid expiry date for pack line {index}.")
+            if day < timezone.localdate():
+                fail("The pack expiry date must be today or later.")
         product = products.get(str(line.get("product_id"))) if reverse or reconcile else None
         if (reverse or reconcile) and not product:
             fail("Choose an existing repacked product.")
@@ -141,6 +151,12 @@ def repack(tx, data):
             linked_items.append(pack_item.pk)
         cost = money(sum(Decimal(entry["cost"]) for entry in allocations))
         expiry = min((balance.lot.expires_at for balance, _ in picks if balance.lot.expires_at), default=None)
+        if direction == "pack":
+            if expiry and day > timezone.localdate(expiry):
+                fail(f"The bulk stock used expires on {timezone.localdate(expiry)}. Choose that date or earlier.")
+            end_of_day = timezone.make_aware(datetime.combine(day, time.max))
+            expiry = min(end_of_day, expiry) if expiry else end_of_day
+        expiry_date = timezone.localdate(expiry).isoformat() if expiry else ""
         if received:
             receive(tx, target_item, location, received, cost, f"RPK-{tx.pk.hex}:{index}", "repack_in",
                     expires=expiry, pack_size=target_item.pack_size,
@@ -153,11 +169,11 @@ def repack(tx, data):
             "sourceItemId": source["id"], "sourceItemName": source["name"], "sourceQuantity": float(total_grams / display_factor),
             "sourceUnit": display_unit, "outputItemId": product["id"], "outputItemName": product["name"],
             "outputQuantity": int(count), "outputUnit": product["unit"], "packSizeGrams": float(grams),
-            "barcode": product["internalBarcode"], "date": str(tx.business_date),
+            "barcode": product["internalBarcode"], "date": str(tx.business_date), "expiryDate": expiry_date,
             "createdAt": tx.created_at.isoformat(), "productionTransaction": str(tx.pk), "carryingValue": str(cost),
             **({"reconciliationReason": tx.reason} if reconcile else {}),
         })
-        outputs.append({"product": product, "packCount": int(count)})
+        outputs.append({"product": product, "packCount": int(count), "expiryDate": expiry_date, "movementId": history[-1]["id"]})
     ledger = shared(tx.site, "inventory-transactions")
     ledger.state_value = history + ledger.state_value
     ledger.save(update_fields=["state_value", "updated_at"])

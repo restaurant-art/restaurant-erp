@@ -1,6 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inventoryStockRows, decorateInventoryStockRows, filterInventoryStockRows, inventoryCountPhysical } from "./inventory-stock-list.js";
+import { inventoryStockRows, decorateInventoryStockRows, filterInventoryStockRows, inventoryCountPhysical, stockTakeProducts, addStockCountQuantity } from "./inventory-stock-list.js";
+import { stockCountWorkbook, reviewStockCountWorkbook, STOCK_COUNT_COLUMNS } from "./stock-count-excel.js";
+
+test("repeat scans add to the entered count with ledger precision", () => {
+  assert.equal(addStockCountQuantity(undefined, "5"), "5");
+  assert.equal(addStockCountQuantity("5", "3"), "8");
+  assert.equal(addStockCountQuantity("0.1", "0.2"), "0.3");
+  assert.equal(addStockCountQuantity("0.999999", "1e-6"), "1");
+  assert.equal(addStockCountQuantity("99999999999999.999998", ".000001"), "99999999999999.999999");
+  assert.equal(addStockCountQuantity("99999999999999.999999", ".000001"), null);
+  assert.equal(addStockCountQuantity("3", ""), null);
+  assert.equal(addStockCountQuantity("3", "0.0000001"), null);
+  assert.equal(addStockCountQuantity("3", "0"), "3");
+});
+
+test("full stock take and its Excel sheet use one total for two purchases of the same SKU", async () => {
+  const lot = { item: 5, sku: "10001", name: "Sugar KG", count_unit: "kg", count_factor: 1000, count_basis: "total" };
+  const rows = stockTakeProducts([{ ...lot, balance: 7, quantity: "2000" }, { ...lot, balance: 8, quantity: "3500" }]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].quantity, 5.5);
+  const xml = new TextDecoder().decode(await stockCountWorkbook(rows).arrayBuffer());
+  assert.equal(xml.split("Sugar KG").length - 1, 1);
+  const uploaded = reviewStockCountWorkbook([{ cells: STOCK_COUNT_COLUMNS },
+    { cells: ["10001", "Sugar KG", "sku:10001", "5.5", "kg", "4.5"] }], rows);
+  assert.deepEqual(uploaded, { quantities: { "sku:10001": "4.5" }, errors: [], filled: 1 });
+});
 
 const fixture = () => ({
   items: [

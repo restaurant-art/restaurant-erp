@@ -265,7 +265,7 @@ export async function saveActivePosDraft(key, owner, active, approvalToken) {
     body: JSON.stringify({ key, value: sanitize(value), expectedUpdatedAt: row?.updated_at ?? null, mutationId: crypto.randomUUID(),
       ...(approvalToken ? { approvalTokens: { pos_item_delete: approvalToken } } : {}) }),
   });
-  if (approvalToken) {
+  {
     const next = synchronizer.acceptExternalWrite(key, saved, owner);
     const rejected = failures.get(key);
     failures.delete(key); pending.delete(key);
@@ -273,8 +273,6 @@ export async function saveActivePosDraft(key, owner, active, approvalToken) {
     report();
     if (JSON.stringify(next) !== JSON.stringify(saved.state_value))
       syncLocalStateKeyToCloud(key, { row: saved }).catch(() => {});
-  } else {
-    await syncLocalStateKeyToCloud(key, { row: saved });
   }
   return saved.state_value;
 }
@@ -286,7 +284,7 @@ export async function restoreRejectedPosDrafts() {
   if (previous) await previous.catch(() => {});
   const sync = synchronizer;
   const keys = [...failures].filter(([key, message]) => /^vestora-pos-drafts-[A-Za-z0-9_-]+$/.test(key)
-    && allowedKey(key) && isBillApprovalError(message)).map(([key]) => key);
+    && allowedKey(key) && (isBillApprovalError(message) || /changed on another computer|changes are arriving from another computer/i.test(message))).map(([key]) => key);
   for (const key of keys) {
     await sync.settle(key);
     const rows = await cloudJson(`/api/cloud/state/?key=${encodeURIComponent(key)}`);

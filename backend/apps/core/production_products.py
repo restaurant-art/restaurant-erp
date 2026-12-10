@@ -37,8 +37,8 @@ def validate_import_product(product):
     if product.get("status", "Active") not in ("Active", "Inactive"):
         fail(f"{product['name']}: Status must be Active or Inactive.")
     sku = str(product.get("sku") or "").strip()
-    if sku and not re.fullmatch(r"[1-9][0-9]{4}", sku):
-        fail(f"{product['name']}: SKU must be five digits from 10000 to 99999.")
+    if sku and not re.fullmatch(r"[1-9][0-9]{3,63}", sku):
+        fail(f"{product['name']}: SKU must be 4 to 64 digits, starting with a non-zero digit.")
     for field in ("price", "mrp", "sellingPrice", "wholesalePrice", "ecommercePrice", "cardPrice", "reorder"):
         value = product.get(field)
         if value not in (None, ""):

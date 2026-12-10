@@ -1,6 +1,14 @@
 export const posterSizes = { square: [1080,1080], portrait: [1080,1350], landscape: [1200,628] };
 export const flyerSizes = { "A4 flyer": [1240,1754], "A5 flyer": [874,1240], "DL flyer": [708,1676] };
 export const creativeSizes = {...posterSizes,...flyerSizes};
+const templateStyles = {
+  forest:{layout:"editorial",fontFamily:"modern",pattern:"orbits",cardStyle:"soft"},
+  cream:{layout:"centered",fontFamily:"editorial",pattern:"frame",cardStyle:"outline"},
+  clean:{layout:"editorial",fontFamily:"modern",pattern:"none",cardStyle:"outline"},
+  sunset:{layout:"centered",fontFamily:"bold",pattern:"blocks",cardStyle:"bold"},
+  midnight:{layout:"centered",fontFamily:"editorial",pattern:"frame",cardStyle:"outline"},
+  berry:{layout:"immersive",fontFamily:"bold",pattern:"orbits",cardStyle:"bold"},
+};
 export const posterTemplates = [
   {id:"forest",name:"Botanical",tag:"Fresh & organic",background:"#103e34",foreground:"#fffdf3",accent:"#e0ef9c",secondary:"#246d57"},
   {id:"cream",name:"Sunday market",tag:"Warm & welcoming",background:"#fff3df",foreground:"#542e28",accent:"#b93d34",secondary:"#f3cf9d"},
@@ -8,7 +16,19 @@ export const posterTemplates = [
   {id:"sunset",name:"Mango season",tag:"Bright & playful",background:"#fff1c9",foreground:"#652d18",accent:"#ce4725",secondary:"#ffc853"},
   {id:"midnight",name:"After hours",tag:"Elegant & premium",background:"#191d32",foreground:"#fff7e9",accent:"#ebc985",secondary:"#343552"},
   {id:"berry",name:"Berry pop",tag:"Bold & expressive",background:"#54223f",foreground:"#fff5f7",accent:"#ffc4d6",secondary:"#913c64"},
-];
+  {id:"spice",name:"Spice kitchen",tag:"Restaurant specials",background:"#7b251f",foreground:"#fff4de",accent:"#ffcf73",secondary:"#a94329",layout:"editorial",fontFamily:"editorial",pattern:"frame",cardStyle:"bold",cornerRadius:12},
+  {id:"mint",name:"Fresh market",tag:"Grocery & produce",background:"#eaf4dc",foreground:"#194734",accent:"#286448",secondary:"#d0e6bc",layout:"centered",fontFamily:"modern",pattern:"orbits",cardStyle:"soft",cornerRadius:32},
+  {id:"cobalt",name:"Big weekend",tag:"Bold retail offers",background:"#173bb1",foreground:"#ffffff",accent:"#ffe168",secondary:"#245cde",layout:"editorial",fontFamily:"bold",pattern:"blocks",cardStyle:"bold",cornerRadius:8},
+  {id:"festive",name:"Golden celebration",tag:"Festivals & occasions",background:"#3d2849",foreground:"#fff8e8",accent:"#f1cf88",secondary:"#664468",layout:"centered",fontFamily:"editorial",pattern:"frame",cardStyle:"outline",cornerRadius:18},
+  {id:"roast",name:"Coffee house",tag:"Cafe & bakery",background:"#efe4d2",foreground:"#422c25",accent:"#7d4835",secondary:"#d8bda0",layout:"editorial",fontFamily:"editorial",pattern:"stripes",cardStyle:"soft",cornerRadius:8},
+  {id:"rose",name:"Sweet moments",tag:"Desserts & gifting",background:"#fce8e4",foreground:"#6b263f",accent:"#a43258",secondary:"#f0c6cd",layout:"centered",fontFamily:"editorial",pattern:"dots",cardStyle:"bold",cornerRadius:36},
+].map(t=>({backgroundStyle:"solid",headlineScale:100,textAlign:"left",cornerRadius:24,gridGap:18,...templateStyles[t.id],...t}));
+export function applyPosterTemplate(draft,templateId) {
+  const t=posterTemplates.find(item=>item.id===templateId);
+  if(!t)return draft;
+  const {id,name,tag,...style}=t;
+  return {...draft,...style,template:id};
+}
 export const imageDefaults={imageZoom:100,imageX:0,imageY:0,imageRotation:0,imageBrightness:100,imageContrast:100,imageSaturation:100,imageFlip:false,imageFit:"contain"};
 export const fontFamilies={modern:"Arial, sans-serif",editorial:"Georgia, serif",bold:"Impact, Arial, sans-serif"};
 export function blankFlyerProduct(index=0) {
@@ -97,6 +117,11 @@ async function background(ctx,p,s,w,h) {
   if(p.pattern==="orbits"){
     ctx.lineWidth=Math.max(2,w*.002);for(let i=0;i<4;i++){ctx.beginPath();ctx.arc(w*.93,h*.12,w*(.18+i*.045),0,Math.PI*2);ctx.stroke();}
     ctx.beginPath();ctx.arc(w*.02,h*.94,w*.27,0,Math.PI*2);ctx.fill();
+  }else if(p.pattern==="frame"){
+    ctx.globalAlpha=.38;rounded(ctx,w*.022,h*.016,w*.956,h*.968,Math.min(w,h)*.012,null,s.accent);
+    ctx.globalAlpha=.16;rounded(ctx,w*.03,h*.022,w*.94,h*.956,Math.min(w,h)*.008,null,s.accent);
+  }else if(p.pattern==="blocks"){
+    ctx.globalAlpha=.14;ctx.fillRect(w*.72,0,w*.28,h);ctx.fillRect(0,h*.82,w,h*.18);
   }else if(p.pattern==="dots"){
     const step=Math.max(28,w*.04);for(let x=step/2;x<w;x+=step)for(let y=step/2;y<h;y+=step){ctx.beginPath();ctx.arc(x,y,2.2,0,Math.PI*2);ctx.fill();}
   }else if(p.pattern==="stripes"){
@@ -168,21 +193,21 @@ async function poster(ctx,p,s,w,h) {
     box={x:w-pad-frameWidth,y:h*.15,w:frameWidth,h:Math.min(h*.70,h*.63*frameScale)};
   }else if(!wide&&!hero){
     const bottom=h*(String(p.actualRate??'').trim()?.735:.845);
-    const frameHeight=Math.min(bottom-h*.42,h*(center?.34:.29)*frameScale);
+    const frameHeight=Math.min(bottom-h*.385,h*(center?.36:.34)*frameScale);
     const frameWidth=center?Math.min(content,w*.68*Math.min(1.15,Math.sqrt(frameScale))):content;
     box={x:(w-frameWidth)/2,y:bottom-frameHeight,w:frameWidth,h:frameHeight};
   }
   if(hero){ty=h*.22;tw=wide?content*.7:content;}
   const align=center?"center":p.textAlign;
   const titleSize=(wide?w*.052:w*.075)*clamp(p.headlineScale??100,60,140)/100;
-  const subtitleY=hero?h*.50:wide?h*.45:h*.35;
+  const subtitleY=hero?h*.50:wide?h*.45:h*.31;
   text(ctx,p.headline,pad,ty,tw,titleSize,3,s.foreground,{fontFamily:p.fontFamily,align,maxHeight:subtitleY-ty-h*.025});
   const subtitleHeight=!wide&&box?Math.min(h*.055,box.y-subtitleY-h*.015):wide?h*.09:h*.055;
   text(ctx,p.subtitle,pad,subtitleY,tw,wide?w*.019:w*.024,2,s.foreground,{weight:400,align,maxHeight:subtitleHeight});
   if(box){
     ctx.save();ctx.globalAlpha=.12;rounded(ctx,box.x+10,box.y+10,box.w,box.h,clamp(p.cornerRadius??24,0,50),s.accent);ctx.restore();
     if(bitmap)photo(ctx,bitmap,box,p,clamp(p.cornerRadius??24,0,50));
-    else{ctx.save();ctx.globalAlpha=.15;rounded(ctx,box.x,box.y,box.w,box.h,clamp(p.cornerRadius??24,0,50),s.accent);ctx.restore();text(ctx,"YOUR PRODUCT. THE SPOTLIGHT.",box.x+20,box.y+box.h*.47,box.w-40,w*.025,1,s.foreground,{align:"center"});}
+    else{ctx.save();ctx.globalAlpha=.15;rounded(ctx,box.x,box.y,box.w,box.h,clamp(p.cornerRadius??24,0,50),s.accent);ctx.restore();text(ctx,"YOUR PRODUCT. THE SPOTLIGHT.",box.x+20,box.y+box.h*.47,box.w-40,w*.029,1,s.foreground,{align:"center"});}
   }
   if(String(p.actualRate??"").trim()){
     const y=wide?h*.60:h*.755,rateWidth=wide?tw:content,cw=rateWidth*.45;

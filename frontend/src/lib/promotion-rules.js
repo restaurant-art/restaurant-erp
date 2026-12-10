@@ -22,15 +22,15 @@ const num = value => Number(value || 0);
 const round = value => Math.round((value + Number.EPSILON) * 100) / 100;
 const phone = value => String(value || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
 export function newPromotion(template = 'percent') {
-  return { ruleVersion: 2, scheduleVersion: 1, template, name: '', type: promotionTemplates.find(t => t.id === template)?.title || 'Promotion', status: 'Active', productIds: [], rewardProductIds: [], productDiscounts: [], discountMode: ['flat', 'spend-flat', 'bundle', 'coupon', 'product-discounts'].includes(template) ? 'amount' : 'percent', discountValue: ['bogo', 'buy-get'].includes(template) ? '100' : '', minimumOrder: '', minimumQuantity: '1', buyQuantity: '1', rewardQuantity: '1', quantityCap: '1', bundleLines: [], tiers: [{ quantity: '3', percent: '5' }, { quantity: '6', percent: '10' }], runDays: [...promotionDays], startTime: template === 'happy' ? '16:00' : '', endTime: template === 'happy' ? '19:00' : '', startDate: '', endDate: '', couponCode: '' };
+  return { ruleVersion: 2, scheduleVersion: 1, allDay: template !== 'happy', template, name: '', type: promotionTemplates.find(t => t.id === template)?.title || 'Promotion', status: 'Active', productIds: [], rewardProductIds: [], productDiscounts: [], discountMode: ['flat', 'spend-flat', 'bundle', 'coupon', 'product-discounts'].includes(template) ? 'amount' : 'percent', discountValue: ['bogo', 'buy-get'].includes(template) ? '100' : '', minimumOrder: '', minimumQuantity: '1', buyQuantity: '1', rewardQuantity: '1', quantityCap: '1', bundleLines: [], tiers: [{ quantity: '3', percent: '5' }, { quantity: '6', percent: '10' }], runDays: [...promotionDays], startTime: template === 'happy' ? '16:00' : '', endTime: template === 'happy' ? '19:00' : '', startDate: '', endDate: '', couponCode: '' };
 }
 export function editablePromotion(offer) {
-  if (offer.ruleVersion === 2) return { ...newPromotion(offer.template), ...offer, scheduleVersion: 1, ...(offer.scheduleVersion !== 1 && offer.template !== 'happy' ? { startTime: '', endTime: '' } : {}) };
-  const template = ({ 'Time based': 'happy', Percentage: 'percent', BOGO: 'buy-get', Combo: 'bundle', Coupon: 'coupon' })[offer.type] || 'percent';
+  if (offer.ruleVersion === 2) return { ...newPromotion(offer.template), ...offer, allDay: offer.allDay ?? (offer.template !== 'happy' && (offer.scheduleVersion !== 1 || !(offer.startTime || offer.endTime))), scheduleVersion: 1, ...(offer.scheduleVersion !== 1 && offer.template !== 'happy' ? { startTime: '', endTime: '' } : {}) };
+  const template = ({ 'Time based': 'happy', Percentage: 'percent', BOGO: offer.freeProductId && offer.freeProductId !== offer.buyProductId ? 'buy-get' : 'bogo', Combo: 'bundle', Coupon: 'coupon' })[offer.type] || 'percent';
   let runDays = promotionDays.filter(day => String(offer.days || '').toLowerCase().includes(day.slice(0,3).toLowerCase()));
   if (/monday\s*-\s*friday/i.test(offer.days)) runDays = promotionDays.slice(0,5);
   if (!runDays.length || /every day/i.test(offer.days)) runDays = [...promotionDays];
-  return { ...newPromotion(template), ...offer, ruleVersion: 2, scheduleVersion: 1, template, discountValue: ['bogo', 'buy-get'].includes(template) ? '100' : String(offer.discountValue ?? String(offer.discount || '').match(/\d+(?:\.\d+)?/)?.[0] ?? ''), productIds: offer.buyProductId ? [offer.buyProductId] : [], rewardProductIds: offer.freeProductId ? [offer.freeProductId] : [], bundleLines: (offer.comboProductIds || []).map(itemId => ({ itemId, quantity: '1' })), runDays };
+  return { ...newPromotion(template), ...offer, ruleVersion: 2, scheduleVersion: 1, template, firstPurchaseOnly: template === 'coupon' && /first order|new customers/i.test(`${offer.discount || ''} ${offer.days || ''}`), discountValue: ['bogo', 'buy-get'].includes(template) ? '100' : String(offer.discountValue ?? String(offer.discount || '').match(/\d+(?:\.\d+)?/)?.[0] ?? ''), productIds: offer.buyProductId ? [offer.buyProductId] : [], rewardProductIds: offer.freeProductId ? [offer.freeProductId] : [], bundleLines: (offer.comboProductIds || []).map(itemId => ({ itemId, quantity: '1' })), runDays };
 }
 
 const validTime = value => /^([01]\d|2[0-3]):[0-5]\d$/.test(value || '');
@@ -40,14 +40,14 @@ function validDate(value) {
   return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
 }
 export function promotionScheduleError(offer) {
-  if ((offer.scheduleVersion === 1 || offer.template === 'happy') && (!validTime(offer.startTime) || !validTime(offer.endTime) || offer.startTime === offer.endTime)) return 'Choose valid, different start and end times.';
+  if (!offer.allDay && (offer.scheduleVersion === 1 || offer.template === 'happy') && (!validTime(offer.startTime) || !validTime(offer.endTime) || offer.startTime === offer.endTime)) return 'Choose valid, different start and end times.';
   if ((offer.startDate && !validDate(offer.startDate)) || (offer.endDate && !validDate(offer.endDate))) return 'Choose valid start and end dates.';
   if (offer.startDate && offer.endDate && offer.endDate < offer.startDate) return 'End date cannot be before the start date.';
   return '';
 }
 export function promotionScheduleLabel(offer) {
-  const timed = offer.scheduleVersion === 1 || offer.template === 'happy';
-  const time = timed ? `${offer.startTime || 'Choose start'} – ${offer.endTime || 'Choose end'}${offer.endTime < offer.startTime ? ' (+1 day)' : ''}` : offer.window || 'All day';
+  const timed = !offer.allDay && (offer.scheduleVersion === 1 || offer.template === 'happy');
+  const time = timed ? `${offer.startTime || 'Choose start'} – ${offer.endTime || 'Choose end'}${offer.endTime < offer.startTime ? ' (+1 day)' : ''}` : offer.allDay ? 'All day' : offer.window || 'All day';
   const dates = offer.startDate || offer.endDate ? `${offer.startDate || 'Any date'} → ${offer.endDate || 'No end date'}` : '';
   return { time, dates };
 }
@@ -56,7 +56,7 @@ export function promotionAvailability(offer, value = new Date()) {
   const invalid = promotionScheduleError(offer); if (invalid) return invalid;
   const now = new Date(value); if (!Number.isFinite(now.getTime())) return 'Could not check the offer time.';
   const anchor = new Date(now);
-  if (offer.scheduleVersion === 1 || offer.template === 'happy') {
+  if (!offer.allDay && (offer.scheduleVersion === 1 || offer.template === 'happy')) {
     const minute = time => Number(time.slice(0,2)) * 60 + Number(time.slice(3));
     const start = minute(offer.startTime), end = minute(offer.endTime), current = now.getHours()*60+now.getMinutes();
     if (!(start < end ? current >= start && current < end : current >= start || current < end)) return 'This offer is outside its active time.';
@@ -77,7 +77,7 @@ export function promotionSummary(offer) {
   if (offer.template === 'tier') return (offer.tiers || []).map(t => `${t.quantity}+ units: ${t.percent}% off`).join(' · ');
   if (offer.template === 'bundle') return `${saving} per complete bundle`;
   if (offer.template === 'fixed-quantity') return `Buy ${offer.minimumQuantity}+; ${saving} on up to ${offer.quantityCap} units`;
-  return `${saving}${offer.template === 'flat' ? ' per unit' : ''}${num(offer.minimumOrder) ? ` above ₹${num(offer.minimumOrder)}` : ''}${offer.template === 'first' ? ' on first purchase' : ''}${offer.template === 'coupon' ? ` · ${offer.couponCode}` : ''}`;
+  return `${saving}${offer.template === 'flat' ? ' per unit' : ''}${num(offer.minimumOrder) ? ` above ₹${num(offer.minimumOrder)}` : ''}${(offer.template === 'first' || (offer.template === 'coupon' && offer.firstPurchaseOnly)) ? ' on first purchase' : ''}${offer.template === 'coupon' ? ` · ${offer.couponCode}` : ''}`;
 }
 export function validatePromotion(offer) {
   if (!offer.name?.trim()) return 'Enter an offer name.';
@@ -130,7 +130,7 @@ export function evaluatePromotion(offer, cart, context = {}) {
     return [...list].sort((a,b) => a.price-b.price).map(l => { const qty = Math.min(l.qty,remaining); remaining -= qty; return { ...l, qty }; }).filter(l => l.qty > 0);
   };
   const reward = list => offer.discountMode === 'amount' ? num(offer.discountValue) : total(list)*num(offer.discountValue)/100;
-  if (offer.template === 'first') {
+  if (offer.template === 'first' || (offer.template === 'coupon' && offer.firstPurchaseOnly)) {
     const mobile = phone(context.customerMobile);
     if (!/^\d{10}$/.test(mobile) || !Array.isArray(context.orderHistory)) return fail('Enter a customer mobile number to check purchase history.');
     if (context.orderHistory.some(b => phone(b.customerMobile) === mobile && !['Void','Voided','Cancelled'].includes(b.status))) return fail('This customer already has a recorded purchase.');

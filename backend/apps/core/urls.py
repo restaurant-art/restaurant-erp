@@ -3,11 +3,12 @@ from rest_framework.routers import DefaultRouter
 
 from . import views
 from . import cloud_views
-from . import barcode_views, production_views
+from . import barcode_views, production_views, branch_transfers
 from . import training_otp
 from . import otp_status
-from . import gate_views
+from . import gate_views, gate_report_views
 from . import pine_cloud
+from . import vesty
 
 router = DefaultRouter()
 router.register("restaurants", views.RestaurantViewSet)
@@ -37,6 +38,8 @@ router.register("device-logins", views.DeviceLoginViewSet)
 router.register("report-exports", views.ReportExportViewSet)
 
 urlpatterns = [
+    path("vesty/<str:store_id>/chat/", vesty.chat),
+    path("vesty/<str:store_id>/reports/", vesty.report_directory),
     path("cloud/pine-labs/<str:store_id>/connection/", pine_cloud.connection),
     path("cloud/pine-labs/<str:store_id>/payment/<str:action>/", pine_cloud.payment),
     path("cloud/pine-labs/<str:store_id>/print/", pine_cloud.print_job),
@@ -48,12 +51,16 @@ urlpatterns = [
     path("barcodes/<str:store_id>/jobs/", barcode_views.jobs),
     path("barcodes/<str:store_id>/jobs/<uuid:job_id>/handoff/", barcode_views.handoff),
     path("production/<str:store_id>/", production_views.workspace),
+    path("production/<str:store_id>/branch-transfers/", branch_transfers.transfers),
     path("production/<str:store_id>/setup/", production_views.setup),
     path("production/<str:store_id>/command/", production_views.command),
     path("production/<str:store_id>/product-import/", production_views.product_import),
+    path("production/<str:store_id>/stock-adjustments/", production_views.stock_adjustments),
+    path("production/<str:store_id>/product-history/", production_views.product_history),
     path("production/<str:store_id>/reports/", production_views.reports),
     path("production/<str:store_id>/sale-costs/", production_views.sale_costs),
     path('gate/visits/', gate_views.visits),
+    path('gate/report/', gate_report_views.report),
     path('gate/visits/<uuid:visit_id>/<str:action>/', gate_views.movement),
     path("", include(router.urls)),
     path("dashboard/", views.dashboard),

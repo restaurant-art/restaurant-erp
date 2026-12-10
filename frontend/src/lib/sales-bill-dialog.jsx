@@ -1,3 +1,4 @@
+import { unitLabel } from "./unit-display.js";
 import React, { useEffect, useRef } from "react";
 import { ReceiptText, X } from "lucide-react";
 import "./sales-bill-dialog.css";
@@ -44,7 +45,7 @@ export function SalesBillDialog({ bill, refunds = [], onClose }) {
         <h3>Items <span>({items.length})</span></h3>
         <div className="sales-bill-table-scroll" tabIndex={0} role="region" aria-label="Bill items">
           <table><thead><tr><th>#</th><th>Product</th><th>Unit</th><th>Qty</th><th>MRP</th><th>Rate</th><th>GST rate</th><th>Amount</th></tr></thead>
-            <tbody>{items.map((item, index) => <tr key={index}><td>{index + 1}</td><td><strong>{item.name || "Unnamed item"}</strong>{(item.sku || item.barcode || item.hsnCode) && <small>{[item.sku && `SKU: ${item.sku}`, item.barcode && `Barcode: ${item.barcode}`, item.hsnCode && `HSN: ${item.hsnCode}`].filter(Boolean).join(" · ")}</small>}</td><td>{item.salesUnit || item.unit || "—"}</td><td>{item.qty ?? "—"}</td><td>{money(item.mrp)}</td><td>{money(item.price)}</td><td>{item.tax !== undefined && item.tax !== null ? `${item.tax}%` : "—"}</td><td>{money(Number(item.qty || 0) * Number(item.price || 0))}</td></tr>)}
+            <tbody>{items.map((item, index) => <tr key={index}><td>{index + 1}</td><td><strong>{item.name || "Unnamed item"}</strong>{(item.sku || item.barcode || item.hsnCode) && <small>{[item.sku && `SKU: ${item.sku}`, item.barcode && `Barcode: ${item.barcode}`, item.hsnCode && `HSN: ${item.hsnCode}`].filter(Boolean).join(" · ")}</small>}</td><td>{unitLabel(item.salesUnit || item.unit || "—")}</td><td>{item.qty ?? "—"}</td><td>{money(item.mrp)}</td><td>{money(item.price)}</td><td>{item.tax !== undefined && item.tax !== null ? `${item.tax}%` : "—"}</td><td>{money(Number(item.qty || 0) * Number(item.price || 0))}</td></tr>)}
               {!items.length && <tr><td colSpan={8}>Item details were not saved for this bill.</td></tr>}</tbody>
           </table>
         </div>

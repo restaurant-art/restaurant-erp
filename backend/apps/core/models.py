@@ -72,6 +72,27 @@ class Role(TimeStampedModel):
 
 
 class User(AbstractUser):
+    name_key = models.CharField(max_length=950, unique=True, null=True, editable=False)
+
+    @staticmethod
+    def normalized_name(value):
+        return " ".join(value.split()).casefold()
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if fields is None or {"first_name", "last_name"}.intersection(fields):
+            key = self.normalized_name(self.get_full_name()) or None
+            # Existing accounts that shared a name before uniqueness was introduced
+            # may keep it until their name is edited.
+            if self.pk and self.name_key is None and key:
+                old = type(self).objects.filter(pk=self.pk).values_list("first_name", "last_name").first()
+                if old and key == self.normalized_name(" ".join(old)):
+                    key = None
+            self.name_key = key
+            if fields is not None:
+                kwargs["update_fields"] = set(fields) | {"name_key"}
+        return super().save(*args, **kwargs)
+
     class UserType(models.TextChoices):
         SUPER_ADMIN = "super_admin", "Super Admin"
         OWNER = "owner", "Restaurant Owner"
@@ -463,6 +484,21 @@ class Printer(TenantModel):
     is_active = models.BooleanField(default=True)
 
 
+class ProductChange(models.Model):
+    store_id = models.CharField(max_length=100)
+    product_id = models.TextField()
+    occurred_at = models.DateTimeField(default=timezone.now)
+    action = models.CharField(max_length=80)
+    actor_id = models.PositiveBigIntegerField()
+    actor_name = models.TextField()
+    login_id = models.TextField()
+    changes = models.JSONField(default=dict)
+    reason = models.TextField(blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["store_id", "product_id", "-id"], name="product_change_lookup")]
+
+
 class AuditLog(TimeStampedModel):
     restaurant = models.ForeignKey(Restaurant, on_delete=models.CASCADE, null=True, blank=True)
     branch = models.ForeignKey(Branch, on_delete=models.SET_NULL, null=True, blank=True)
@@ -678,3 +714,16 @@ class BarcodePrintJob(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["store_id", "-created_at"], name="barcode_job_store_date")]
+
+class StoreProductSku(models.Model):
+    code = models.CharField(max_length=64)
+    store_id = models.CharField(max_length=180)
+    product_id = models.CharField(max_length=180)
+    allocated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("store_id", "code"), name="store_sku_code"),
+            models.UniqueConstraint(fields=("store_id", "product_id"), name="store_sku_product"),
+            models.CheckConstraint(condition=models.Q(code__regex=r"^[1-9][0-9]{3,63}$"), name="store_sku_digits"),
+        ]

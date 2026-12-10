@@ -3,8 +3,10 @@ import { BarChart3, Clock, ReceiptText, PackageSearch, Percent, History, Buildin
 import { financeReportGroups } from "./finance-reports.js";
 import { productionReportCatalog } from "./production-reports-hub.jsx";
 import { ReportDirectory } from "./report-directory.jsx";
+import { purchasingReportCatalog } from "./purchasing-reports.js";
 
 export const salesReportGroups = [
+  { title: "Purchase, inventory & logistics", reports: purchasingReportCatalog.map(([name, description]) => [name, description, Truck, "green"]) },
   { title: "Sales & billing", reports: [
     ["Daily sales", "Bills, payments, GST, discounts, and daily totals.", ReceiptText, "green"],
     ["Item-wise sales", "Products sold, quantities, selling rates, and sales values.", PackageSearch, "blue"],
@@ -46,6 +48,6 @@ export function SalesReportsHub({ availableReports, availableFinanceReports = []
     reports: group.reports.filter(([name]) => available[group.module].includes(name)),
   }));
   const open = { sales: onSelect, finance: onSelectFinance, production: onSelectProduction };
-  return <ReportDirectory className="screen" title="All reports" description="Sales, finance, and production reports in one searchable directory."
+  return <ReportDirectory className="screen" title="All reports" description="Sales, purchases, returns, inventory, finance and production in one searchable directory."
     groups={groups} onSelect={(name, module) => open[module]?.(name)} />;
 }

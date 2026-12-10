@@ -10,6 +10,99 @@ from .test_pack_stock import PackFixture
 
 
 class InventoryListCorrectionTests(PackFixture, TestCase):
+    def sku_key(self, item):
+        products = SharedAppState.objects.get(state_key="vestora-inventory-A").state_value
+        return "sku:" + next(p["sku"] for p in products if p["id"] == item.legacy_key)
+
+    def test_one_sku_total_across_two_receipts(self):
+        item = self.product("sugar", enabled=False, unit="kg")
+        for amount in (4, 6):
+            self.purchase_packs(item, amount)
+        untouched = self.product("other", enabled=False, unit="kg")
+        self.purchase_packs(untouched, 5)
+        lots = KitchenBalance.objects.filter(lot__item=item).order_by("pk")
+        for total, expected in [(10, [4000, 6000]), (8, [2000, 6000]), (11, [2000, 9000]), (0, [0, 0])]:
+            count = self.start_list()
+            balances = [r["balance"] for r in count["expected"] if r["item"] == item.pk]
+            self.cmd("inventory_record_count", {"count": count["id"], "product_totals": [
+                {"key": self.sku_key(item), "quantity": total, "balances": balances}]})
+            self.cmd("inventory_adjust_count", {"count": count["id"], "reason": "Shelf total"})
+            self.assertEqual(list(lots.values_list("quantity", flat=True)), expected)
+        self.assertEqual(KitchenBalance.objects.get(lot__item=untouched).quantity, 5000)
+
+    def test_one_pack_total_preserves_loose_contents_across_receipts(self):
+        item = self.product("packed sugar", size=250)
+        self.purchase_packs(item, 4)
+        self.purchase_packs(item, 3)
+        self.consume(item, 100)
+        count = self.start_list()
+        balances = [r["balance"] for r in count["expected"] if r["item"] == item.pk]
+        self.cmd("inventory_record_count", {"count": count["id"], "product_totals": [
+            {"key": self.sku_key(item), "quantity": 5, "balances": balances}]})
+        self.cmd("inventory_adjust_count", {"count": count["id"], "reason": "Pack count"})
+        self.balance(item, 5, 150, 1400)
+
+    def test_total_count_preserves_reserved_packs_and_rejects_incomplete_sku(self):
+        item = self.product("reserved", size=250)
+        self.purchase_packs(item, 5)
+        self.purchase_packs(item, 4)
+        self.sale(item, 5, fulfill=False)
+        count = self.start_list()
+        ids = [r["balance"] for r in count["expected"] if r["item"] == item.pk]
+        def record(qty, balances):
+            return self.cmd("inventory_record_count", {"count": count["id"], "product_totals": [
+                {"key": self.sku_key(item), "quantity": qty, "balances": balances}]})
+        with self.assertRaises(ValidationError):
+            record(5, ids[:1])
+        with self.assertRaisesRegex(ValidationError, "reserved stock"):
+            record(4, ids)
+        record(5, ids)
+        self.cmd("inventory_adjust_count", {"count": count["id"], "reason": "Shelf count"})
+        self.assertEqual(list(KitchenBalance.objects.filter(lot__item=item).order_by("pk")
+                              .values_list("sealed_packages", flat=True)), [5, 0])
+
+    def test_product_master_correction_before_activation_is_scoped_posted_and_retryable(self):
+        self.site.enabled = False
+        self.site.save(update_fields=["enabled"])
+        item = self.product("Matta rice", enabled=False, unit="PCS")
+        self.product("Other rice", enabled=False, unit="PCS")
+        count = self.cmd("inventory_start_count", {"mode": "items", "location": self.store.pk,
+                         "product_ids": [item.legacy_key]})
+        self.assertEqual([r["item"] for r in count["expected"]], [item.pk])
+        entry = self.entry(count, item, 4)
+        self.cmd("inventory_record_count", {"count": count["id"], "physical": [entry]})
+        def stocks():
+            return {p["id"]: p["stock"] for p in SharedAppState.objects.get(state_key="vestora-inventory-A").state_value}
+        self.assertEqual(stocks()[item.legacy_key], 0)
+        data = {"count": count["id"], "reason": "Shelf count"}
+        first = self.cmd("inventory_adjust_count", data, "matta-edit")
+        self.assertEqual(self.cmd("inventory_adjust_count", data, "matta-edit"), first)
+        self.assertEqual(stocks()[item.legacy_key], 4)
+        self.assertEqual(KitchenBalance.objects.get(lot__item=item).value, D("80"))
+        self.assertEqual(stocks()["Other rice"], 0)
+        self.assertEqual([m["category"] for m in first["effects"]], ["count_adjustment"])
+        self.site.refresh_from_db()
+        self.assertFalse(self.site.enabled)
+        with self.assertRaisesRegex(ValidationError, "opening reconciliation"):
+            self.cmd("start_count", {"mode": "full", "location": self.store.pk})
+
+    def test_pending_opening_count_preserves_a_concurrent_legacy_stock_update(self):
+        self.site.enabled = False
+        self.site.save(update_fields=["enabled"])
+        item = self.product("Matta rice", enabled=False, unit="PCS")
+        count = self.start_list()
+        entry = self.entry(count, item, 4)
+        self.cmd("inventory_record_count", {"count": count["id"], "physical": [entry]})
+        inventory = SharedAppState.objects.get(state_key="vestora-inventory-A")
+        next(p for p in inventory.state_value if p["id"] == item.legacy_key)["stock"] = 7
+        inventory.save()
+        with self.assertRaisesRegex(ValidationError, "opening lots differ"):
+            self.cmd("inventory_adjust_count", {"count": count["id"], "reason": "Shelf count",
+                                               "unit_costs": {entry["balance"]: "20"}})
+        inventory.refresh_from_db()
+        self.assertEqual(next(p for p in inventory.state_value if p["id"] == item.legacy_key)["stock"], 7)
+        self.assertIsNone(KitchenCount.objects.get(pk=count["id"]).adjustment_id)
+
     def test_list_includes_consumption_enabled_product_master_items_but_not_recipe_outputs(self):
         rice = self.product("Basmati rice", enabled=True, unit="kg")
         chicken = self.product("Chicken", enabled=True, unit="kg")
@@ -17,6 +110,32 @@ class InventoryListCorrectionTests(PackFixture, TestCase):
         count = self.start_list()
         self.assertEqual({row["item"] for row in count["expected"]}, {rice.pk, chicken.pk, masala.pk})
         self.assertNotIn(self.rice.pk, {row["item"] for row in count["expected"]})
+
+    def test_product_adjustment_history_includes_only_posted_product_and_batch_movements(self):
+        from rest_framework.test import APIClient
+        first = self.product("first", enabled=False)
+        batch = self.product("batch", enabled=False)
+        other = self.product("other", enabled=False)
+        for item in (first, batch, other):
+            self.purchase_packs(item, 5)
+        inventory = SharedAppState.objects.get(state_key="vestora-inventory-A")
+        next(row for row in inventory.state_value if row["id"] == "batch")["parentProductId"] = "first"
+        inventory.save()
+        SharedAppState.objects.update_or_create(state_key="vestora-stores", defaults={
+            "state_value": [{"id": "A", "restaurantId": self.restaurant.pk}]})
+        client = APIClient()
+        client.force_authenticate(self.user)
+        url = "/api/production/A/stock-adjustments/"
+        count = self.start_list()
+        self.cmd("inventory_record_count", {"count": count["id"], "physical": [
+            self.entry(count, first, 3), self.entry(count, batch, 6), self.entry(count, other, 0)]})
+        self.assertEqual(client.get(url, {"product": "first"}).json()["rows"], [])
+        self.cmd("inventory_adjust_count", {"count": count["id"], "reason": "Shelf check"})
+        result = client.get(url, {"product": "first"}).json()
+        self.assertIsNone(result["next"])
+        self.assertCountEqual([D(row["change"]) for row in result["rows"]], [D(-2), D(1)])
+        self.assertTrue(all(row["location"] == self.store.name and row["reason"] == "Shelf check" for row in result["rows"]))
+        self.assertEqual(client.get("/api/production/B/stock-adjustments/", {"product": "first"}).status_code, 403)
 
     def test_inventory_pack_edit_changes_unopened_packs_and_preserves_loose_contents(self):
         item = self.product("Masala 250g", size=250)
@@ -150,6 +269,9 @@ class InventoryListCorrectionTests(PackFixture, TestCase):
         stocked = self.product("stocked", enabled=False)
         empty = self.product("empty", enabled=False)
         self.purchase_packs(stocked, 10)
+        master = SharedAppState.objects.get(state_key="vestora-inventory-A")
+        next(row for row in master.state_value if row["id"] == empty.legacy_key).pop("cost")
+        master.save(update_fields=["state_value"])
         count = self.start_list()
         gain = self.entry(count, empty, 2)
         self.cmd("inventory_record_count", {"count": count["id"], "physical": [

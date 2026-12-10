@@ -6,7 +6,7 @@ lock before reads. There are no client balance deltas or floating point costs.
 import hashlib
 import json
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 
 from django.db import transaction
 from django.db.models import F, Max, Q, Sum
@@ -19,6 +19,7 @@ from .production_models import *
 from .production_domain import METHODS, KINDS, UNITS, allocate_cost, check_cycles, fail, money, number, quantity
 from .pack_stock import issue_split, validate_split
 from .product_state import require_item_enabled
+from .product_history import inventory_snapshot, record_product_changes
 
 ZERO = Decimal(0)
 NEGATIVE_STOCK_REFERENCE = "__negative_stock__:"
@@ -911,7 +912,7 @@ def transfer_or_usage(tx, data):
     item = scoped(KitchenItem, tx.site, data.get("item"))
     amount = quantity(item, data.get("quantity"), data.get("unit"), False)
     category = data.get("category")
-    if category not in ("transfer", "waste", "staff_meal", "complimentary", "sample", "remake", "supplier_return"):
+    if category not in ("transfer", "waste", "damage", "staff_meal", "complimentary", "sample", "remake", "supplier_return"):
         fail("Choose a supported stock movement category.")
     if not tx.reason or not tx.source:
         fail("Every usage needs a reason and unique source reference.")
@@ -921,7 +922,7 @@ def transfer_or_usage(tx, data):
         fail("This usage source has already been posted; open its transaction.")
     sealed = bool(item.pack_size and (data.get("stock_form") == "sealed" or
         str(data.get("unit", "")).lower() == item.inventory_item.unit.lower()))
-    picks = allocate(tx.site, item, location, amount, data.get("selected_lots"), usable=category not in ("waste", "transfer", "supplier_return"), sealed=sealed)
+    picks = allocate(tx.site, item, location, amount, data.get("selected_lots"), usable=category not in ("waste", "damage", "transfer", "supplier_return"), sealed=sealed)
     allocations = issue_allocations(tx, picks, "transfer_out" if category == "transfer" else category,
         mode="sealed" if sealed else "preserve" if category == "transfer" else "consume")
     if category == "transfer":
@@ -1031,9 +1032,12 @@ def validate_count_scope(count, expected=None):
             fail("Pack contents changed during counting. Start a fresh physical count.")
 
 
-def count_gain_rate(count, data, key):
-    rate = number(data.get("unit_costs", {}).get(str(key)), "Count gain unit cost", precision=Decimal("0.00000001"))
+def count_gain_rate(count, data, key, product):
     expected = next(row for row in count.expected if str(row["balance"]) == str(key))
+    cost = data.get("unit_costs", {}).get(str(key))
+    if cost is None and product and str(product.get("unit", "")).strip().casefold() == str(expected.get("count_unit", "")).strip().casefold():
+        cost = product.get("cost")
+    rate = number(cost, "Count gain unit cost", precision=Decimal("0.00000001"))
     return rate / Decimal(expected.get("count_factor", "1"))
 
 
@@ -1049,6 +1053,11 @@ def start_count(tx, data):
         fail("Use the Inventory items list to correct selected stock quantities.")
     item = scoped(KitchenItem, tx.site, data.get("item")) if mode == "single" else None
     eligible_items = count_items(tx.site, scope)
+    if mode == "items" and "product_ids" in data:
+        product_ids = data["product_ids"]
+        if not isinstance(product_ids, list) or not product_ids:
+            fail("Select a product to edit its stock.")
+        eligible_items = eligible_items.filter(legacy_key__in=product_ids)
     if scope == "inventory" and mode == "full" and inventory_product_ids(tx.site) - set(eligible_items.values_list("legacy_key", flat=True)):
         fail("Save or link every inventory product in Product Master before starting a full stock take.")
     if item and not eligible_items.filter(pk=item.pk).exists():
@@ -1104,11 +1113,90 @@ def start_count(tx, data):
             "cutoff": count.cutoff.isoformat(), "expected": expected}
 
 
+def stock_take_totals(count, totals):
+    """Allocate each physical SKU total across its lots while holding the branch write lock."""
+    if count.scope != "inventory" or count.mode not in ("items", "full") or not isinstance(totals, list):
+        fail("Product totals require an inventory stock take.")
+    products = {str(p["id"]): p for p in inventory_snapshot(count.site.store_id) if isinstance(p, dict) and "id" in p}
+    items = dict(KitchenItem.objects.filter(site=count.site).values_list("pk", "legacy_key"))
+    groups = {}
+    for row in count.expected:
+        sku = str(products.get(items.get(row["item"]), {}).get("sku") or "").strip()
+        key = f"sku:{sku}" if sku else f"item:{row['item']}"
+        groups.setdefault(key, []).append(row)
+
+    entries = []
+    for total in totals:
+        rows = groups.pop(str(total.get("key")), None) if isinstance(total, dict) else None
+        if not rows or not isinstance(total.get("balances"), list) or (
+                sorted(str(r["balance"]) for r in rows) != sorted(str(b) for b in total["balances"])):
+            fail("The product's stock rows have changed or were entered twice. Start a fresh count.")
+        for row in rows:
+            if row.get("read_only_reason") or row.get("configuration_error") or not row.get("count_factor"):
+                fail(row.get("read_only_reason") or row.get("configuration_error") or "Check this product’s stock unit.")
+        physical_rows = [row for row in rows if not row.get("debt")]
+        measures = {(r.get("count_unit"), r.get("count_basis"), Decimal(r["count_factor"])) for r in physical_rows}
+        if len(measures) != 1:
+            fail("This SKU has incompatible stock units. Check its units in Product Master.")
+        _, basis, factor = measures.pop()
+        sealed = basis == "sealed"
+        target = number(total.get("quantity"))
+        if sealed and target != target.to_integral_value():
+            fail("Count unopened packs as whole numbers.")
+        if not sealed:
+            target = number(target * factor)
+
+        ids = [r["balance"] for r in rows if not r.get("new")]
+        lots = KitchenBalance.objects.filter(pk__in=ids, location=count.location, lot__site=count.site)
+        order = [F("lot__expires_at").asc(nulls_last=True)] if count.site.allocation_policy == "FEFO" else []
+        lots = list(lots.order_by(*order, "lot__received_at", "pk"))
+        if len(lots) != len(ids):
+            fail("A stock lot changed during counting. Start a fresh count.")
+        held = {r["balance_id"]: r for r in KitchenReservation.objects.filter(balance_id__in=ids)
+                .values("balance_id").annotate(q=Sum("quantity"), packs=Sum("sealed_packages"))}
+        desired = {}
+        minimum = {}
+        for lot in lots:
+            if is_negative_stock_balance(lot):
+                continue
+            desired[lot.pk] = Decimal(lot.sealed_packages) if sealed else lot.quantity
+            reservation = held.get(lot.pk, {})
+            minimum[lot.pk] = reservation.get("q") or ZERO
+            if sealed:
+                minimum[lot.pk] = max(reservation.get("packs") or 0,
+                    ((minimum[lot.pk] - lot.open_quantity) / factor).to_integral_value(rounding=ROUND_CEILING), ZERO)
+        for row in physical_rows:
+            if row.get("new"):
+                desired[row["balance"]] = ZERO
+                minimum[row["balance"]] = ZERO
+        difference = target - sum(desired.values())
+        if difference > 0:
+            # Preserve existing lot balances and costs wherever possible.
+            recipient = next((key for key in reversed(desired) if desired[key] > 0), next(reversed(desired)))
+            desired[recipient] += difference
+        elif difference < 0:
+            shortage = -difference
+            for key, amount in desired.items():
+                deduction = min(shortage, max(ZERO, amount - minimum[key]))
+                desired[key] -= deduction
+                shortage -= deduction
+                if not shortage:
+                    break
+            if shortage:
+                fail("Resolve reservations before saving a count below reserved stock.")
+        for row in rows:
+            amount = desired.get(row["balance"], ZERO)
+            entries.append({"balance": row["balance"], "quantity": amount if sealed else amount / factor,
+                            "base_amount": amount if not sealed else None})
+    return entries
+
+
 def record_count(tx, data):
     count = scoped(KitchenCount, tx.site, data.get("count"))
     if count.adjustment_id:
         fail("This count is already adjusted.")
-    entries = data.get("physical", [])
+    grouped = "product_totals" in data
+    entries = stock_take_totals(count, data["product_totals"]) if grouped else data.get("physical", [])
     if not isinstance(entries, list):
         fail("Physical counts must be a list.")
     if count.mode in ("single", "full") and {str(row.get("balance")) for row in entries if isinstance(row, dict)} != {str(row["balance"]) for row in count.expected}:
@@ -1136,8 +1224,9 @@ def record_count(tx, data):
         new_balance = bool(expected.get("new"))
         balance = None if new_balance else KitchenBalance.objects.select_related("lot__item").get(pk=expected["balance"])
         item = scoped(KitchenItem, tx.site, expected["item"]) if new_balance else balance.lot.item
-        counted = number(entry.get("quantity"))
-        physical = quantity(item, counted * Decimal(expected.get("count_factor", "1")))
+        counted = entry["quantity"] if grouped else number(entry.get("quantity"))
+        physical = quantity(item, entry["base_amount"] if grouped and entry["base_amount"] is not None else
+                            counted * Decimal(expected.get("count_factor", "1")))
         size = Decimal(expected["pack_size"]) if expected.get("pack_size") else None
         sealed_basis = count.scope == "inventory" and expected.get("count_basis") == "sealed"
         if sealed_basis:
@@ -1191,6 +1280,8 @@ def adjust_count(tx, data):
             scoped_movements = scoped_movements.filter(balance__lot__item_id__in={row["item"] for row in selected_expected})
         if scoped_movements.exists():
             fail("Stock moved after the physical count. Record a fresh count before posting an adjustment.")
+    products = {str(row["id"]): row for row in inventory_snapshot(count.site.store_id)
+                if isinstance(row, dict) and "id" in row} if count.scope == "inventory" else {}
     adjustments = []
     for entry in count.physical:
         if str(entry["balance"]).startswith("new:"):
@@ -1201,7 +1292,7 @@ def adjust_count(tx, data):
             snapshot_size = Decimal(entry["pack_size"]) if entry.get("pack_size") else None
             if item.pack_size != snapshot_size:
                 fail("Pack contents changed since counting. Record a fresh physical count.")
-            rate = count_gain_rate(count, data, entry["balance"])
+            rate = count_gain_rate(count, data, entry["balance"], products.get(item.legacy_key))
             lot = KitchenLot.objects.create(site=tx.site, item=item,
                 reference=f"stock-count:{count.pk}:{item.pk}", pack_size=item.pack_size)
             balance = KitchenBalance.objects.create(lot=lot, location=count.location)
@@ -1234,7 +1325,7 @@ def adjust_count(tx, data):
             value = ZERO
             if delta:
                 if rate is None:
-                    rate = count_gain_rate(count, data, balance.pk)
+                    rate = count_gain_rate(count, data, balance.pk, products.get(balance.lot.item.legacy_key))
                 value = money(delta * rate)
             move(tx, balance, delta, value, "count_adjustment", entry["sealed_variance"], Decimal(entry["open_variance"]))
             average_pool(tx, balance.lot.item, balance.location)
@@ -1249,7 +1340,7 @@ def adjust_count(tx, data):
         else:
             rate = balance.value / balance.quantity if balance.quantity else None
             if rate is None:
-                rate = count_gain_rate(count, data, balance.pk)
+                rate = count_gain_rate(count, data, balance.pk, products.get(balance.lot.item.legacy_key))
             move(tx, balance, delta, money(delta * rate), "count_adjustment")
             average_pool(tx, balance.lot.item, balance.location)
             adjustments.append({"balance": balance.pk, "quantity": str(delta)})
@@ -1275,6 +1366,23 @@ def inventory_adjust_count(tx, data):
     count = scoped(KitchenCount, tx.site, data.get("count"))
     if count.scope != "inventory":
         fail("Use Production to adjust unopened packs and loose recipe stock.")
+    if not tx.site.enabled:
+        # During setup, legacy stock can still change without a ledger movement.
+        # Never replace such a balance with a projection from an incomplete ledger.
+        observed = {str(entry["balance"]) for entry in count.physical}
+        item_ids = {row["item"] for row in count.expected if str(row["balance"]) in observed}
+        inventory = SharedAppState.objects.select_for_update().get(state_key=f"vestora-inventory-{tx.site.store_id}")
+        products = {str(row["id"]): row for row in inventory.state_value}
+        totals = dict(KitchenBalance.objects.filter(lot__site=tx.site, lot__item_id__in=item_ids)
+                      .values_list("lot__item_id").annotate(total=Sum("quantity")))
+        for item in KitchenItem.objects.filter(site=tx.site, pk__in=item_ids).select_related("inventory_item"):
+            product = products.get(item.legacy_key)
+            if product is None:
+                fail("Product changed during counting. Refresh Inventory and start a fresh count.")
+            factor = quantity(item, 1, item.inventory_item.unit, False)
+            recorded = Decimal(str(product.get("stock") or 0))
+            if abs(recorded * factor - totals.get(item.pk, ZERO)) > Decimal("0.000001"):
+                fail(f"{item.inventory_item.name}: the product balance and opening lots differ. Reconcile this item's opening stock before posting a location count.")
     return adjust_count(tx, data)
 
 
@@ -1330,11 +1438,14 @@ def execute(site, actor, command, key, data, preview=False):
         if previous.request_hash != fingerprint:
             fail("Operation key was already used for different content.")
         return previous.result
-    if not site.enabled and command not in ("product", "product_import", "product_status", "item", "delete_item", "recipe", "draft_batch", "receipt", "location", "import_legacy", "activate", "policy", "reverse"):
+    if not site.enabled and command not in ("product", "product_import", "product_status", "item", "delete_item", "recipe", "draft_batch", "receipt", "location", "import_legacy", "activate", "policy", "reverse",
+            "inventory_start_count", "inventory_record_count", "inventory_adjust_count"):
         fail("Review and activate the opening reconciliation before posting operations.")
     tx = KitchenTransaction.objects.create(site=site, key=key, request_hash=fingerprint, kind=command,
         source=str(data.get("source") or data.get("reference") or key), actor=actor,
         reason=str(data.get("reason", "")).strip(), business_date=business_date(site, data.get("business_date")))
+    catalog_command = command in {"product", "product_import", "product_status", "repack", "activate"}
+    before = inventory_snapshot(site.store_id) if catalog_command and not preview else None
     result = HANDLERS[command](tx, data)
     result = serial({**result, "transaction": tx.pk})
     effects = [{"item": m.balance.lot.item_id, "location": m.balance.location_id, "lot": m.balance.lot_id,
@@ -1348,12 +1459,18 @@ def execute(site, actor, command, key, data, preview=False):
     if preview:
         transaction.set_rollback(True)
         return {**result, "preview": True}
-    if site.enabled:
-        if command == "activate":
-            projected_inventory(site)
-        elif effects or command in ("product", "product_import", "repack"):
-            item_ids = {entry["item"] for entry in effects} | set(result.get("projection_items", []))
-            if command == "product":
-                item_ids.add(result["item"])
-            projected_inventory(site, item_ids)
+    if effects and before is None:
+        before = inventory_snapshot(site.store_id)
+    if command == "activate" and site.enabled:
+        projected_inventory(site)
+    elif (site.enabled or command == "inventory_adjust_count") and (effects or command in ("product", "product_import", "repack")):
+        item_ids = {entry["item"] for entry in effects} | set(result.get("projection_items", []))
+        if command == "product":
+            item_ids.add(result["item"])
+        projected_inventory(site, item_ids)
+    if before is not None:
+        labels = {"product": "Product edited", "product_import": "Product imported", "product_status": "Status changed",
+                  "inventory_adjust_count": "Stock adjusted", "adjust_count": "Stock adjusted", "fulfill": "Sale fulfilled"}
+        record_product_changes(site.store_id, before, inventory_snapshot(site.store_id), actor,
+                               labels.get(command, command.replace("_", " ").capitalize()), tx.reason)
     return result

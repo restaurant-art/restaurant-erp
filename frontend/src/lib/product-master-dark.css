@@ -1,0 +1,170 @@
+@media screen {
+  .dark .product-master-screen {
+    color-scheme: dark;
+    --surface: #19241f;
+    --ink: #eff5f1;
+    --muted: #b0c2b8;
+    --design-border: #384b42;
+    --pm-raised: #24332d;
+    --pm-inset: #121c18;
+    --pm-accent: #92dfbb;
+    --pm-tint: #203e32;
+    --pm-hover: #2b4036;
+    color: var(--ink);
+  }
+
+  .dark .product-master-screen :is(.inventory-metrics article, .panel.inventory-workspace, .product-master-columns, .master-sort-menu) {
+    background: var(--surface);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen .inventory-metrics article {
+    box-shadow: inset 0 1px rgb(255 255 255 / 3%);
+  }
+  .dark .product-master-screen :is(.inventory-title-block p, .inventory-metrics small, .inventory-metrics em,
+    .inventory-result-count, .purchase-history-head > div > span, .inventory-master-quantity span,
+    .inventory-master-quantity small, .product-details-heading p, .product-details-summary small) {
+    color: var(--muted);
+  }
+  .dark .product-master-screen :is(.inventory-title-block > div > span, .master-view-toolbar-label span,
+    .product-master-columns-head span, .product-master-columns-tools > span, .product-master-column-group h4,
+    .product-details-heading small) {
+    color: var(--pm-accent);
+  }
+  .dark .product-master-screen :is(.inventory-title-icon, .inventory-metric-icon,
+    .inventory-item-cell > span, .purchase-history-head > strong, .product-details-avatar,
+    .master-control-count, .inventory-product-enabled, .product-details-tabs button span) {
+    color: var(--pm-accent);
+    background: var(--pm-tint);
+    border-color: #345746;
+  }
+  .dark .product-master-screen .inventory-metrics .danger .inventory-metric-icon,
+  .dark .product-master-screen .inventory-product-disabled {
+    color: #ffb3a6;
+    background: #432a27;
+    border-color: #67403a;
+  }
+  .dark .product-master-screen .inventory-metrics .watch .inventory-metric-icon {
+    color: #f4c681;
+    background: #3b3021;
+    border-color: #584731;
+  }
+
+  .dark .product-master-screen :is(.master-view-toolbar, .product-master-filters, .product-master-column-group) {
+    background: var(--pm-inset);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen :is(.inventory-head-actions button, .master-filter-controls .master-control-button,
+    .product-details-actions button, .product-master-filters select, .product-master-filters button) {
+    color: var(--ink);
+    background: var(--pm-raised);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen :is(.inventory-head-actions button, .master-control-button, .product-details-actions button):hover:enabled,
+  .dark .product-master-screen .master-control-button[aria-expanded="true"] {
+    background: var(--pm-hover);
+    border-color: #669982;
+  }
+  .dark .product-master-screen .inventory-head-actions .product-master-new,
+  .dark .product-master-screen .product-details-actions button.primary {
+    background: var(--pm-accent);
+    border-color: var(--pm-accent);
+    color: #10271c;
+  }
+  .dark .product-master-screen .inventory-head-actions .product-master-new:hover:enabled,
+  .dark .product-master-screen .product-details-actions button.primary:hover:enabled {
+    background: #adebcb;
+    color: #10271c;
+  }
+  .dark .product-master-screen :is(.master-control-button svg, .master-sort-control strong, .master-sort-menu button svg) {
+    color: var(--pm-accent);
+  }
+  .dark .product-master-screen .master-filter-controls .master-sort-menu button:is(:hover, [aria-checked="true"]),
+  .dark .product-master-screen .master-active-filters button {
+    color: var(--pm-accent);
+    background: var(--pm-tint);
+    border-color: #426b57;
+  }
+  .dark .product-master-screen :is(.inventory-search, .product-master-columns-search) {
+    color: var(--muted);
+    background: var(--pm-inset);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen :is(.inventory-search, .product-master-columns-search) input {
+    color: var(--ink);
+    background: transparent;
+  }
+  .dark .product-master-screen :is(.inventory-search, .product-master-columns-search):focus-within {
+    border-color: var(--pm-accent);
+  }
+  .dark .product-master-screen :focus-visible {
+    outline-color: var(--pm-accent);
+  }
+
+  .dark .product-master-screen .product-master-table {
+    background: var(--surface);
+    border-color: var(--design-border);
+    color: var(--ink);
+  }
+  .dark .product-master-screen .product-master-table th {
+    color: #c6d5cd;
+    background: var(--pm-raised);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen .product-master-table td {
+    color: var(--ink);
+    background: var(--surface);
+    border-color: #304138;
+  }
+  .dark .product-master-screen .product-master-table tbody tr:nth-child(even) td { background: #1c2923; }
+  .dark .product-master-screen .product-master-table tbody tr:is(:hover, :focus-within) td { background: var(--pm-hover); }
+  .dark .product-master-screen .product-details-trigger:is(:hover, :focus-visible) { color: var(--pm-accent); }
+
+  .dark .product-master-screen .product-details-content {
+    --detail-surface: var(--surface);
+    --detail-tint: var(--pm-inset);
+    --detail-line: var(--design-border);
+    --detail-muted: var(--muted);
+    background: var(--detail-tint);
+  }
+  .dark .product-master-screen :is(.product-details-dialog, .product-details-tabs, .product-details-actions,
+    .product-details-header, .product-details-summary > div) {
+    background: var(--surface);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen .product-details-summary { background: var(--pm-inset); }
+  .dark .product-master-screen .product-details-tabs button { color: var(--muted); }
+  .dark .product-master-screen .product-details-tabs button:is(:hover, [aria-selected="true"]) {
+    color: var(--pm-accent);
+    background: var(--pm-tint);
+    border-bottom-color: var(--pm-accent);
+  }
+  .dark .product-master-screen .product-import-dialog {
+    color: var(--ink);
+    background: var(--surface);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen :is(.product-import-guidance, .product-import-table th) {
+    background: var(--pm-raised);
+    color: var(--ink);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen :is(.product-import-head p, .product-import-table-summary, .inventory-page-controls) { color: var(--muted); }
+  .dark .product-master-screen :is(.product-import-guidance summary, .product-import-head small, .product-import-table td:last-child) { color: var(--pm-accent); }
+  .dark .product-master-screen :is(.product-import-actions, .product-import-table, .product-import-table td, .product-import-head) { border-color: var(--design-border); }
+  .dark .product-master-screen .product-import-table tr.has-error { background: #382623; }
+  .dark .product-master-screen .product-import-table tr.has-error td:last-child { color: #ffb3a6; }
+  .dark .product-master-screen :is(.inventory-page-controls button, .inventory-row-actions button, .product-import-head button, .product-import-actions button) {
+    color: var(--ink);
+    background: var(--pm-raised);
+    border-color: var(--design-border);
+  }
+  .dark .product-master-screen .product-import-actions button.primary {
+    background: var(--pm-accent);
+    color: #10271c;
+  }
+  .dark .topbar .install-app-button {
+    background: var(--theme-surface);
+    color: var(--design-emphasis);
+    border-color: var(--design-border);
+  }
+}

@@ -1,3 +1,4 @@
+import { useVestyReportSnapshot } from "./vesty-report-snapshot.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -34,6 +35,11 @@ export function LedgerReportWorkspace({ data, notify, onBack, initialAccount = "
   const filteredAccountOptions = useMemo(() => filterLedgerReportAccounts(accountOptions, accountQuery), [accountOptions, accountQuery]);
   const datesAreValid = !filters.from || !filters.to || filters.from <= filters.to;
   const report = useMemo(() => filters.account && datesAreValid ? buildLedgerAccountReport(data.ledgerRows, filters) : null, [data, filters, datesAreValid]);
+  useVestyReportSnapshot({ name: "Ledger Report", columns: report ? ledgerColumns : ["Choose a ledger account in the report"],
+    rows: report ? report.rows.map(entry => [displayDate(entry.date), entry.transactionType, entry.party, entry.details || "—", entry.reference, money(entry.debit), money(entry.credit), money(entry.balance)]) : accountOptions.map(account => [account]),
+    totals: report ? { 5: money(report.totalDebit), 6: money(report.totalCredit), 7: money(report.closingBalance) } : {},
+    period: filters.from + " to " + filters.to,
+    applyRequest: request => { if (request.period && (filters.from !== request.period.from || filters.to !== request.period.to)) { setFilters(current => ({ ...current, ...request.period })); return true; } return false; } });
   const columnSelection = useReportColumns("finance:ledger", ledgerColumns);
   const visibleColumns = columnSelection.indices;
   const update = (name, value) => setFilters((current) => ({ ...current, [name]: value }));

@@ -18,7 +18,7 @@ function productSearchValues(product) {
   ].map(normalizeProductSearchValue).filter(Boolean);
 }
 
-function productSearchRank(product, needle) {
+export function productSearchRank(product, needle) {
   if (!needle) return 0;
   const name = normalizeProductSearchValue(product.name);
   const sku = normalizeProductSearchValue(product.sku);

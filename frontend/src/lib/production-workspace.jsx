@@ -1,13 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, FileDown } from "lucide-react";
-import { loadKitchen, kitchenCommand, loadKitchenReport, loadBatchProfit, reliableKitchenCommand, pendingKitchenCommand, resumeKitchenCommand } from "./production-api.js";
+import { useVestyReportSnapshot } from "./vesty-report-snapshot.js";
+import { unitLabel, distinctUnitOptions } from "./unit-display.js";
+import React, { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ClipboardList, FileDown, FileUp, ListChecks, Plus, Save, Trash2 } from "lucide-react";
+import { loadKitchen, setupKitchen, kitchenCommand, loadKitchenReport, loadBatchProfit, reliableKitchenCommand, pendingKitchenCommand, resumeKitchenCommand } from "./production-api.js";
 import { KitchenStart } from "./kitchen-start.jsx";
 import { ProductionReportsHub } from "./production-reports-hub.jsx";
 import "./production-workspace.css";
 import { isProductEnabled } from "./product-availability.js";
 import { newProductionRecipe, productionRecipePayload, loadProductionRecipeDraft, saveProductionRecipeDraft } from "./production-recipe-editor.js";
-import { inventoryStockRows, decorateInventoryStockRows, filterInventoryStockRows, inventoryCountPhysical } from "./inventory-stock-list.js";
+import { inventoryStockRows, decorateInventoryStockRows, filterInventoryStockRows, inventoryCountPhysical, stockTakeProducts, addStockCountQuantity } from "./inventory-stock-list.js";
 import { InventoryProductTable } from "./inventory-product-table.jsx";
+import { productSearchRank } from "./product-master-search.js";
 import { ReportColumnControls, useReportColumns } from "./report-columns.jsx";
 import { projectReportTable, quoteReportCsv } from "./report-columns.js";
 import { reportCategoryResolver } from "./sales-by-category.js";
@@ -23,7 +26,7 @@ const tabs = ["Setup", "Recipes", "Servings", "Production", "Batches", "Stock", 
 const tabLabels = { Recipes: "Recipe setup", Servings: "Serving setup", Production: "Production & output", Batches: "Production history" };
 const navMap = { Planning: "Production", "Food Stock": "Stock", Wastage: "Usage", Closing: "Stock count" };
 
-export function useKitchen(storeId, enabled = true) {
+export function useKitchen(storeId, enabled = true, connectStore = false) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const reload = useCallback(async () => {
@@ -34,24 +37,46 @@ export function useKitchen(storeId, enabled = true) {
   useEffect(() => {
     setData(null);
     if (!enabled) return;
-    reload().catch(() => {});
+    let current = true;
+    async function open() {
+      const next = await loadKitchen(storeId);
+      if (!current) return;
+      const branch = next.configured && next.capabilities?.includes("setup") ? next.branchId :
+        next.canSetupFromDirectory ? "directory" : null;
+      if (connectStore && !next.enabled && branch) {
+        const result = await setupKitchen(storeId, branch);
+        if (!current) return;
+        const connected = await loadKitchen(storeId);
+        if (!current) return;
+        setData(connected);
+        setError(result.connectionIssue || "");
+      } else {
+        setData(next);
+        setError("");
+      }
+    }
+    open().catch((err) => { if (current) setError(err.message); });
     const update = (event) => { if (!event.detail || String(event.detail.storeId) === String(storeId)) reload().catch(() => {}); };
     const timer = setInterval(() => reload().catch(() => {}), 30000);
     window.addEventListener("uvpro-kitchen-updated", update);
-    return () => { clearInterval(timer); window.removeEventListener("uvpro-kitchen-updated", update); };
-  }, [storeId, reload, enabled]);
+    return () => { current = false; clearInterval(timer); window.removeEventListener("uvpro-kitchen-updated", update); };
+  }, [storeId, reload, enabled, connectStore]);
   return { data, error, reload };
 }
 
 function Field({ label, children, hint }) { return <label className="kp-field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 function Select({ value, onChange, options, placeholder = "Select…", ...props }) { return <select value={value} onChange={(e) => onChange(e.target.value)} {...props}><option value="">{placeholder}</option>{options.map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.name}</option>)}</select>; }
-function SearchSelect({ id, label, value, onChange, options, placeholder = "Click to browse or type to search", hint }) {
+function SearchSelect({ id, label, value, onChange, options, placeholder = "Click to browse or type to search", hint, rankMatch, searchInputRef, requireQuery = false, confirmSelectedOnEnter = false }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef(null);
-  const inputRef = useRef(null);
-  const matches = options.filter((option) => String(option.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const localInputRef = useRef(null);
+  const inputRef = searchInputRef ?? localInputRef;
+  const needle = query.trim().toLocaleLowerCase();
+  const showResults = open && (!requireQuery || needle.length > 0);
+  const matches = showResults ? options.filter((option) => String(option.searchText ?? option.name).toLocaleLowerCase().includes(needle)) : [];
+  if (needle && rankMatch) matches.sort((a, b) => rankMatch(a, needle) - rankMatch(b, needle));
   const selected = options.find((option) => String(option.id) === String(value));
   useEffect(() => {
     if (!open) return undefined;
@@ -103,7 +128,10 @@ function SearchSelect({ id, label, value, onChange, options, placeholder = "Clic
       return;
     }
     if (event.key === "Enter") {
-      if (!open) {
+      if (confirmSelectedOnEnter && selected && (!open || !needle)) {
+        event.preventDefault();
+        choose(selected);
+      } else if (!open) {
         event.preventDefault();
         openPicker();
       } else if (matches.length) {
@@ -118,18 +146,18 @@ function SearchSelect({ id, label, value, onChange, options, placeholder = "Clic
       if (!event.currentTarget.contains(event.relatedTarget)) closePicker();
     }}>
       <input id={id} ref={inputRef} type="search" role="combobox" aria-autocomplete="list"
-        aria-expanded={open} aria-controls={`${id}-options`}
-        aria-activedescendant={open && matches[activeIndex] ? `${id}-option-${activeIndex}` : undefined}
+        aria-expanded={showResults} aria-controls={showResults ? `${id}-options` : undefined}
+        aria-activedescendant={showResults && matches[activeIndex] ? `${id}-option-${activeIndex}` : undefined}
         value={open ? query : selected?.name || ""}
         onFocus={openPicker} onClick={openPicker}
         onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setOpen(true); }}
         onKeyDown={handleKeyDown} placeholder={placeholder} autoComplete="off" />
-      <button className="kp-combobox-toggle" type="button" aria-label={open ? "Close item list" : "Open item list"}
+      {!requireQuery && <button className="kp-combobox-toggle" type="button" aria-label={open ? "Close item list" : "Open item list"}
         aria-expanded={open} onPointerDown={(event) => event.preventDefault()}
         onClick={() => { if (open) closePicker(); else { openPicker(); inputRef.current?.focus(); } }}>
         <span aria-hidden="true">{open ? "⌃" : "⌄"}</span>
-      </button>
-      {open && <div className="kp-combobox-menu">
+      </button>}
+      {showResults && <div className="kp-combobox-menu">
         <div id={`${id}-options`} className="kp-combobox-options" role="listbox">
           {matches.map((option, index) => <button id={`${id}-option-${index}`} key={option.id} type="button" role="option"
             aria-selected={String(option.id) === String(value)} className={activeIndex === index ? "active" : ""}
@@ -139,13 +167,18 @@ function SearchSelect({ id, label, value, onChange, options, placeholder = "Clic
         {!matches.length && <div className="kp-combobox-empty" role="status">No matching items</div>}
       </div>}
     </div>
-    {open && query && <small role="status">{matches.length ? `${matches.length} matching item${matches.length === 1 ? "" : "s"}` : "No matching items"}</small>}
+    {showResults && query && <small role="status">{matches.length ? `${matches.length} matching item${matches.length === 1 ? "" : "s"}` : "No matching items"}</small>}
     {hint && <small>{hint}</small>}
   </div>;
 }
 function Qty({ value, onChange, ...props }) { return <input type="number" min="0" step="any" value={value ?? ""} onChange={(e) => onChange(e.target.value)} {...props} />; }
 function Table({ columns, rows, empty = "No records yet.", hasActions = false }) { return <div className="kp-table"><table><thead><tr>{columns.map((c) => <th key={c} scope="col">{c}</th>)}{hasActions && <th scope="col" className="report-action-cell">Details</th>}</tr></thead><tbody>{rows.length ? rows.map((row, index) => <tr key={index}>{row.map((cell, i) => <td key={i} className={hasActions && i === columns.length ? "report-action-cell" : undefined}>{cell}</td>)}</tr>) : <tr><td colSpan={columns.length + Number(hasActions)}>{empty}</td></tr>}</tbody></table></div>; }
-function Card({ title, subtitle, children }) { return <section className="kp-card"><div className="kp-card-head"><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>{children}</section>; }
+function Card({ title, subtitle, header, className = "", children }) {
+  return <section className={`kp-card ${className}`.trim()}>
+    {header || <div className="kp-card-head"><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>}
+    {children}
+  </section>;
+}
 
 function Components({ label, items, rows, setRows, outputs = false, actual = false, suggestions = [] }) {
   const update = (index, patch) => setRows(rows.map((row, i) => i === index ? { ...row, ...patch } : row));
@@ -155,9 +188,9 @@ function Components({ label, items, rows, setRows, outputs = false, actual = fal
         const item = items.find((entry) => String(entry.id) === String(row.item));
         const units = item ? [item.unit, ...(item.unit === "g" ? ["kg"] : item.unit === "ml" ? ["litre"] : []), ...Object.keys(item.measures || {})] : ["g", "ml", "piece"];
         return [actual ? item?.name || row.name : <Select aria-label={`${label} item ${index + 1}`} value={row.item} options={items} onChange={(id) => update(index, { item: id, unit: items.find((i) => String(i.id) === id)?.unit || "" })} />,
-          ...(actual ? [`${fmt(suggestions[index]?.quantity)} ${suggestions[index]?.unit || row.unit}`] : []),
+          ...(actual ? [`${fmt(suggestions[index]?.quantity)} ${unitLabel(suggestions[index]?.unit || row.unit)}`] : []),
           <Qty aria-label={`${label} quantity ${index + 1}`} value={row.quantity} onChange={(quantity) => update(index, { quantity })} required />,
-          actual ? row.unit : <select aria-label={`${label} unit ${index + 1}`} value={row.unit || item?.unit || ""} onChange={(e) => update(index, { unit: e.target.value })}>{units.map((u) => <option key={u}>{u}</option>)}</select>,
+          actual ? unitLabel(row.unit) : <select aria-label={`${label} unit ${index + 1}`} value={row.unit || item?.unit || ""} onChange={(e) => update(index, { unit: e.target.value })}>{distinctUnitOptions(units, row.unit || item?.unit).map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}</select>,
           ...(outputs && !actual ? [<Qty aria-label={`Allocation weight ${index + 1}`} value={row.weight} onChange={(weight) => update(index, { weight })} />] : []),
           actual ? null : <button type="button" className="kp-quiet" onClick={() => setRows(rows.filter((_, i) => i !== index))} aria-label={`Remove component ${index + 1}`}>Remove</button>];
       })} />
@@ -170,7 +203,7 @@ function Effects({ preview }) {
   return <Card title="Posting preview" subtitle="Review the stock movements and carrying values before posting. This preview does not change stock.">
     {preview.shortages?.length > 0 && <div className="kp-banner" role="status">
       <strong>Shortage will be posted to negative stock.</strong>
-      <Table columns={["Item", "Location", "Short quantity", "Last known cost", "Estimated cost"]} rows={preview.shortages.map((row) => [row.itemName || row.item_name || row.item, row.locationName || row.location_name || row.location, `${fmt(row.quantity, 6)} ${row.unit}`, `${rupees(row.unit_cost)} / ${row.unit}`, rupees(row.estimated_cost)])} />
+      <Table columns={["Item", "Location", "Short quantity", "Last known cost", "Estimated cost"]} rows={preview.shortages.map((row) => [row.itemName || row.item_name || row.item, row.locationName || row.location_name || row.location, `${fmt(row.quantity, 6)} ${unitLabel(row.unit)}`, `${rupees(row.unit_cost)} / ${unitLabel(row.unit)}`, rupees(row.estimated_cost)])} />
       <p>Shortages use the last known carrying cost per base unit. If the item has never had a cost, the estimate is ₹0. Later receipts clear negative stock first; any remaining stock uses the weighted-average cost.</p>
     </div>}
     <Table columns={["Item", "Location", "Movement", "Quantity", "Value"]} rows={(preview.effects || []).map((row) => [row.itemName || row.item, row.locationName || row.location, row.category.replaceAll("_", " "), fmt(row.quantity, 6), rupees(row.value)])} />
@@ -184,8 +217,8 @@ export function InventoryStockCount(props) {
 }
 
 export function ProductionWorkspace({ storeId, notify = () => {}, activeView = "Production", onViewChange,
-  activeReport = "Production reports", onReportChange, availableReports = [], countContext = "production", salesLedger = [], onOpenKitchen }) {
-  const { data, error, reload } = useKitchen(storeId);
+  activeReport = "Production reports", onReportChange, availableReports = [], countContext = "production", salesLedger = [], onOpenKitchen, wastageOnly = false }) {
+  const { data, error, reload } = useKitchen(storeId, true, true);
   const [tab, setTab] = useState(navMap[activeView] || activeView);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -194,7 +227,7 @@ export function ProductionWorkspace({ storeId, notify = () => {}, activeView = "
   const retained = useRef(null);
   const flight = useRef(false);
   const inventoryCount = countContext === "inventory";
-  const logicalKey = inventoryCount ? "inventory-stock-count" : "workspace";
+  const logicalKey = inventoryCount ? "inventory-stock-count" : wastageOnly ? "inventory-wastage" : "workspace";
   const countCommand = (command) => inventoryCount && ["start_count", "record_count", "adjust_count"].includes(command) ? "inventory_" + command : command;
   useEffect(() => setTab(navMap[activeView] || (tabs.includes(activeView) ? activeView : "Production")), [activeView]);
   const run = async (command, payload, previewOnly = false, onError = null) => {
@@ -211,7 +244,14 @@ export function ProductionWorkspace({ storeId, notify = () => {}, activeView = "
         shortages: (result.shortages || []).map((row) => ({ ...row,
           itemName: data.items.find((i) => i.id === row.item)?.name || row.item_name,
           locationName: data.locations.find((l) => l.id === row.location)?.name || row.location_name })) });
-      else { retained.current = null; setPreview(null); setMessage("Saved successfully."); notify(inventoryCount ? "Inventory stock count updated" : "Production ledger updated"); await reload().catch(() => setMessage("Saved successfully, but the list could not refresh. Use Refresh to load the saved record.")); }
+      else {
+        retained.current = null; setPreview(null);
+        if (command !== "inventory_record_count") {
+          const lossLabel = payload.category === "damage" ? "Damage" : "Wastage";
+          setMessage(wastageOnly ? lossLabel + " recorded and stock updated." : "Saved successfully."); notify(inventoryCount ? "Inventory stock count updated" : wastageOnly ? lossLabel + " recorded" : "Production ledger updated");
+          await reload().catch(() => setMessage("Saved successfully, but the list could not refresh. Use Refresh to load the saved record."));
+        }
+      }
       return result;
     } catch (err) { setMessage(err.message); onError?.(err); return null; }
     finally { flight.current = false; setBusy(false); }
@@ -223,25 +263,25 @@ export function ProductionWorkspace({ storeId, notify = () => {}, activeView = "
     setPreview(null);
     setMessage("");
   };
-  if (!data) return <section className="screen kitchen-workspace"><h2>Production & prepared stock</h2><p role="status">{error || "Loading the kitchen ledger…"}</p><button onClick={() => reload().catch(() => {})}>Retry</button></section>;
+  if (!data) return <section className="screen kitchen-workspace"><h2>{wastageOnly ? "Wastage & Damage" : "Production & prepared stock"}</h2><p role="status">{error || (wastageOnly ? "Loading store stock…" : "Loading the kitchen ledger…")}</p><button onClick={() => reload().catch(() => {})}>Retry</button></section>;
   if (!data.configured) return <KitchenStart data={data} storeId={storeId} reload={reload} onOpenKitchen={onOpenKitchen} />;
   const can = (action) => data.capabilities.includes(countCommand(action));
   const selectedReport = availableReports.includes(activeReport) ? activeReport : null;
   return <section className="screen kitchen-workspace" aria-busy={busy}>
-    <header className="kp-heading"><div><span className="kp-eyebrow">{inventoryCount ? "INVENTORY" : "KITCHEN OPERATIONS"} · {data.branch}</span><h2>{inventoryCount ? "Stock Taking" : "Production & prepared stock"}</h2><p>{inventoryCount ? "Count physical stock, review differences, and record approved stock adjustments." : "Actual batch yields. Independent serving portions. One stock ledger."}</p></div><div className="kp-heading-actions">{!inventoryCount && can("draft_batch") && <button type="button" onClick={() => go("Production")}>Create production</button>}<button className="kp-quiet" onClick={() => { reload().catch(() => {}); if (tab === "Reports") setReportRefresh((revision) => revision + 1); }}>Refresh</button></div></header>
-    {!data.enabled && <div className="kp-banner">Opening reconciliation is in progress. Production posting and serving will start after activation. <button onClick={() => go("Setup")}>Review setup</button></div>}
+    <header className="kp-heading"><div><span className="kp-eyebrow">{inventoryCount || wastageOnly ? "INVENTORY" : "KITCHEN OPERATIONS"} · {data.branch}</span><h2>{wastageOnly ? "Wastage & Damage" : inventoryCount ? "Stock Taking" : "Production & prepared stock"}</h2><p>{wastageOnly ? "Record damaged, expired, or spoiled products and update their stock." : inventoryCount ? "Count physical stock, review differences, and record approved stock adjustments." : "Actual batch yields. Independent serving portions. One stock ledger."}</p></div><div className="kp-heading-actions">{!inventoryCount && !wastageOnly && can("draft_batch") && <button type="button" onClick={() => go("Production")}>Create production</button>}<button className="kp-quiet" onClick={() => { reload().catch(() => {}); if (tab === "Reports") setReportRefresh((revision) => revision + 1); }}>Refresh</button></div></header>
+    {!inventoryCount && !data.enabled && <div className="kp-banner">{wastageOnly ? "Store stock is being connected. Refresh to check its status." : <>Opening stock needs reconciliation. <button onClick={() => go("Setup")}>View opening stock</button></>}</div>}
     {error && <p className="kp-error" role="alert">{error}</p>}
     {pendingKitchenCommand(storeId, logicalKey) && <div className="kp-banner">A stock request needs acknowledgement. Recover the saved request before starting another action. <button disabled={busy} onClick={async () => { setBusy(true); try { await resumeKitchenCommand(storeId, logicalKey); await reload(); setMessage("Saved request recovered. Review the updated ledger before posting anything else."); } catch (e) { setMessage(e.message); } finally { setBusy(false); } }}>Recover saved request</button></div>}
-    {!inventoryCount && <nav className="kp-tabs" aria-label="Production workspace">{tabs.map((name) => <button key={name} aria-pressed={name === tab} className={name === tab ? "active" : ""} onClick={() => go(name)}>{tabLabels[name] || name}</button>)}</nav>}
+    {!inventoryCount && !wastageOnly && <nav className="kp-tabs" aria-label="Production workspace">{tabs.map((name) => <button key={name} aria-pressed={name === tab} className={name === tab ? "active" : ""} onClick={() => go(name)}>{tabLabels[name] || name}</button>)}</nav>}
     {message && <p className="kp-message" role="status">{message}</p>}
     <fieldset className="kp-work" disabled={busy}>
       {tab === "Production" && <BatchEntry data={data} run={run} can={can} onSaved={() => go("Batches")} onRecipes={() => go("Recipes")} clearPreview={() => setPreview(null)} />}
       {tab === "Batches" && <BatchList data={data} run={run} can={can} storeId={storeId} />}
       {tab === "Stock" && <StockView data={data} run={run} can={can} onCount={() => go("Stock count")} />}
-      {tab === "Recipes" && <RecipeEditor data={data} run={run} can={can} message={message} onSetup={() => go("Setup")} />}
+      {tab === "Recipes" && <RecipeEditor data={data} run={run} can={can} message={message} />}
       {tab === "Servings" && <ServingEditor data={data} run={run} can={can} />}
       {tab === "Service" && <ServiceEntry data={data} run={run} can={can} />}
-      {tab === "Usage" && <UsageEntry data={data} run={run} can={can} />}
+      {tab === "Usage" && (wastageOnly ? <WastageEntry data={data} run={run} can={can} clearPreview={() => setPreview(null)} /> : <UsageEntry data={data} run={run} can={can} />)}
       {tab === "Stock count" && (inventoryCount ? <InventoryItemsBrowser data={data} run={run} can={can} storeId={storeId} /> : <ClosingEntry data={data} run={run} can={can} storeId={storeId} scope={countContext} />)}
       {tab === "Reports" && (!selectedReport
         ? <ProductionReportsHub availableReports={availableReports} onSelect={onReportChange} />
@@ -281,7 +321,7 @@ function OutputItemForm({ run }) {
         </Field>
         <Field label="Output stock unit">
           <select value={output.base_unit} onChange={(event) => setOutput({ ...output, base_unit: event.target.value })}>
-            <option value="g">g — weight</option><option value="ml">ml — volume</option><option value="piece">piece — whole count</option>
+            <option value="g">g — weight</option><option value="ml">ml — volume</option><option value="piece">PCS — whole count</option>
           </select>
         </Field>
       </div>
@@ -290,7 +330,7 @@ function OutputItemForm({ run }) {
   </details>;
 }
 
-function RecipeEditor({ data, run, can, message, onSetup }) {
+function RecipeEditor({ data, run, can, message }) {
   let storage = null;
   try { if (typeof window !== "undefined") storage = window.sessionStorage; } catch {}
   const [draft, setDraft] = useState(() => loadProductionRecipeDraft(storage, data.storeId));
@@ -318,10 +358,10 @@ function RecipeEditor({ data, run, can, message, onSetup }) {
       {validation && <p className="kp-error" role="alert">{validation}</p>}
       {!saved && message && message !== "Saved successfully." && <p className="kp-error" role="alert">{message}</p>}
       <Field label="Recipe name"><input ref={nameInput} placeholder="Enter your recipe name" value={draft.name} onChange={(e) => change("name", e.target.value)} required /></Field>
-      {!data.items.some((item) => item.production_consumption !== false) && <p className="kp-banner">Add your raw ingredients in Setup before saving this recipe. <button type="button" onClick={onSetup}>Open stock item setup</button></p>}
+      {!data.items.some((item) => item.production_consumption !== false) && <p className="kp-banner">Add ingredients in Inventory → Product Master and enable Production Consumption, then refresh this page before saving your recipe.</p>}
       <Components label="Standard ingredients" items={data.items.filter((item) => item.production_consumption !== false)} rows={draft.inputs} setRows={(rows) => change("inputs", rows)} />
       <Components label="Expected good outputs" items={data.items.filter((i) => i.kind !== "raw")} rows={draft.outputs} setRows={(rows) => change("outputs", rows)} outputs />
-      <p className="kp-help">Measure each output separately without counting the same contents twice. Cost weights allocate shared costs proportionally; grams and pieces are never added together.</p>
+      <p className="kp-help">Measure each output separately without counting the same contents twice. Cost weights allocate shared costs proportionally; grams and PCS are never added together.</p>
       <div className="kp-form"><Field label="Preparation instructions"><textarea value={draft.instructions} onChange={(e) => change("instructions", e.target.value)} /></Field><Field label="Normal-loss reference (optional)"><input value={draft.normal_loss_reference} onChange={(e) => change("normal_loss_reference", e.target.value)} /></Field></div>
       <button disabled={!can("recipe")} type="submit">{draft.expected_version ? "Save new version" : "Save recipe"}</button>
     </form>}
@@ -367,8 +407,8 @@ function ServingIngredientBreakdown({ data, components }) {
     <h4>Estimated ingredients for one serving</h4>
     {rows.length > 0 && <>
       <p className="kp-help">Based on the recipe's expected yield. These are estimated recipe inputs. Serving uses the prepared stock quantity above.</p>
-      <Table columns={["Ingredient", "Estimated quantity", "Unit"]} rows={rows.map((row) => [row.name, fmt(row.amount), row.unit])} />
-      <p className="kp-help"><strong>Total shown</strong> {totals.map(([unit, amount]) => fmt(amount) + " " + unit).join(" + ")}</p>
+      <Table columns={["Ingredient", "Estimated quantity", "Unit"]} rows={rows.map((row) => [row.name, fmt(row.amount), unitLabel(row.unit)])} />
+      <p className="kp-help"><strong>Total shown</strong> {totals.map(([unit, amount]) => fmt(amount) + " " + unitLabel(unit)).join(" + ")}</p>
     </>}
     {!rows.length && !unavailable.length && <p className="kp-help">Select a prepared stock item and enter the serving quantity to see its ingredients.</p>}
     {unavailable.length > 0 && <p className="kp-help">A breakdown requires one saved recipe with a single output. Unavailable for {unavailable.join(", ")}.</p>}
@@ -494,7 +534,7 @@ function BatchEntry({ data, run, can, onSaved, onRecipes, clearPreview }) {
         setReferenceSuffix(newBatchReferenceSuffix());
       }}>
         <div className="kp-form"><Field label="Production recipe"><Select value={plan.recipe} onChange={(recipe) => setPlan({ ...plan, recipe })} options={data.recipes} required /></Field><Field label="Batch reference"><input value={batchReference} onChange={(e) => setPlan({ ...plan, reference: e.target.value })} maxLength={120} required /></Field><Field label="Standard batch multiplier"><Qty value={plan.scale} onChange={(scale) => setPlan({ ...plan, scale })} required /></Field><Field label="Business date"><input type="date" value={plan.business_date} onChange={(e) => setPlan({ ...plan, business_date: e.target.value })} required /></Field><Field label="Shift"><input value={plan.shift} onChange={(e) => setPlan({ ...plan, shift: e.target.value })} /></Field><Field label="Parent run (optional)"><input value={plan.parent_reference} onChange={(e) => setPlan({ ...plan, parent_reference: e.target.value })} /></Field></div>
-        <details><summary>Plan by raw input or target good output</summary><div className="kp-form"><Field label="Scaling basis"><select value={scaleMode} onChange={(e) => { setScaleMode(e.target.value); setPlan({ ...plan, scale_item: "", scale_quantity: "", scale_unit: "" }); }}><option value="multiplier">Standard batch multiplier</option><option value="inputs">Explicit ingredient input</option><option value="outputs">Target good output</option></select></Field>{scaleMode !== "multiplier" && <><Field label={scaleMode === "inputs" ? "Input ingredient" : "Target output"}><Select value={plan.scale_item || ""} onChange={(scale_item) => setPlan({ ...plan, scale_item, scale_unit: data.items.find((i) => String(i.id) === scale_item)?.unit })} options={(selectedRecipe?.[scaleMode] || []).map((r) => ({ id: r.item, name: `${r.name} (${r.unit})` }))} required /></Field><Field label={`Planned quantity (${plan.scale_unit || "base unit"})`}><Qty value={plan.scale_quantity || ""} onChange={(scale_quantity) => setPlan({ ...plan, scale_quantity })} required /></Field></>}</div></details>
+        <details><summary>Plan by raw input or target good output</summary><div className="kp-form"><Field label="Scaling basis"><select value={scaleMode} onChange={(e) => { setScaleMode(e.target.value); setPlan({ ...plan, scale_item: "", scale_quantity: "", scale_unit: "" }); }}><option value="multiplier">Standard batch multiplier</option><option value="inputs">Explicit ingredient input</option><option value="outputs">Target good output</option></select></Field>{scaleMode !== "multiplier" && <><Field label={scaleMode === "inputs" ? "Input ingredient" : "Target output"}><Select value={plan.scale_item || ""} onChange={(scale_item) => setPlan({ ...plan, scale_item, scale_unit: data.items.find((i) => String(i.id) === scale_item)?.unit })} options={(selectedRecipe?.[scaleMode] || []).map((r) => ({ id: r.item, name: `${r.name} (${unitLabel(r.unit)})` }))} required /></Field><Field label={`Planned quantity (${unitLabel(plan.scale_unit || "base unit")})`}><Qty value={plan.scale_quantity || ""} onChange={(scale_quantity) => setPlan({ ...plan, scale_quantity })} required /></Field></>}</div></details>
         <button disabled={!kitchen || !can("draft_batch")}>Save draft & enter actuals</button>
       </form>
       <div className="kp-toolbar"><span>Resume a draft</span><Select value={selected?.id || ""} onChange={(id) => { const b = data.batches.find((b) => String(b.id) === id); if (b) openDraft(b); }} options={data.batches.filter((b) => b.status === "draft").map((b) => ({ id: b.id, name: `${b.reference} · ${b.recipe.name}` }))} /></div>
@@ -540,8 +580,8 @@ function BatchList({ data, run, can, storeId }) {
   return <><Card title="Batch history" subtitle="Each batch keeps its original recipe, actual inputs, good outputs and allocated costs.">
     <Table columns={["Reference", "Date / shift", "Recipe", "Status", "Batch cost", ""]} rows={data.batches.map((b) => [b.reference, `${b.date} ${b.shift}`, `${b.recipe.name} · v${b.recipe.version}`, b.status, b.actual.total_cost ? rupees(b.actual.total_cost) : "—", <button className="kp-quiet" onClick={async () => { setId(b.id); try { const r = await loadKitchenReport(storeId, b.date, b.id); setHistory(r.trace || []); } catch { setHistory([]); } }}>View</button>])} />
   </Card>{batch && <Card title={batch.reference} subtitle={batch.comparison_basis}>
-    <h4>Ingredient usage</h4><Table columns={["Ingredient", "Scaled standard", "Actual", "Difference"]} rows={batch.input_comparison.map((r) => [r.name, `${fmt(r.standard_scaled)} ${r.unit}`, `${fmt(r.actual)} ${r.unit}`, fmt(r.difference)])} />
-    <h4>Good output & yield variation</h4><Table columns={["Output", "Expected", "Actual", "Difference", "Allocated cost", "Unit cost"]} rows={batch.output_comparison.map((r) => { const actual = batch.actual.outputs?.find((o) => o.item === r.item); return [r.name, `${fmt(r.standard_scaled)} ${r.unit}`, fmt(r.actual), fmt(r.difference), rupees(actual?.cost), rupees(actual?.unit_cost)]; })} />
+    <h4>Ingredient usage</h4><Table columns={["Ingredient", "Scaled standard", "Actual", "Difference"]} rows={batch.input_comparison.map((r) => [r.name, `${fmt(r.standard_scaled)} ${unitLabel(r.unit)}`, `${fmt(r.actual)} ${unitLabel(r.unit)}`, fmt(r.difference)])} />
+    <h4>Good output & yield variation</h4><Table columns={["Output", "Expected", "Actual", "Difference", "Allocated cost", "Unit cost"]} rows={batch.output_comparison.map((r) => { const actual = batch.actual.outputs?.find((o) => o.item === r.item); return [r.name, `${fmt(r.standard_scaled)} ${unitLabel(r.unit)}`, fmt(r.actual), fmt(r.difference), rupees(actual?.cost), rupees(actual?.unit_cost)]; })} />
     <p>{batch.actual.notes} {batch.actual.process_loss} {batch.actual.disposition}</p>
     <h4>Trace: receipts, serving, transfers and corrections</h4><Table columns={["Date", "Source", "Movement", "Location", "Quantity", "Value"]} rows={history.map((r) => [r.transaction__business_date, r.transaction__source, r.category, r.balance__location__name, fmt(r.quantity), rupees(r.value)])} />
     {batch.transaction && can("reverse") && <details><summary>Correct a genuine posting error</summary><p>Used outputs, reservations and downstream movements must be resolved first. Cooking losses belong in actual batch disposition or waste.</p><Field label="Correction reason"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field><label className="kp-check"><input type="checkbox" checked={noUse} onChange={(e) => setNoUse(e.target.checked)} />No physical consumption occurred; this was a posting error.</label><button disabled={!reason.trim() || !noUse} onClick={() => run("reverse", { transaction: batch.transaction, reason, no_physical_consumption: noUse })}>Post linked reversal</button></details>}
@@ -554,11 +594,90 @@ function StockView({ data, run, can, onCount }) {
   return <><Card title="Prepared stock & ingredients" subtitle="On hand includes held stock. Available excludes reservations, expired lots and quarantined lots.">
     <div className="kp-toolbar"><button type="button" onClick={onCount}>Correct stock or take a full count</button></div>
     <Field label="Kitchen / stock location"><Select value={location} onChange={setLocation} options={data.locations} placeholder="All locations" /></Field>
-    <Table columns={["Item / lot", "Location", "Total contents", "Unopened packs", "Loose / unverified", "Reserved", "Available", "Carrying value", "Expiry / status", ""]} rows={balances.map((b) => [<><strong>{b.name}</strong><small>{b.reference}</small></>, b.location_name, `${fmt(b.on_hand)} ${b.unit}`, b.pack_verified ? fmt(b.unopened_packs, 0) : b.pack_tracking_required ? "Unverified" : "—", `${fmt(b.loose_quantity)} ${b.unit}`, fmt(b.reserved), fmt(b.available), rupees(b.value), `${b.expires_at ? new Date(b.expires_at).toLocaleString() : "No expiry"} · ${b.quarantined ? "Quarantined" : b.usable ? "Usable" : "Expired"}`, can("quarantine") ? <button className="kp-quiet" onClick={() => { const reason = window.prompt(b.quarantined ? "Reason to release this lot" : "Quarantine reason"); if (reason) run("quarantine", { lot: b.lot, quarantined: !b.quarantined, reason }); }}>{b.quarantined ? "Release" : "Quarantine"}</button> : null])} />
+    <Table columns={["Item / lot", "Location", "Total contents", "Unopened packs", "Loose / unverified", "Reserved", "Available", "Carrying value", "Expiry / status", ""]} rows={balances.map((b) => [<><strong>{b.name}</strong><small>{b.reference}</small></>, b.location_name, `${fmt(b.on_hand)} ${unitLabel(b.unit)}`, b.pack_verified ? fmt(b.unopened_packs, 0) : b.pack_tracking_required ? "Unverified" : "—", `${fmt(b.loose_quantity)} ${unitLabel(b.unit)}`, fmt(b.reserved), fmt(b.available), rupees(b.value), `${b.expires_at ? new Date(b.expires_at).toLocaleString() : "No expiry"} · ${b.quarantined ? "Quarantined" : b.usable ? "Usable" : "Expired"}`, can("quarantine") ? <button className="kp-quiet" onClick={() => { const reason = window.prompt(b.quarantined ? "Reason to release this lot" : "Quarantine reason"); if (reason) run("quarantine", { lot: b.lot, quarantined: !b.quarantined, reason }); }}>{b.quarantined ? "Release" : "Quarantine"}</button> : null])} />
   </Card><Card title="Menu availability" subtitle={data.stock.note}>
     <Table columns={["Serving", "Location", "Available servings", "Estimated component cost", "Stock method"]} rows={data.stock.servings.filter((s) => !location || String(s.location) === location).map((s) => [s.name, data.locations.find((l) => l.id === s.location)?.name, s.available_servings ?? "Non-stock", s.estimated_component_cost == null ? "Cost pending" : rupees(s.estimated_component_cost), s.method.replaceAll("_", " ")])} />
     <p className="kp-help">Configured portions are estimates unless each portion was measured. Ingredient and cooked-stock balances retain their recorded units.</p>
   </Card></>;
+}
+
+function WastageEntry({ data, run, can, clearPreview }) {
+  const newEntry = (category = "waste") => ({ category,
+    location: String((data.locations.find((row) => row.name === "Main store") || data.locations[0])?.id || ""),
+    item: "", quantity: "", unit: "", reason: "", source: "WST-" + crypto.randomUUID(),
+    business_date: today(), selected_lots: [] });
+  const [draft, setDraft] = useState(() => newEntry());
+  const damage = draft.category === "damage";
+  const quantityInput = useRef(null);
+  const products = data.items.filter((item) => data.inventory.some((product) => String(product.id) === String(item.legacy_key)));
+  const item = products.find((row) => String(row.id) === draft.item);
+  const units = [...new Set([item?.inventory_unit, item?.unit,
+    ...(item?.unit === "g" ? ["kg"] : item?.unit === "ml" ? ["litre"] : []),
+    ...Object.keys(item?.measures || {})])].filter(Boolean);
+  const selectableUnits = distinctUnitOptions(units, draft.unit);
+  const balances = data.stock.balances.filter((row) => String(row.item) === draft.item &&
+    String(row.location) === draft.location && Number(row.available) > 0);
+  const available = balances.reduce((total, row) => total + Number(row.available), 0);
+  const wholePacks = Boolean(item?.pack_size && draft.unit === item.inventory_unit);
+  const ready = Boolean(can("usage") && data.enabled && item && draft.location && draft.unit &&
+    Number(draft.quantity) > 0 && (!wholePacks || Number.isInteger(Number(draft.quantity))) &&
+    draft.reason.trim() && draft.business_date);
+  const change = (values) => { clearPreview(); setDraft((current) => ({ ...current, ...values })); };
+  useEffect(() => { if (draft.item) quantityInput.current?.focus(); }, [draft.item]);
+  return <Card className="kp-wastage-entry" header={<div className="kp-wastage-head">
+    <span className="kp-wastage-icon"><Trash2 size={23} aria-hidden="true" /></span>
+    <div><h3>New wastage or damage entry</h3><p>Select a product and enter the quantity to write off.</p></div>
+  </div>}>
+    <form onSubmit={async (event) => {
+      event.preventDefault();
+      if (!ready) return;
+      if (await run("usage", draft)) setDraft({ ...newEntry(draft.category), location: draft.location, business_date: draft.business_date });
+    }}>
+      <div className="kp-wastage-type" role="group" aria-label="Entry type">
+        <button type="button" aria-pressed={!damage} onClick={() => change({ category: "waste" })}>Wastage</button>
+        <button type="button" aria-pressed={damage} onClick={() => change({ category: "damage" })}>Damage</button>
+      </div>
+      <div className="kp-wastage-product">
+        <SearchSelect id="wastage-product" label="Product" placeholder="Search product name, SKU or barcode" requireQuery
+          value={draft.item} options={products.map((product) => {
+            const saved = data.inventory.find((row) => String(row.id) === String(product.legacy_key));
+            return { id: product.id, name: product.name, searchText: [product.name, saved?.sku, saved?.barcode,
+              ...(saved?.eanMrpOptions || []).map((row) => row.barcode)].filter(Boolean).join(" ") };
+          })} onChange={(id) => {
+            const selected = products.find((row) => String(row.id) === id);
+            change({ item: id, unit: selected.inventory_unit || selected.unit, quantity: "", selected_lots: [] });
+            if (id === draft.item) quantityInput.current?.focus();
+          }} />
+        <Field label="Date"><input type="date" required value={draft.business_date}
+          onChange={(event) => change({ business_date: event.target.value })} /></Field>
+      </div>
+      {item && <p className="kp-wastage-stock" role="status">Available stock <strong>{fmt(available, 6)} {unitLabel(item.unit)}</strong></p>}
+      <div className="kp-wastage-quantity">
+        <Field label={damage ? "Damaged quantity" : "Wastage quantity"}><Qty ref={quantityInput} required min={wholePacks ? "1" : "0.000001"}
+          step={wholePacks ? "1" : "any"} disabled={!item} placeholder="Enter quantity" value={draft.quantity}
+          onChange={(quantity) => change({ quantity })} /></Field>
+        <Field label="Unit"><select value={draft.unit} required disabled={!item}
+          onChange={(event) => change({ unit: event.target.value })}>
+          {!item && <option value="">Select product first</option>}
+          {selectableUnits.map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}
+        </select></Field>
+        <Field label="Batch" hint="Choose a specific batch when the stock loss belongs to it.">
+          <select disabled={!item} value={draft.selected_lots[0] || ""}
+            onChange={(event) => change({ selected_lots: event.target.value ? [event.target.value] : [] })}>
+            <option value="">Automatic · {data.allocation_policy || "FIFO"}</option>
+            {balances.map((row) => <option key={row.lot} value={row.lot}>{row.reference} · {fmt(row.available, 6)} {unitLabel(item.unit)}</option>)}
+          </select>
+        </Field>
+      </div>
+      <Field label={damage ? "Reason for damage (required)" : "Reason for wastage (required)"}><textarea required rows={3} value={draft.reason}
+        placeholder={damage ? "e.g. Broken container or damaged packaging" : "e.g. Expired stock or spoiled product"}
+        onChange={(event) => change({ reason: event.target.value })} /></Field>
+      <div className="kp-wastage-actions">
+        <button type="button" className="kp-quiet" disabled={!ready} onClick={() => run("usage", draft, true)}>Preview stock change</button>
+        <button type="submit" disabled={!ready}><Trash2 size={16} aria-hidden="true" />{damage ? "Record damage" : "Record wastage"}</button>
+      </div>
+    </form>
+  </Card>;
 }
 
 function UsageEntry({ data, run, can }) {
@@ -568,7 +687,7 @@ function UsageEntry({ data, run, can }) {
   const change = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
   return <><Card title="Waste, other usage & transfers" subtitle="Use this for stock that has not already been consumed through POS fulfillment. A transfer moves quantity and value between locations.">
     <form onSubmit={async (e) => { e.preventDefault(); const result = await run("usage", draft); if (result) setDraft({ ...draft, quantity: "", source: "", reason: "" }); }}>
-      <div className="kp-form"><Field label="Movement"><select value={draft.category} onChange={(e) => change("category", e.target.value)}>{["waste", "staff_meal", "complimentary", "sample", "remake", "transfer", "supplier_return"].map((c) => <option key={c} value={c}>{c.replaceAll("_", " ")}</option>)}</select></Field><Field label="From location"><Select value={draft.location} onChange={(v) => change("location", v)} options={data.locations} required /></Field>{draft.category === "transfer" && <Field label="To location"><Select value={draft.destination} onChange={(v) => change("destination", v)} options={data.locations} required /></Field>}<Field label="Stock item"><Select value={draft.item} onChange={(v) => setDraft((d) => ({ ...d, item: v, unit: data.items.find((i) => String(i.id) === v)?.unit || "", selected_lots: [] }))} options={data.items} required /></Field><Field label="Movement unit" hint="Choose the pack unit for unopened packs; choose g or ml for measured contents."><select value={draft.unit} onChange={(e) => change("unit", e.target.value)}>{[...new Set([item?.unit, ...(item?.unit === "g" ? ["kg"] : item?.unit === "ml" ? ["litre"] : []), ...Object.keys(item?.measures || {})])].filter(Boolean).map((unit) => <option key={unit}>{unit}</option>)}</select></Field><Field label={`Quantity (${draft.unit || "base unit"})`}><Qty value={draft.quantity} onChange={(v) => change("quantity", v)} required /></Field><Field label="Batch selection (optional)"><select value={draft.selected_lots[0] || ""} onChange={(e) => change("selected_lots", e.target.value ? [e.target.value] : [])}><option value="">Use {data.allocation_policy}</option>{data.stock.balances.filter((b) => String(b.item) === String(draft.item) && String(b.location) === String(draft.location)).map((b) => <option key={b.lot} value={b.lot}>{b.reference} · {fmt(b.available)} {b.unit}</option>)}</select></Field><Field label="Source reference" hint="For a remake, include the original order reference and a new remake number."><input value={draft.source} onChange={(e) => change("source", e.target.value)} required /></Field><Field label="Reason"><input value={draft.reason} onChange={(e) => change("reason", e.target.value)} required /></Field><Field label="Business date"><input type="date" value={draft.business_date} onChange={(e) => change("business_date", e.target.value)} required /></Field></div>
+      <div className="kp-form"><Field label="Movement"><select value={draft.category} onChange={(e) => change("category", e.target.value)}>{["waste", "staff_meal", "complimentary", "sample", "remake", "transfer", "supplier_return"].map((c) => <option key={c} value={c}>{c.replaceAll("_", " ")}</option>)}</select></Field><Field label="From location"><Select value={draft.location} onChange={(v) => change("location", v)} options={data.locations} required /></Field>{draft.category === "transfer" && <Field label="To location"><Select value={draft.destination} onChange={(v) => change("destination", v)} options={data.locations} required /></Field>}<Field label="Stock item"><Select value={draft.item} onChange={(v) => setDraft((d) => ({ ...d, item: v, unit: data.items.find((i) => String(i.id) === v)?.unit || "", selected_lots: [] }))} options={data.items} required /></Field><Field label="Movement unit" hint="Choose the pack unit for unopened packs; choose g or ml for measured contents."><select value={draft.unit} onChange={(e) => change("unit", e.target.value)}>{distinctUnitOptions([item?.unit, ...(item?.unit === "g" ? ["kg"] : item?.unit === "ml" ? ["litre"] : []), ...Object.keys(item?.measures || {})], draft.unit).map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></Field><Field label={`Quantity (${unitLabel(draft.unit || "base unit")})`}><Qty value={draft.quantity} onChange={(v) => change("quantity", v)} required /></Field><Field label="Batch selection (optional)"><select value={draft.selected_lots[0] || ""} onChange={(e) => change("selected_lots", e.target.value ? [e.target.value] : [])}><option value="">Use {data.allocation_policy}</option>{data.stock.balances.filter((b) => String(b.item) === String(draft.item) && String(b.location) === String(draft.location)).map((b) => <option key={b.lot} value={b.lot}>{b.reference} · {fmt(b.available)} {unitLabel(b.unit)}</option>)}</select></Field><Field label="Source reference" hint="For a remake, include the original order reference and a new remake number."><input value={draft.source} onChange={(e) => change("source", e.target.value)} required /></Field><Field label="Reason"><input value={draft.reason} onChange={(e) => change("reason", e.target.value)} required /></Field><Field label="Business date"><input type="date" value={draft.business_date} onChange={(e) => change("business_date", e.target.value)} required /></Field></div>
       <div className="kp-toolbar"><button type="button" disabled={!can("usage")} onClick={() => run("usage", draft, true)}>Preview</button><button disabled={!can("usage") || !data.enabled}>Post movement</button></div>
     </form>
   </Card><Card title="Returns & disposition of fulfilled stock" subtitle="A financial refund does not restore food. Recording waste here does not deduct it again.">
@@ -579,10 +698,10 @@ function UsageEntry({ data, run, can }) {
 }
 
 function InventoryItemsBrowser({ data, run, can, storeId }) {
-  const [location, setLocation] = useState(() => String((data.locations.find((entry) => entry.name === "Main store") || data.locations[0])?.id || ""));
+  const location = String((data.locations.find((entry) => entry.name === "Main store") || data.locations[0])?.id || "");
   const [editor, setEditor] = useState(null);
   const begin = async (product = null) => {
-    const result = await run("start_count", { location, scope: "inventory", mode: product ? "items" : "full" });
+    const result = await run("start_count", { location, scope: "inventory", mode: "items" });
     if (result) setEditor({ count: result, product });
   };
   const toggle = (product) => run("product_status", {
@@ -590,19 +709,117 @@ function InventoryItemsBrowser({ data, run, can, storeId }) {
     ...(product.updatedAt ? { expected_updated_at: product.updatedAt } : {}),
   });
   return <>
-    <div hidden={Boolean(editor)}><InventoryProductTable data={data} location={location} onLocationChange={setLocation}
+    <div hidden={Boolean(editor)}><InventoryProductTable data={data} location={location}
       onEditStock={(product) => begin(product)} onFullStockTake={() => begin()}
       onSavedCounts={() => setEditor({ history: true })} onToggleStatus={toggle} can={can} /></div>
     {editor && <>
-      <div className="kp-toolbar"><button type="button" className="kp-quiet" onClick={() => setEditor(null)}>← Back to inventory items</button><strong>{editor.product ? "Stock correction · " + editor.product.name : editor.history ? "Saved stock counts" : "Full stock take"}</strong></div>
+      <div className="kp-toolbar"><button type="button" className="kp-quiet" onClick={() => setEditor(null)}>← Back to inventory items</button>{!editor.history && editor.product && <strong>Stock correction · {editor.product.name}</strong>}</div>
       <ClosingEntry key={editor.count?.id || "saved"} data={data} run={run} can={can} storeId={storeId} scope="inventory"
-        initialCount={editor.count} selectedProductIds={editor.product?.family_product_ids}
+        initialCount={editor.count} selectedProductIds={editor.product?.family_product_ids} showSavedCounts={editor.history}
         onClose={() => setEditor(null)} onPosted={() => setEditor(null)} />
     </>}
   </>;
 }
 
-function ClosingEntry({ data, run, can, storeId, scope = "production", initialCount = null, selectedProductIds = null, onClose, onPosted }) {
+export function ProductStockEditor({ data, storeId, productIds, onPosted, formId, onReadyChange }) {
+  const [location, setLocation] = useState(() => String((data?.locations?.find((entry) => entry.name === "Main store") || data?.locations?.[0])?.id || ""));
+  const [count, setCount] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const flight = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const can = (action) => data?.capabilities?.includes("inventory_" + action);
+  const run = async (action, payload) => {
+    if (flight.current) return null;
+    flight.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await reliableKitchenCommand(storeId, "inventory_" + action, payload, "inventory-stock-count");
+      return mounted.current ? result : null;
+    } catch (err) {
+      setError(err.message);
+      return null;
+    } finally {
+      flight.current = false;
+      setBusy(false);
+    }
+  };
+
+  let unavailable = "";
+  if (!data?.configured) unavailable = "Set up the store’s stock ledger in Stock Taking before editing quantities.";
+  else if (!can("start_count") || !can("record_count") || !can("adjust_count")) unavailable = "Stock Taking permission is required to edit this quantity.";
+  else if (!data.items.some((item) => productIds.includes(String(item.legacy_key)))) unavailable = "Save this product in Product Master to link it to the stock ledger.";
+
+  const familyKey = JSON.stringify(productIds);
+  useEffect(() => {
+    if (unavailable || !location) return;
+    let current = true;
+    setCount(null);
+    setError("");
+    setBusy(true);
+    reliableKitchenCommand(storeId, "inventory_start_count", {
+      location, scope: "inventory", mode: "items", product_ids: JSON.parse(familyKey),
+    }, "inventory-stock-count").then((snapshot) => {
+      if (current) setCount(snapshot);
+    }).catch((err) => {
+      if (current) setError(err.message);
+    }).finally(() => {
+      if (current) setBusy(false);
+    });
+    return () => { current = false; };
+  }, [storeId, familyKey, location, unavailable, attempt]);
+
+  return <div className="kitchen-workspace product-stock-editor">
+    {error && <p role="alert" className="kp-error">{error}</p>}
+    <fieldset className="kp-work" disabled={busy} aria-busy={busy}>
+      {unavailable ? <p role="status">{unavailable}</p> : <>
+        <Field label="Stock location"><Select value={location} onChange={setLocation} disabled={editing} options={data.locations} /></Field>
+        {location && count ? <div onChange={() => setEditing(true)}>
+          <ClosingEntry key={count.id} data={data} storeId={storeId} scope="inventory" initialCount={count}
+            selectedProductIds={productIds} run={run} can={can} onPosted={onPosted}
+            formId={formId} onReadyChange={onReadyChange} busy={busy} />
+        </div> : error ? <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button> :
+          <p role="status">{location ? "Loading stock quantities…" : "Choose a stock location."}</p>}
+      </>}
+    </fieldset>
+  </div>;
+}
+
+function SavedInventoryCounts({ history, data }) {
+  const posted = history.filter((entry) => entry.adjustment_id).sort((a, b) =>
+    Date.parse(b.posted_at?.replace(" ", "T")) - Date.parse(a.posted_at?.replace(" ", "T")) || b.id - a.id);
+  const rows = posted.flatMap((entry) => {
+    const balances = new Set(entry.physical.map((row) => String(row.balance)));
+    const countedRows = entry.expected.filter((row) => balances.has(String(row.balance)));
+    const snapshots = new Map(decorateInventoryStockRows(countedRows, data).map((row) => [String(row.balance), row]));
+    return entry.physical.flatMap((physical) => {
+      const row = snapshots.get(String(physical.balance)) || {};
+      const sealed = row.count_basis === "sealed";
+      const factor = Number(row.count_factor) || 1;
+      const change = sealed ? Number(physical.sealed_variance) : Number(physical.variance) / factor;
+      if (!Number.isFinite(change) || change === 0) return [];
+      const counted = Number(physical.counted_quantity ?? (sealed ? physical.sealed_packages : Number(physical.quantity) / factor));
+      const unit = unitLabel(row.count_unit || row.base_unit || "");
+      const display = (n) => Number.isFinite(n) ? (fmt(n, 6) + " " + unit).trim() : "—";
+      return [[entry.posted_at ? new Date(entry.posted_at.replace(" ", "T")).toLocaleString() : "—",
+        <><strong>{row.name || "Product"}</strong><small>{[row.sku && "SKU " + row.sku, row.new ? "" : row.reference].filter(Boolean).join(" · ")}</small></>,
+        display(counted - change), display(counted)]];
+    });
+  });
+  return <Card title="Stock updates">
+    <Table columns={["Updated", "Product / batch", "Previous quantity", "Updated quantity"]} rows={rows} empty="No stock updates from saved counts yet." />
+  </Card>;
+}
+
+function ClosingEntry({ data, run, can, storeId, scope = "production", initialCount = null, selectedProductIds = null, onClose, onPosted, formId, onReadyChange, busy, showSavedCounts = false }) {
   const inventoryCount = scope === "inventory";
   const compact = inventoryCount && Boolean(initialCount);
   const productIds = new Set((data.inventory || []).map((product) => String(product.id)));
@@ -615,17 +832,54 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
   const [sealedCounts, setSealedCounts] = useState({});
   const [reason, setReason] = useState("");
   const [history, setHistory] = useState([]);
+  const [historyState, setHistoryState] = useState("loading");
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [recorded, setRecorded] = useState(false);
   const [gainCosts, setGainCosts] = useState({});
   const [query, setQuery] = useState("");
   const [productStatusFilter, setProductStatusFilter] = useState("All");
+  const [pickedBalance, setPickedBalance] = useState("");
+  const [pickedQuantity, setPickedQuantity] = useState("");
+  const pickedQuantityInput = useRef(null);
+  const stockSearchInput = useRef(null);
+  useEffect(() => { if (pickedBalance) pickedQuantityInput.current?.focus(); }, [pickedBalance]);
   const stockExcelInput = useRef(null);
   const [stockExcelMessage, setStockExcelMessage] = useState("");
-  useEffect(() => { loadKitchenReport(storeId, today()).then((r) => setHistory((r.counts || []).filter((entry) => inventoryCount ? entry.scope === "inventory" : entry.scope !== "inventory"))).catch(() => {}); }, [storeId, data, inventoryCount]);
+  useEffect(() => {
+    if (initialCount) return;
+    let active = true;
+    setHistoryState("loading");
+    loadKitchenReport(storeId, today()).then((report) => {
+      if (!active) return;
+      setHistory((report.counts || []).filter((entry) => inventoryCount ? entry.scope === "inventory" : entry.scope !== "inventory"));
+      setHistoryState("ready");
+    }).catch(() => { if (active) setHistoryState("error"); });
+    return () => { active = false; };
+  }, [storeId, data, inventoryCount, initialCount, historyAttempt]);
   const expected = count?.expected || [];
   const stockExcelRows = inventoryCount ? decorateInventoryStockRows(expected, data) : [];
+  const entryList = inventoryCount && Boolean(count) && !selectedProductIds && count.mode !== "single";
+  const entryRows = entryList ? stockTakeProducts(stockExcelRows) : stockExcelRows;
+  const pickedRow = entryList && entryRows.find((row) => row.balance === pickedBalance);
+  const previousQuantity = quantities[pickedBalance];
+  const repeatCount = previousQuantity != null && previousQuantity !== "";
+  const nextQuantity = addStockCountQuantity(previousQuantity, pickedQuantity);
+  const validQuantity = (row, value) => !row.read_only_reason && value !== undefined && value !== "" && Number.isFinite(Number(value)) &&
+    Number(value) >= 0 && (!row.pack_size || Number.isInteger(Number(value))) && (!row.debt || Number(value) === 0);
+  const canAddQuantity = pickedRow && nextQuantity !== null && validQuantity(pickedRow, pickedQuantity) && validQuantity(pickedRow, nextQuantity);
+  const addPickedRow = () => {
+    if (!canAddQuantity) return;
+    setQuantities((current) => ({ ...current, [pickedBalance]: nextQuantity }));
+    setPickedBalance(""); setPickedQuantity(""); setRecorded(false);
+    stockSearchInput.current?.focus();
+  };
+  const removeRow = (balance) => {
+    setQuantities((current) => { const next = { ...current }; delete next[balance]; return next; });
+    setGainCosts((current) => { const next = { ...current }; delete next[balance]; return next; });
+    setRecorded(false);
+  };
   const downloadStockExcel = () => {
-    const url = URL.createObjectURL(stockCountWorkbook(stockExcelRows));
+    const url = URL.createObjectURL(stockCountWorkbook(entryRows));
     const link = document.createElement("a");
     link.href = url;
     link.download = `uvpro-stock-count-${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -637,35 +891,72 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
     event.target.value = "";
     if (!file || !count || count.adjustment_id) return;
     try {
-      const review = reviewStockCountWorkbook(await readProductWorkbook(file), stockExcelRows);
+      const review = reviewStockCountWorkbook(await readProductWorkbook(file), entryRows);
       if (review.errors.length) { setStockExcelMessage(review.errors.slice(0, 3).join(" ") + (review.errors.length > 3 ? ` ${review.errors.length - 3} more rows need correction.` : "")); return; }
       setQuantities((current) => ({ ...current, ...review.quantities }));
       setRecorded(false);
       setStockExcelMessage(`${review.filled} stock quantities loaded. Review the rows, then save the count with a reason.`);
     } catch (error) { setStockExcelMessage(error.message || "Could not read the stock Excel file."); }
   };
-  const enteredRows = inventoryCountPhysical(expected, quantities);
-  const complete = count?.mode === "items" ? enteredRows.length > 0 : expected.length > 0 && expected.every((r) => quantities[r.balance] !== undefined &&
+  const countRows = entryList ? entryRows : expected;
+  const enteredRows = inventoryCountPhysical(countRows, quantities);
+  const complete = count?.mode === "items" ? enteredRows.length > 0 : countRows.length > 0 && countRows.every((r) => quantities[r.balance] !== undefined &&
     quantities[r.balance] !== "" && (inventoryCount || !r.pack_size || sealedCounts[r.balance] !== undefined && sealedCounts[r.balance] !== ""));
   const inventoryRows = inventoryCount ? inventoryStockRows(data, location) : [];
-  const listRows = inventoryCount ? count ? [...decorateInventoryStockRows(expected, data), ...inventoryRows.filter((row) => row.needs_link)] : inventoryRows : expected;
-  const visibleRows = inventoryCount ? filterInventoryStockRows(listRows, query).filter((row) => (!selectedProductIds || selectedProductIds.some((id) => String(id) === String(row.product_id))) && (productStatusFilter === "All" ||
+  const listRows = inventoryCount ? count ? [...stockExcelRows, ...inventoryRows.filter((row) => row.needs_link)] : inventoryRows : expected;
+  const visibleRows = entryList ? entryRows.filter((row) => Object.hasOwn(quantities, row.balance))
+    : inventoryCount ? filterInventoryStockRows(listRows, query).filter((row) => (!selectedProductIds || selectedProductIds.some((id) => String(id) === String(row.product_id))) && (productStatusFilter === "All" ||
     (productStatusFilter === "Enabled" ? row.enabled && !row.parent_disabled : !row.enabled || row.parent_disabled))) : listRows;
-  const gainRows = (count?.physical || []).filter((r) => {
+  const needsGainCost = (r) => {
     const stock = data.stock.balances.find((b) => String(b.balance) === String(r.balance));
     return Number(r.variance) > 0 && (!stock || Number(stock.on_hand) === 0);
-  });
+  };
+  // A positive count on an empty row needs a carrying cost before posting.
+  const gainRows = inventoryCount && !recorded
+    ? entryList ? [] : enteredRows.filter((row) => needsGainCost({ balance: row.balance, variance: row.quantity }))
+    : (count?.physical || []).filter(needsGainCost);
+  const savedUnitCosts = {};
+  if (inventoryCount) {
+    for (const row of stockExcelRows) {
+      const saved = row.saved_unit_cost;
+      if (saved != null && String(saved).trim() !== "" &&
+          Number.isFinite(Number(saved)) && Number(saved) >= 0) {
+        savedUnitCosts[row.balance] = String(saved);
+      }
+    }
+  }
+  const unitCosts = { ...gainCosts, ...savedUnitCosts };
+  const hasGainCost = (row) => unitCosts[row.balance] !== undefined && unitCosts[row.balance] !== "" && Number(unitCosts[row.balance]) >= 0;
+  const updateReady = Boolean(count && !count.adjustment_id && !busy && complete && reason.trim() &&
+    can("record_count") && can("adjust_count") && gainRows.every(hasGainCost) &&
+    (!entryList || !pickedRow && visibleRows.every((row) => validQuantity(row, quantities[row.balance]))));
+  useEffect(() => {
+    onReadyChange?.(updateReady);
+    return () => onReadyChange?.(false);
+  }, [updateReady, onReadyChange]);
   const resume = (saved) => {
+    setPickedBalance(""); setPickedQuantity("");
     setCount(saved); setMode(saved.mode === "full" ? "full" : inventoryCount ? "items" : "single");
     setLocation(String(saved.location_id || ""));
     setItemId(saved.mode === "single" ? String(saved.expected?.[0]?.item || "") : "");
-    setQuantities(Object.fromEntries((saved.physical || []).map((r) => [r.balance, r.counted_quantity ?? r.quantity])));
+    const savedQuantities = Object.fromEntries((saved.physical || []).map((r) => [r.balance, r.counted_quantity ?? r.quantity]));
+    if (inventoryCount && !selectedProductIds && saved.mode !== "single") {
+      const products = stockTakeProducts(decorateInventoryStockRows(saved.expected, data));
+      const totals = {};
+      for (const product of products) {
+        if (product.lots.some((row) => Object.hasOwn(savedQuantities, row.balance))) {
+          totals[product.balance] = String(product.lots.reduce((sum, row) => sum + Number(savedQuantities[row.balance] ??
+            (row.debt ? 0 : row.count_basis === "sealed" ? row.sealed_packages : Number(row.quantity) / Number(row.count_factor || 1))), 0));
+        }
+      }
+      setQuantities(totals);
+    } else setQuantities(savedQuantities);
     setSealedCounts(Object.fromEntries(saved.expected.filter((r) => r.pack_size).map((r) =>
       [r.balance, saved.physical?.find((p) => String(p.balance) === String(r.balance))?.sealed_packages ?? "0"])));
     setRecorded(Boolean(saved.physical?.length)); setGainCosts({}); setReason("");
   };
   const start = async () => {
-    const result = await run("start_count", { location, mode, scope, ...(mode === "single" ? { item: itemId } : {}) });
+    const result = await run("start_count", { location, mode: inventoryCount ? "items" : mode, scope, ...(mode === "single" ? { item: itemId } : {}) });
     if (!result) return;
     setCount(result); setQuantities({}); setStockExcelMessage("");
     setSealedCounts(Object.fromEntries(result.expected.filter((r) => r.pack_size).map((r) => [r.balance, "0"])));
@@ -674,11 +965,16 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
   const record = async () => {
     const physical = enteredRows.map((r) => ({ ...r,
         ...(!inventoryCount && expected.find((entry) => String(entry.balance) === String(r.balance))?.pack_size ? { sealed_packages: sealedCounts[r.balance] } : {}) }));
-    const result = await run("record_count", { count: count.id, physical });
+    const payload = entryList ? { product_totals: visibleRows.map((row) => ({
+      key: row.balance, quantity: quantities[row.balance], balances: row.lots.map((lot) => lot.balance),
+    })) } : { physical };
+    const result = await run("record_count", { count: count.id, ...payload });
     if (result) { setCount({ ...count, physical: result.physical }); setRecorded(true); }
+    return result;
   };
   const post = async () => {
-    const result = await run("adjust_count", { count: count.id, reason, unit_costs: gainCosts });
+    const manualCosts = Object.fromEntries(Object.entries(gainCosts).filter(([key]) => savedUnitCosts[key] === undefined));
+    const result = await run("adjust_count", { count: count.id, reason, unit_costs: manualCosts });
     if (result) {
       setCount(inventoryCount ? null : { ...count, adjustment_id: result.transaction });
       setRecorded(false);
@@ -691,9 +987,34 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
     product_id: String(row.product_id), enabled: !row.enabled,
     ...(row.product_updated_at ? { expected_updated_at: row.product_updated_at } : {}),
   });
-  return <Card title={inventoryCount ? "Inventory items" : "Production pack & loose stock count"}
-    subtitle="Count physical stock, review differences, then post a reasoned adjustment to the ledger.">
-    <p className="kp-help">{inventoryCount ? "All Product Master items are listed, including products used in Production. For packed products, enter unopened packs here; loose contents are kept separately and counted in Production → Stock count." : "Count ingredients and products with Production Consumption enabled, including unopened packs and loose contents. Product Master stock is also listed in Inventory → Inventory items."}</p>
+  const updateStock = async (event) => {
+    event.preventDefault();
+    if (!updateReady) return;
+    if (!recorded) {
+      const reviewed = await record();
+      if (!reviewed || !reviewed.physical.filter(needsGainCost).every(hasGainCost)) return;
+    }
+    await post();
+  };
+  if (showSavedCounts && !count) {
+    if (historyState === "loading") return <p role="status">Loading saved stock counts…</p>;
+    if (historyState === "error") return <div role="alert">Could not load saved stock counts. <button type="button" onClick={() => setHistoryAttempt((value) => value + 1)}>Retry</button></div>;
+    return <SavedInventoryCounts history={history} data={data} />;
+  }
+  const countHeader = entryList && <header className="kp-take-header">
+    <div className="kp-take-identity">
+      <span className="kp-take-icon"><ClipboardList size={24} aria-hidden="true" /></span>
+      <div><h3>Full stock take</h3><p>Count #{count.id} · {data.locations.find((row) => String(row.id) === String(count.location_id))?.name || "Selected location"}</p></div>
+    </div>
+    {count.mode === "items" && !count.adjustment_id && <div className="kp-take-files">
+      <input ref={stockExcelInput} type="file" accept=".xlsx" hidden onChange={uploadStockExcel} aria-label="Choose stock Excel file" />
+      <button type="button" className="kp-quiet" onClick={downloadStockExcel}><FileDown size={16} aria-hidden="true" />Download template</button>
+      <button type="button" className="kp-quiet" disabled={!can("record_count")} onClick={() => stockExcelInput.current?.click()}><FileUp size={16} aria-hidden="true" />Upload Excel</button>
+    </div>}
+  </header>;
+  const editor = <Card className={entryList ? "kp-full-stock-take" : ""} header={countHeader} title={selectedProductIds ? "Edit stock quantity" : inventoryCount ? "Inventory items" : "Production pack & loose stock count"}
+    subtitle={inventoryCount ? "Enter the counted quantity and a reason, then save the stock adjustment." : "Count physical stock, review differences, then post a reasoned adjustment to the ledger."}>
+    {!selectedProductIds && !entryList && <p className="kp-help">{inventoryCount ? "For packed products, count unopened packs here. Count loose contents in Production → Stock count." : "Count ingredients and products with Production Consumption enabled, including unopened packs and loose contents. Product Master stock is also listed in Inventory → Inventory items."}</p>}
     {!compact && <><div className="kp-count-modes" role="group" aria-label="Count type">
       <button type="button" disabled={inventoryCount && Boolean(count)} className={mode === (inventoryCount ? "items" : "single") ? "selected" : ""} aria-pressed={mode === (inventoryCount ? "items" : "single")} onClick={() => setMode(inventoryCount ? "items" : "single")}>
         <strong>{inventoryCount ? "Edit item quantities" : "Correct one product"}</strong><span>{inventoryCount ? "Only the quantities you enter will be updated." : "Fix a mistaken stock balance."}</span>
@@ -703,7 +1024,7 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
       </button>
     </div>
     <div className="kp-count-start">
-      <Field label="Stock location"><Select value={location} onChange={setLocation} options={data.locations} disabled={inventoryCount && Boolean(count)} /></Field>
+      {!inventoryCount && <Field label="Stock location"><Select value={location} onChange={setLocation} options={data.locations} /></Field>}
       {mode === "single" && <SearchSelect id="kp-count-product" label="Product to correct" value={itemId}
         onChange={setItemId} options={countableItems} placeholder="Click to browse or type to search" />}
       {!countableItems.length && <p className="kp-help">{inventoryCount ? "Save products in Product Master to link their stock for editing." : "No production items are available in this branch."}</p>}
@@ -717,37 +1038,59 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
       options={history.map((r) => ({ id: r.id, name: (r.mode === "full" ? "Full" : "Product") +
         " count " + r.id + " · " + (r.adjustment_id ? "Posted" : "Open") + " · " + new Date(r.cutoff).toLocaleString() }))}
       placeholder="Select a saved count…" /></Field></>}
-    {inventoryCount && <div className="kp-inventory-list-tools">
+    {inventoryCount && !selectedProductIds && !entryList && <div className="kp-inventory-list-tools">
       <Field label="Search inventory items"><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Product name, SKU or barcode" /></Field>
       <Field label="Product status"><select value={productStatusFilter} onChange={(event) => setProductStatusFilter(event.target.value)}>{["All", "Enabled", "Disabled"].map((value) => <option key={value}>{value}</option>)}</select></Field>
       <span role="status">{visibleRows.length} of {listRows.length} stock rows</span>
     </div>}
     {(count || inventoryCount) && <>
-      {count && <div className="kp-count-summary">
-        <div><strong>{count.mode === "full" ? "Full stock take" : count.mode === "items" ? "Edit item quantities" : "Product correction"}</strong>
+      {count && !entryList && <div className="kp-count-summary">
+        <div><strong>{entryList || count.mode === "full" ? "Full stock take" : count.mode === "items" ? "Edit item quantities" : "Product correction"}</strong>
           <span>Count #{count.id} · {data.locations.find((r) => String(r.id) === String(count.location_id))?.name || "Selected location"}</span></div>
         <span>{enteredRows.length} {count.mode === "items" ? "rows entered" : " / " + expected.length + " rows counted"}</span>
       </div>}
-      {inventoryCount && count?.mode === "items" && !count.adjustment_id && !selectedProductIds && <div className="kp-stock-excel-tools"><input ref={stockExcelInput} type="file" accept=".xlsx" hidden onChange={uploadStockExcel} aria-label="Choose stock Excel file" /><button type="button" onClick={downloadStockExcel}>Download stock Excel template</button><button type="button" onClick={() => stockExcelInput.current?.click()} disabled={!can("record_count")}>Upload stock Excel</button><small>Fill New stock quantity for the rows to change. Blank rows stay unchanged.</small>{stockExcelMessage && <p role="status">{stockExcelMessage}</p>}</div>}
-      <p className="kp-help">{inventoryCount ? count ? count.mode === "items" ? "Enter a new stock quantity only for the rows you want to correct. Blank rows stay as they are; enter 0 to set a row to zero. Each batch has its own stock row." : "Enter the physical quantity for every stock row in the product's saved unit, including 0 for empty rows." : "Select Edit stock quantities to enter the correct stock directly in the list." : "Enter the actual total in each product's base unit. For packs, also enter unopened packs; the remainder is loose. Enter 0 for empty rows. Count each batch separately."}</p>
-      <div className={inventoryCount ? "kp-stock-edit-list" : undefined}><Table columns={["Product / batch", "Current stock", inventoryCount ? "New stock quantity" : "Physical total", ...(!inventoryCount ? ["Unopened packs", "Loose contents"] : []), "Difference", ...(inventoryCount ? ["Status", ...(can("product_status") ? ["Enable / Disable"] : [])] : [])]}
-        empty={inventoryCount ? query.trim() ? "No inventory items match this search." : "No Product Master items have been created in this branch." : "No stock rows."}
+      {entryList && stockExcelMessage && <p className="kp-count-review" role="status">{stockExcelMessage}</p>}
+      {entryList && !count.adjustment_id && <div className="kp-count-start">
+        <SearchSelect id="stock-take-search" label="Find product or batch" value={pickedBalance} searchInputRef={stockSearchInput} requireQuery confirmSelectedOnEnter
+          placeholder="Search by name, SKU, barcode or batch"
+          options={entryRows.map((row) => ({ id: row.balance, row, name: [row.name, row.sku && "SKU " + row.sku].filter(Boolean).join(" · "),
+            searchText: [row.name, row.sku, ...row.lots.flatMap((lot) => [lot.name, lot.barcode, lot.reference])].filter(Boolean).join(" · ") }))}
+          rankMatch={(option, needle) => productSearchRank(option.row, needle)}
+          onChange={(id) => {
+            setPickedBalance(id); setPickedQuantity("");
+            if (id === pickedBalance) pickedQuantityInput.current?.focus();
+          }} />
+        <Field label={(repeatCount ? "Additional quantity" : "Total counted quantity") + (pickedRow?.count_unit ? " (" + unitLabel(pickedRow.count_unit) + ")" : "")}
+          hint={pickedRow?.read_only_reason || (repeatCount && `Already counted: ${previousQuantity}${canAddQuantity ? " · New total: " + nextQuantity : ""}`)}>
+          <Qty ref={pickedQuantityInput} value={pickedQuantity} onChange={setPickedQuantity} disabled={!pickedRow || Boolean(pickedRow.read_only_reason)} step={pickedRow?.pack_size ? "1" : "any"}
+            max={pickedRow?.debt ? 0 : undefined} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addPickedRow(); } }} />
+        </Field>
+        <div className="kp-toolbar">
+          <button type="button" disabled={!canAddQuantity} onClick={addPickedRow}><Plus size={16} aria-hidden="true" />Add to count</button>
+          {pickedRow && <button type="button" className="kp-quiet" onClick={() => { setPickedBalance(""); setPickedQuantity(""); }}>Cancel item</button>}
+        </div>
+      </div>}
+      {entryList ? <div className="kp-take-list-heading"><h4>Counted items</h4><span>{enteredRows.length}{count.mode === "full" ? ` / ${entryRows.length}` : ""} {enteredRows.length === 1 && count.mode !== "full" ? "product" : "products"} counted</span></div> :
+        <p className="kp-help">{inventoryCount ? count ? count.mode === "items" ? "Enter a new stock quantity only for the rows you want to correct. Blank rows stay as they are; enter 0 to set a row to zero. Each batch has its own stock row." : "Enter the physical quantity for every stock row in the product's saved unit, including 0 for empty rows." : "Select Edit stock quantities to enter the correct stock directly in the list." : "Enter the actual total in each product's base unit. For packs, also enter unopened packs; the remainder is loose. Enter 0 for empty rows. Count each batch separately."}</p>}
+      <div className={inventoryCount ? "kp-stock-edit-list" : undefined}><Table columns={[entryList ? "Product" : "Product / batch", "Current stock", inventoryCount ? "New stock quantity" : "Physical total", ...(!inventoryCount ? ["Unopened packs", "Loose contents"] : []), "Difference", ...(inventoryCount ? ["Status", ...(entryList ? (count.adjustment_id ? [] : ["Actions"]) : can("product_status") ? ["Enable / Disable"] : [])] : [])]}
+        empty={entryList ? <div className="kp-take-empty"><ListChecks size={24} aria-hidden="true" /><strong>No items counted yet</strong><span>Find a product or batch and enter its counted quantity.</span></div> : inventoryCount ? query.trim() ? "No inventory items match this search." : "No Product Master items have been created in this branch." : "No stock rows."}
         rows={visibleRows.map((r) => {
           const item = data.items.find((i) => String(i.id) === String(r.item));
           const stock = data.stock.balances.find((b) => String(b.balance) === String(r.balance));
           const observed = count?.physical?.find((p) => String(p.balance) === String(r.balance));
-          const label = r.needs_link ? "Save in Product Master to link stock" : r.new ? "No stock recorded" : r.debt ? "Negative stock to reconcile" : r.reference || stock?.reference || "Lot " + r.lot;
+          const label = entryList ? "" : r.needs_link ? "Save in Product Master to link stock" : r.new ? "No stock recorded" : r.debt ? "Negative stock to reconcile" : r.reference || stock?.reference || "Lot " + r.lot;
           const total = quantities[r.balance];
           const missingConversion = Boolean(r.configuration_error || r.needs_conversion);
-          const unit = missingConversion ? r.base_unit || item?.unit || "" : r.count_unit || item?.unit || "";
+          const unit = unitLabel(missingConversion ? r.base_unit || item?.unit || "" : r.count_unit || item?.unit || "");
           const factor = missingConversion ? 1 : Number(r.count_factor || 1);
           const sealedBasis = inventoryCount && r.count_basis === "sealed";
           const currentQuantity = sealedBasis ? Number(r.sealed_packages || 0) : Number(r.quantity) / factor;
+          const difference = total !== undefined && total !== "" && Number.isFinite(Number(total)) ? Number(total) - currentQuantity : null;
           const sealed = sealedCounts[r.balance];
           const loose = r.pack_size && total !== undefined && total !== "" && sealed !== undefined && sealed !== ""
-            ? fmt(Number(total) - Number(sealed) * Number(r.pack_size), 6) + " " + (item?.unit || "") : "—";
+            ? fmt(Number(total) - Number(sealed) * Number(r.pack_size), 6) + " " + unitLabel(item?.unit || "") : "—";
           return [<><strong>{item?.name || r.name || r.item}</strong>{inventoryCount && <small>{[r.sku && "SKU " + r.sku, r.barcode].filter(Boolean).join(" · ")}</small>}<small>{label}</small></>,
-            <>{fmt(currentQuantity, 6) + " " + unit}{sealedBasis && <small>Unopened{Number(r.open_quantity || 0) > 0 ? " · Loose: " + fmt(r.open_quantity, 6) + " " + (r.base_unit || item?.unit || "") + " in Production" : " packs"}</small>}</>,
+            <>{fmt(currentQuantity, 6) + " " + unit}{sealedBasis && <small>Unopened{Number(r.open_quantity || 0) > 0 ? " · Loose: " + fmt(r.open_quantity, 6) + " " + unitLabel(r.base_unit || item?.unit || "") + " in Production" : " packs"}</small>}</>,
             <div><Qty aria-label={"Physical " + (item?.name || r.item) + " " + label} value={total ?? ""} step={inventoryCount && r.pack_size ? "1" : "any"}
               placeholder="—" disabled={!count || Boolean(count.adjustment_id) || Boolean(r.configuration_error || r.needs_conversion || r.needs_link || r.read_only_reason)} onChange={(value) => {
                 setQuantities((current) => ({ ...current, [r.balance]: value })); setRecorded(false);
@@ -756,32 +1099,40 @@ function ClosingEntry({ data, run, can, storeId, scope = "production", initialCo
               value={sealed ?? "0"} disabled={Boolean(count?.adjustment_id)} onChange={(value) => {
                 setSealedCounts((current) => ({ ...current, [r.balance]: value })); setRecorded(false);
               }} /> : "—", loose] : []),
-            recorded && observed ? fmt(Number(observed.variance) / factor, 6) + " " + unit : total !== undefined && total !== "" && Number.isFinite(Number(total)) ? fmt(Number(total) - currentQuantity, 6) + " " + unit : "—",
-            ...(inventoryCount ? [<span className={r.enabled && !r.parent_disabled ? "inventory-product-enabled" : "inventory-product-disabled"}>{r.parent_disabled ? "Disabled by parent" : r.enabled ? "Enabled" : "Disabled"}</span>, ...(can("product_status") ? [<button type="button" className={r.enabled ? "product-disable-action" : "product-enable-action"} disabled={!r.product_id} onClick={() => changeProductStatus(r)} aria-label={(r.enabled ? "Disable " : "Enable ") + (r.name || item?.name || "product")}>{r.enabled ? "Disable" : "Enable"}</button>] : [])] : [])];
+            !inventoryCount && recorded && observed ? fmt(Number(observed.variance) / factor, 6) + " " + unit : difference === null ? "—" : (inventoryCount && difference > 0 ? "+" : "") + fmt(difference, 6) + " " + unit,
+            ...(inventoryCount ? [<span className={r.enabled && !r.parent_disabled ? "inventory-product-enabled" : "inventory-product-disabled"}>{r.parent_disabled ? "Disabled by parent" : r.enabled ? "Enabled" : "Disabled"}</span>, ...(entryList ? count.adjustment_id ? [] : [<button type="button" className="kp-quiet" aria-label={"Remove " + r.name + " " + label} onClick={() => removeRow(r.balance)}>Remove</button>] : can("product_status") ? [<button type="button" className={r.enabled ? "product-disable-action" : "product-enable-action"} disabled={!r.product_id} onClick={() => changeProductStatus(r)} aria-label={(r.enabled ? "Disable " : "Enable ") + (r.name || item?.name || "product")}>{r.enabled ? "Disable" : "Enable"}</button>] : [])] : [])];
         })} /></div>
       {count && !count.adjustment_id && <>
-        <button type="button" disabled={!can("record_count") || !complete} onClick={record}>{inventoryCount ? "Review stock quantities" : "Record physical count"}</button>
-        {!complete && <p className="kp-help">{count.mode === "items" ? "Enter a quantity beside any item you want to change, including 0." : "Complete every row, including zero quantities, to review this count."}</p>}
-        {recorded && <div className="kp-count-review" role="status">Count recorded. No stock has changed yet. Review the differences and give a reason before posting.</div>}
-        {recorded && gainRows.map((r) => {
+        {!inventoryCount && <button type="button" disabled={!can("record_count") || !complete} onClick={record}>Record physical count</button>}
+        {!entryList && !complete && <p className="kp-help">{count.mode === "items" ? "Enter a quantity beside any item you want to change, including 0." : "Complete every row, including zero quantities."}</p>}
+        {!inventoryCount && recorded && <div className="kp-count-review" role="status">Count recorded. No stock has changed yet. Review the differences and give a reason before posting.</div>}
+        {!formId && (inventoryCount || recorded) && gainRows.filter((r) => savedUnitCosts[r.balance] === undefined).map((r) => {
           const snapshot = expected.find((row) => String(row.balance) === String(r.balance));
           const item = data.items.find((row) => String(row.id) === String(snapshot?.item));
-          return <Field key={r.balance} label={"Carrying cost per " + (snapshot?.count_unit || item?.unit || "base unit") + " for " + (item?.name || r.balance)}
+          return <Field key={r.balance} label={"Carrying cost per " + unitLabel(snapshot?.count_unit || item?.unit || "base unit") + " for " + (item?.name || r.balance)}
             hint="Required when stock is found where the ledger had no value. Enter 0 only if its cost is zero.">
-            <Qty value={gainCosts[r.balance] ?? ""} onChange={(value) =>
+            <Qty value={unitCosts[r.balance] ?? ""} onChange={(value) =>
               setGainCosts((current) => ({ ...current, [r.balance]: value }))} />
           </Field>;
         })}
-        <Field label="Reason for the correction"><textarea value={reason} onChange={(event) => setReason(event.target.value)}
-          placeholder="Example: physical count found two damaged packets; reviewed by supervisor" /></Field>
-        <button type="button" disabled={!can("adjust_count") || !recorded || !reason.trim() ||
-          gainRows.some((r) => gainCosts[r.balance] === undefined || gainCosts[r.balance] === "")}
-          onClick={post}>{inventoryCount ? "Save stock quantities" : "Post reviewed stock difference"}</button>
+        <div className={entryList ? "kp-take-footer" : "kp-count-actions"}>
+        <Field label={inventoryCount ? "Reason for the correction (required)" : "Reason for the correction"}><textarea required={inventoryCount} value={reason} onChange={(event) => setReason(event.target.value)}
+          placeholder={entryList ? "e.g. Shelf count after receiving stock" : "Example: physical count found two damaged packets; reviewed by supervisor"} /></Field>
+        {formId && complete && !busy && <p className="kp-help" role="status">{
+          !gainRows.every(hasGainCost) ? "Save a unit cost for the counted unit in Product Master, then reopen Edit stock." :
+          !reason.trim() ? "Enter a reason to enable Update stock." : "Ready to update stock."
+        }</p>}
+        {inventoryCount && !formId && <button type="button" disabled={!updateReady} onClick={updateStock}>{entryList && <Save size={16} aria-hidden="true" />}Save stock quantities</button>}
+        </div>
+        {!inventoryCount && <button type="button" disabled={!can("adjust_count") || !recorded || !reason.trim() ||
+          !gainRows.every(hasGainCost)}
+          onClick={post}>Post reviewed stock difference</button>}
       </>}
       {count?.adjustment_id && <p className="kp-count-review">This count has been posted. Stock and the audit trail are updated.</p>}
     </>}
-    <p className="kp-help">For the whole branch, repeat the full stock take for each stock location. Purchase, sale and production history stay unchanged.</p>
+    {!inventoryCount && !selectedProductIds && <p className="kp-help">For the whole branch, repeat the full stock take for each stock location. Purchase, sale and production history stay unchanged.</p>}
   </Card>;
+  return formId ? <form id={formId} onSubmit={updateStock}>{editor}</form> : editor;
 }
 
 function batchHasUnpricedInputs(batch) {
@@ -838,7 +1189,7 @@ function servingCostEstimates(data, location, unpricedLots) {
     }
     const portion = prepared ? components.map((component) => {
       const name = component.name || items.get(String(component.item))?.name || "Stock item";
-      return `${fmt(component.quantity)} ${component.unit} ${name}`;
+      return `${fmt(component.quantity)} ${unitLabel(component.unit)} ${name}`;
     }).join(" + ") : "";
     return { key: serving.key, name: serving.name, prepared, portion, cost, netPrice };
   }).sort((a, b) => a.name.localeCompare(b.name));
@@ -869,9 +1220,9 @@ function ProductionCostByItem({ batches, day }) {
       rows={productionCostByItem(batches).map((row) => {
         const unit = row.unit === "g" ? "kg" : row.unit === "ml" ? "litre" : row.unit;
         const factor = ["g", "ml"].includes(row.unit) ? 1000 : 1;
-        return [row.name, `${fmt(row.quantity)} ${row.unit}`, row.batches.size,
+        return [row.name, `${fmt(row.quantity)} ${unitLabel(row.unit)}`, row.batches.size,
           row.incomplete ? "Cost pending" : rupees(row.cost),
-          row.incomplete || !row.quantity ? "—" : `${rupees(row.cost / row.quantity * factor)} / ${unit}`];
+          row.incomplete || !row.quantity ? "—" : `${rupees(row.cost / row.quantity * factor)} / ${unitLabel(unit)}`];
       })} />
   </>;
 }
@@ -986,7 +1337,7 @@ function BatchProfitReport({ storeId, reportRefresh, initialDay }) {
     return () => { active = false; };
   }, [storeId, day, reportRefresh]);
   const selected = batches?.find((batch) => batch.id === selectedId) ?? batches?.[0];
-  return <>
+  return <VestyProductionReport.Provider value={{ name: "Batch profitability", setDay }}>
     <Card title="Batch profitability" subtitle="Review sales to date for the batches made on the selected production date. Net sales exclude GST and reflect recorded discounts and refunds.">
       <div className="kp-toolbar">
         <Field label="Production date"><input type="date" value={day} onChange={(event) => setDay(event.target.value)} /></Field>
@@ -1012,7 +1363,7 @@ function BatchProfitReport({ storeId, reportRefresh, initialDay }) {
         rows={selected.outputs.map((output) => {
           const costUnit = ({ g: "kg", ml: "litre" })[output.unit] || output.unit;
           const factor = costUnit === output.unit ? 1 : 1000;
-          return [output.name, ...["produced", "sold", "remaining", "awaiting_billing", "other_use"].map((key) => `${fmt(output[key], 6)} ${output.unit}`),
+          return [output.name, ...["produced", "sold", "remaining", "awaiting_billing", "other_use"].map((key) => `${fmt(output[key], 6)} ${unitLabel(output.unit)}`),
             output.production_cost == null ? "Cost pending" : reportMoney(output.production_cost),
             output.production_cost == null ? "—" : `${rupees(output.production_cost * factor / output.produced)} / ${costUnit}`];
         })} />
@@ -1028,7 +1379,7 @@ function BatchProfitReport({ storeId, reportRefresh, initialDay }) {
           reportMoney(serving.gross_profit), reportMargin(serving.margin_pct)])} />
       {selected.servings.length > 0 && <p className="kp-help">When a serving uses stock from several batches, its sales value is shared in proportion to each batch’s posted cost.</p>}
     </Card>}
-  </>;
+  </VestyProductionReport.Provider>;
 }
 
 function downloadKitchenCsv(name, day, { columns, rows }) {
@@ -1041,7 +1392,11 @@ function downloadKitchenCsv(name, day, { columns, rows }) {
   URL.revokeObjectURL(url);
 }
 
+const VestyProductionReport = createContext(null);
 function ReportTable({ columns, rows, day, exportName, tableKey = exportName, empty, hasActions = false }) {
+  const context = useContext(VestyProductionReport);
+  useVestyReportSnapshot({ name: context?.name || (String(exportName).includes("batch") ? "Batch profitability" : undefined), section: tableKey, columns, rows: hasActions ? rows.map(row => row.slice(0, columns.length)) : rows, period: (day || "Current production report") + " (this report uses one business date)",
+    applyRequest: request => { const requestedDay = request.period?.to || request.period?.from; if (context?.setDay && requestedDay && requestedDay !== day) { context.setDay(requestedDay); return true; } return false; } });
   const selection = useReportColumns(`production:${tableKey}`, columns);
   const table = projectReportTable(columns, rows, selection.indices);
   return <>
@@ -1059,7 +1414,7 @@ function DailyProductionReport({ batches, day }) {
   const rows = batches.map((batch) => [
     batch.reference,
     batch.recipe.name,
-    (batch.actual?.outputs || []).map((output) => `${output.name} · ${fmt(output.quantity, 6)} ${output.unit}`).join(", ") || "—",
+    (batch.actual?.outputs || []).map((output) => `${output.name} · ${fmt(output.quantity, 6)} ${unitLabel(output.unit)}`).join(", ") || "—",
     statuses[batch.status] || batch.status,
     batch.status === "draft" ? "—" : batchHasUnpricedInputs(batch) ? "Cost pending" : reportMoney(batch.actual?.total_cost),
   ]);
@@ -1082,7 +1437,7 @@ function IngredientConsumptionReport({ batches, day }) {
     }
     return (batch.actual?.inputs || []).filter((input) => Number(input.quantity) > 0).map((input) => {
       const cost = costs.get(input.item);
-      return [batch.reference, batch.recipe.name, input.name, `${fmt(input.quantity, 6)} ${input.unit}`,
+      return [batch.reference, batch.recipe.name, input.name, `${fmt(input.quantity, 6)} ${unitLabel(input.unit)}`,
         cost && !cost.incomplete ? rupees(cost.cost) : "Cost pending"];
     });
   });
@@ -1127,11 +1482,11 @@ function FinishedGoodsReport({ closing, items, day }) {
     </div>
     <ReportTable columns={["Item", "Batch", "Location", "Unit", "Opening", "Receipts", "Issues", "Expected closing", "Closing value"]}
       day={day} exportName="closing" empty="No matching stock records for this date."
-      rows={stock.map((row) => [row.name, row.reference, row.location, row.unit, fmt(row.opening, 6),
+      rows={stock.map((row) => [row.name, row.reference, row.location, unitLabel(row.unit), fmt(row.opening, 6),
         fmt(row.receipts, 6), fmt(row.issues, 6), fmt(row.closing, 6), rupees(row.closing_value)])} />
     {stock.length > 0 && <details><summary>Movement categories</summary>
       {stock.map((row) => <p key={row.balance}>{row.name} · {row.reference} · {row.location} · {Object.entries(row.categories).map(([category, quantity]) =>
-        `${category.replaceAll("_", " ")} ${fmt(quantity)} ${row.unit}`).join(" · ") || "No movement on this date"}</p>)}
+        `${category.replaceAll("_", " ")} ${fmt(quantity)} ${unitLabel(row.unit)}`).join(" · ") || "No movement on this date"}</p>)}
     </details>}
   </>;
 }
@@ -1173,70 +1528,31 @@ function Reports({ name, data, storeId, salesLedger, reportRefresh }) {
     <div className="kp-toolbar"><Field label="Business date"><input type="date" value={day} onChange={(event) => setDay(event.target.value)} /></Field></div>
     {error && <p className="kp-error" role="alert">{error}</p>}
     {day && !result && !error && <p role="status">Loading report…</p>}
-    {content}
+    <VestyProductionReport.Provider value={{ name, setDay }}>{content}</VestyProductionReport.Provider>
   </Card>;
 }
 
 function Setup({ data, run, can }) {
-  const itemName = useRef(null);
-  const [item, setItem] = useState({ name: "", kind: "raw", base_unit: "g", measures: {} });
   const [location, setLocation] = useState("");
   const [receipt, setReceipt] = useState({ item: "", location: "", quantity: "", total_cost: "", source: "", reason: "", category: "opening", business_date: today() });
   const [mappings, setMappings] = useState({}); const [importLocation, setImportLocation] = useState("");
   const [reviewed, setReviewed] = useState(false); const [wip, setWip] = useState(false); const [reason, setReason] = useState("");
-  const unlinkedProducts = data.inventory.filter((product) => !data.items.some((stock) => String(stock.legacy_key) === String(product.id)));
-  const setupOptions = [
-    ...data.items.map((stock) => ({ id: `production:${stock.id}`, name: `${stock.name} · Production item` })),
-    ...unlinkedProducts.map((product) => ({ id: `product:${product.id}`, name: `${product.name} · New from Product Master (${product.unit || "unit missing"})` })),
-  ].sort((left, right) => left.name.localeCompare(right.name));
-  const chooseSetupItem = (choice) => {
-    if (choice.startsWith("production:")) {
-      const stock = data.items.find((entry) => `production:${entry.id}` === choice);
-      setItem(stock ? { ...stock, base_unit: stock.unit } : { name: "", kind: "raw", base_unit: "g", measures: {} });
-    } else if (choice.startsWith("product:")) {
-      const product = unlinkedProducts.find((entry) => `product:${entry.id}` === choice);
-      const stockUnit = String(product?.unit || "").trim().toLowerCase();
-      const base_unit = ["kg", "g", "gram", "grams"].includes(stockUnit) ? "g" : ["ltr", "l", "litre", "liter", "ml"].includes(stockUnit) ? "ml" : ["piece", "pieces", "pcs", "pc", "each", "unit", "units"].includes(stockUnit) ? "piece" : "";
-      const configuredUnit = product?.productionBaseUnit || base_unit;
-      const configuredFactor = String(product?.productionUnitFactor ?? "").trim();
-      const measures = product && !["kg", "g", "gram", "grams", "ltr", "l", "litre", "liter", "ml", "piece", "pieces", "pcs", "pc", "each", "unit", "units"].includes(stockUnit) && configuredFactor ? { [stockUnit]: configuredFactor } : {};
-      setItem({ name: product?.name || "", kind: "raw", base_unit: product ? configuredUnit : "g", measures, legacy_key: product ? String(product.id) : "" });
-    } else {
-      setItem({ name: "", kind: "raw", base_unit: "g", measures: {} });
-    }
-    itemName.current?.focus();
-  };
   return <>
-    <Card title="Stock item setup" subtitle="Create a raw ingredient and choose the unit used in recipes and batches.">
-      <form onSubmit={async (e) => { e.preventDefault(); const r = await run("item", item); if (r) setItem({ name: "", kind: "raw", base_unit: "g", measures: {} }); }}>
-        {item.legacy_key && !item.id && <p className="kp-help">This older Product Master item is not linked yet. Its saved purchase-unit contents are filled in here; confirm the stock unit, then select Save item.</p>}
-        <div className="kp-form"><Field label="Name"><input ref={itemName} value={item.name} onChange={(e) => setItem({ ...item, name: e.target.value })} required /></Field><Field label="Type"><input value={item.kind} readOnly /></Field><Field label="Base stock unit"><select value={item.base_unit} onChange={(e) => setItem({ ...item, base_unit: e.target.value })} disabled={Boolean(item.id)} required><option value="">Choose unit</option><option value="g">g — weight</option><option value="ml">ml — volume</option><option value="piece">piece — whole count</option></select></Field></div>
-        <div className="kp-toolbar">
-          <button disabled={!can("item")}>{item.id ? "Save changes" : item.legacy_key ? "Link item" : "Save item"}</button>
-          {(item.id || item.legacy_key) && <button className="kp-quiet" type="button" onClick={() => chooseSetupItem("")}>New item</button>}
-        </div>
-      </form>
-      {can("item") && setupOptions.length > 0 && <details>
-        <summary>Manage existing items</summary>
-        <Table columns={["Stock item", "Action"]} rows={setupOptions.map((option) => [
-          option.name,
-          <button className="kp-quiet" type="button" aria-label={(option.id.startsWith("product:") ? "Link " : "Edit ") + option.name} onClick={() => chooseSetupItem(option.id)}>
-            {option.id.startsWith("product:") ? "Link" : "Edit"}
-          </button>,
-        ])} />
-      </details>}
+    <Card title="Kitchen locations" subtitle="Products and ingredients are managed in Inventory → Product Master. Enable Production Consumption there for ingredients used in recipes.">
+      <p className="kp-help">Use this section to add the locations where ingredients and prepared food are stored.</p>
+      <Table columns={["Location"]} rows={data.locations.map((entry) => [entry.name])} />
       <form className="kp-toolbar" onSubmit={async (e) => { e.preventDefault(); if (await run("location", { name: location })) setLocation(""); }}><Field label="New location"><input value={location} onChange={(e) => setLocation(e.target.value)} required /></Field><button disabled={!can("location")}>Add location</button></form>
     </Card>
     {!data.enabled && <Card title="Legacy inventory opening reconciliation" subtitle={data.cutover.instruction}>
       <Field label="Opening location"><Select value={importLocation} onChange={setImportLocation} options={data.locations} /></Field>
-      <Table columns={["Legacy item", "Recorded quantity", "Recorded rate", "Stock type", "Status"]} rows={data.cutover.legacy.inventory.map((old) => { const mapped = data.items.some((i) => i.legacy_key === String(old.id)); return [old.name, `${fmt(old.stock)} ${old.unit}`, rupees(old.cost), <select value={mappings[old.id] || ""} disabled={mapped} onChange={(e) => setMappings({ ...mappings, [old.id]: e.target.value })}><option value="">Choose explicitly…</option>{["raw", "intermediate", "prepared", "resale"].map((k) => <option key={k}>{k}</option>)}</select>, mapped ? "Mapped" : "Needs review"]; })} />
+      <Table columns={["Legacy item", "Recorded quantity", "Recorded rate", "Stock type", "Status"]} rows={data.cutover.legacy.inventory.map((old) => { const mapped = data.items.some((i) => i.legacy_key === String(old.id)); return [old.name, `${fmt(old.stock)} ${unitLabel(old.unit)}`, rupees(old.cost), <select value={mappings[old.id] || ""} disabled={mapped} onChange={(e) => setMappings({ ...mappings, [old.id]: e.target.value })}><option value="">Choose explicitly…</option>{["raw", "intermediate", "prepared", "resale"].map((k) => <option key={k}>{k}</option>)}</select>, mapped ? "Mapped" : "Needs review"]; })} />
       <button disabled={!can("import_legacy") || !importLocation} onClick={() => run("import_legacy", { location: importLocation, mappings: Object.entries(mappings).filter(([, kind]) => kind).map(([legacy_key, kind]) => ({ legacy_key, kind })), reason: "Reviewed legacy inventory carrying quantities and values" }).then((r) => { if (r) setMappings({}); })}>Import selected openings</button>
-      <details><summary>Legacy recipes, finished stock and unfinished batches</summary><p>Use the existing quantities as reconciliation evidence. Create reviewed production recipes, serving mappings and measured prepared/WIP openings. No legacy yield is converted automatically.</p><Table columns={["Recipe", "Portion", "Expected output"]} rows={data.cutover.legacy.recipes.map((r) => [r.name, r.portion, `${r.outputQty} ${r.outputUnit}`])} /><Table columns={["Legacy finished item", "Available", "Unit"]} rows={data.cutover.legacy["food-stock"].map((r) => [r.item, r.available, r.unit])} /><Table columns={["Legacy batch", "Status", "Issued materials"]} rows={data.cutover.legacy["production-batches"].map((r) => [r.batchNo || r.id, r.status, r.materialsIssued ? "Already issued — reconcile WIP" : "Not issued"])} /></details>
+      <details><summary>Legacy recipes, finished stock and unfinished batches</summary><p>Use the existing quantities as reconciliation evidence. Create reviewed production recipes, serving mappings and measured prepared/WIP openings. No legacy yield is converted automatically.</p><Table columns={["Recipe", "Portion", "Expected output"]} rows={data.cutover.legacy.recipes.map((r) => [r.name, r.portion, `${r.outputQty} ${unitLabel(r.outputUnit)}`])} /><Table columns={["Legacy finished item", "Available", "Unit"]} rows={data.cutover.legacy["food-stock"].map((r) => [r.item, r.available, unitLabel(r.unit)])} /><Table columns={["Legacy batch", "Status", "Issued materials"]} rows={data.cutover.legacy["production-batches"].map((r) => [r.batchNo || r.id, r.status, r.materialsIssued ? "Already issued — reconcile WIP" : "Not issued"])} /></details>
       {data.cutover.issues.length > 0 && <ul className="kp-issues">{data.cutover.issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul>}
-      <Table columns={["Mapped inventory", "Legacy quantity (base unit)", "Opening quantity", "Quantity difference", "Legacy value", "Opening value", "Value difference"]} rows={(data.cutover.reconciliation || []).map((r) => [r.name, `${r.legacy_quantity} ${r.unit}`, fmt(r.opening_quantity), fmt(r.quantity_difference), rupees(r.legacy_value), rupees(r.opening_value), rupees(r.value_difference)])} />
+      <Table columns={["Mapped inventory", "Legacy quantity (base unit)", "Opening quantity", "Quantity difference", "Legacy value", "Opening value", "Value difference"]} rows={(data.cutover.reconciliation || []).map((r) => [r.name, `${r.legacy_quantity} ${unitLabel(r.unit)}`, fmt(r.opening_quantity), fmt(r.quantity_difference), rupees(r.legacy_value), rupees(r.opening_value), rupees(r.value_difference)])} />
     </Card>}
     {!data.enabled && <Card title="Reviewed opening balances" subtitle="Record measured prepared stock and recoverable WIP separately. Do not invent quantities from historic sales or recipes.">
-      <form onSubmit={async (e) => { e.preventDefault(); const r = await run("receipt", receipt); if (r) setReceipt({ ...receipt, quantity: "", total_cost: "", source: "" }); }}><div className="kp-form"><Field label="Item"><Select value={receipt.item} onChange={(item) => setReceipt({ ...receipt, item })} options={data.items} required /></Field><Field label="Location"><Select value={receipt.location} onChange={(location) => setReceipt({ ...receipt, location })} options={data.locations} required /></Field><Field label={`Actual quantity (${data.items.find((i) => String(i.id) === String(receipt.item))?.unit || "base unit"})`}><Qty value={receipt.quantity} onChange={(quantity) => setReceipt({ ...receipt, quantity })} required /></Field><Field label="Total carrying value ₹"><Qty value={receipt.total_cost} onChange={(total_cost) => setReceipt({ ...receipt, total_cost })} required /></Field><Field label="Source reference"><input value={receipt.source} onChange={(e) => setReceipt({ ...receipt, source: e.target.value })} required /></Field><Field label="Valuation / reconciliation explanation"><input value={receipt.reason} onChange={(e) => setReceipt({ ...receipt, reason: e.target.value })} required /></Field></div><button disabled={!can("receipt")}>Post opening</button></form>
+      <form onSubmit={async (e) => { e.preventDefault(); const r = await run("receipt", receipt); if (r) setReceipt({ ...receipt, quantity: "", total_cost: "", source: "" }); }}><div className="kp-form"><Field label="Item"><Select value={receipt.item} onChange={(item) => setReceipt({ ...receipt, item })} options={data.items} required /></Field><Field label="Location"><Select value={receipt.location} onChange={(location) => setReceipt({ ...receipt, location })} options={data.locations} required /></Field><Field label={`Actual quantity (${unitLabel(data.items.find((i) => String(i.id) === String(receipt.item))?.unit || "base unit")})`}><Qty value={receipt.quantity} onChange={(quantity) => setReceipt({ ...receipt, quantity })} required /></Field><Field label="Total carrying value ₹"><Qty value={receipt.total_cost} onChange={(total_cost) => setReceipt({ ...receipt, total_cost })} required /></Field><Field label="Source reference"><input value={receipt.source} onChange={(e) => setReceipt({ ...receipt, source: e.target.value })} required /></Field><Field label="Valuation / reconciliation explanation"><input value={receipt.reason} onChange={(e) => setReceipt({ ...receipt, reason: e.target.value })} required /></Field></div><button disabled={!can("receipt")}>Post opening</button></form>
     </Card>}
     {!data.enabled && <Card title="Activate the reconciled ledger" subtitle="Activation archives a snapshot of the legacy records and blocks legacy stock deductions. Historic bills are not replayed."><label className="kp-check"><input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />Opening quantities and values have been reconciled at this cutover.</label><label className="kp-check"><input type="checkbox" checked={wip} onChange={(e) => setWip(e.target.checked)} />Already-issued legacy materials and unfinished batches are reconciled as measured stock, WIP or documented loss.</label><Field label="Cutover explanation and reconciliation reference"><textarea value={reason} onChange={(e) => setReason(e.target.value)} /></Field><button disabled={!can("activate") || !reviewed || !wip || !reason.trim()} onClick={() => run("activate", { openings_reviewed: reviewed, legacy_wip_reconciled: wip, reason })}>Activate production ledger</button></Card>}
   </>;

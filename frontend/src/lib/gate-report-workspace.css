@@ -1,0 +1,35 @@
+.gate-report-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.gate-report-filter-actions { display: flex; gap: 12px; align-items: stretch; margin-top: 16px; }
+.gate-report-filter-actions .gate-search { flex: 1; }
+.gate-report-table { min-width: 1200px; }
+.gate-report-table th:nth-child(1), .gate-report-table td:nth-child(1) { min-width: 120px; }
+.gate-report-table th:nth-child(2), .gate-report-table td:nth-child(2) { min-width: 150px; }
+.gate-report-table td { overflow-wrap: anywhere; }
+.gate-report-pagination { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; font-size: 12px; color: var(--theme-muted, #60736a); }
+.gate-report-caption { color: var(--theme-muted, #60736a); font-size: 12px; margin: 12px 0 0; }
+.gate-report-print { display: none; }
+@media (max-width: 750px) {
+  .gate-report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gate-report-screen .gate-card-head { flex-wrap: wrap; }
+  .gate-report-filter-actions { flex-wrap: wrap; }
+  .gate-report-filter-actions .gate-search { flex-basis: 100%; }
+}
+@media print {
+  html:has(body.printing-gate-report) { zoom: 1 !important; }
+  body.printing-gate-report { margin: 0 !important; background: white !important; }
+  body.printing-gate-report > :not(.gate-report-print) { display: none !important; }
+  body.printing-gate-report .gate-report-print, body.printing-gate-report .gate-report-print * { visibility: visible !important; }
+  body.printing-gate-report .gate-report-print { display: block !important; width: 100%; background: white; color: #172d24; font: 9pt/1.4 Arial, sans-serif; }
+  .gate-report-print header { display: flex; justify-content: space-between; gap: 16px; border-bottom: 2px solid #175c43; }
+  .gate-report-print h1 { font-size: 18pt; margin: 0; }
+  .gate-report-print h2 { font-size: 15pt; margin: 0; }
+  .gate-report-print p { margin: 5px 0 12px; }
+  .gate-report-print table { width: 100%; min-width: 0; table-layout: fixed; border-collapse: collapse; text-align: left; }
+  .gate-report-print th, .gate-report-print td { min-width: 0 !important; padding: 6px; border: 1px solid #c7d5ce; vertical-align: top; overflow-wrap: anywhere; font-size: 8pt; }
+  .gate-report-print td small { display: block; margin-top: 4px; color: #586a61; font-size: 7pt; }
+  .gate-report-print th { background: #eef5f1; color: #172d24; }
+  .gate-report-print thead { display: table-header-group; }
+  .gate-report-print tr { break-inside: avoid; }
+  .gate-report-print .gate-status { padding: 0; border-radius: 0; background: transparent !important; color: #172d24 !important; white-space: normal; }
+  .gate-report-print footer { margin-top: 15px; color: #586a61; font-size: 8pt; }
+}

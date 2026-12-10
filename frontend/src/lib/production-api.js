@@ -1,3 +1,4 @@
+import { checkoutStockLocationName } from "./production-transport.js";
 import { cloudRequestJson, syncLocalStateKeyToCloud } from "./cloud.js";
 import { createProductionTransport, orderStockLines, stockLineKey, fulfillmentTargets, tableStockCancellations, groupStockItems } from "./production-transport.js";
 export { orderStockLines, stockLineKey, tableStockItems, groupStockItems, tableStockCancellations } from "./production-transport.js";
@@ -17,8 +18,39 @@ async function request(path, options = {}) {
 }
 
 export const loadKitchen = (storeId, order = "") => request(kitchenPath(storeId, order ? `?order=${encodeURIComponent(order)}` : ""));
+export const loadBranchTransfers = (storeId, destination, signal) => request(
+  kitchenPath(storeId, `branch-transfers/?destination=${encodeURIComponent(destination)}`), { signal });
+
+export const branchTransferTransport = createProductionTransport({
+  storage: window.localStorage,
+  async send(storeId, command, data, key) {
+    const result = await request(kitchenPath(storeId, "branch-transfers/"), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...data, key }),
+    });
+    for (const id of [storeId, data.destination]) {
+      window.dispatchEvent(new CustomEvent("uvpro-kitchen-updated", { detail: { storeId: id } }));
+      await syncLocalStateKeyToCloud(`vestora-inventory-${id}`).catch(() => {});
+    }
+    return result;
+  },
+});
 const checkoutStock = (storeId, order = "") => request(kitchenPath(storeId, `?view=checkout&order=${encodeURIComponent(order)}`));
 export const loadKitchenReport = (storeId, day, batch = "") => request(kitchenPath(storeId, `reports/?date=${encodeURIComponent(day)}${batch ? `&batch=${encodeURIComponent(batch)}` : ""}`));
+export function loadProductAdjustments(storeId, productId, before) {
+  return loadProductHistoryPage("stock-adjustments", storeId, productId, before);
+}
+
+export function loadProductChanges(storeId, productId, before, latest) {
+  return loadProductHistoryPage("product-history", storeId, productId, before, latest);
+}
+
+function loadProductHistoryPage(path, storeId, productId, before, latest) {
+  const query = new URLSearchParams({ product: String(productId) });
+  if (before) query.set("before", String(before));
+  if (latest) query.set("latest", "1");
+  return request(kitchenPath(storeId, `${path}/?${query}`));
+}
+
 export const loadBatchProfit = (storeId, day) => request(kitchenPath(storeId, `reports/?view=batch-profit&date=${encodeURIComponent(day)}`));
 export const loadPostedSaleCosts = (storeId, references) => request(kitchenPath(storeId, "sale-costs/"), {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ references }),
@@ -29,7 +61,10 @@ export async function kitchenCommand(storeId, command, data, key = crypto.random
   if (!preview) {
     window.dispatchEvent(new CustomEvent("uvpro-kitchen-updated", { detail: { storeId } }));
     if (result.effects?.length || ["product", "product_import", "product_status", "repack"].includes(command)) {
-      await syncLocalStateKeyToCloud(`vestora-inventory-${storeId}`).catch(() => {});
+      // The command response already confirms the authoritative stock write.
+      // Checkout must not wait for the separate inventory display projection.
+      const inventoryRefresh = syncLocalStateKeyToCloud(`vestora-inventory-${storeId}`).catch(() => {});
+      if (!["confirm", "fulfill"].includes(command)) await inventoryRefresh;
     }
   }
   return result;
@@ -56,7 +91,7 @@ export async function confirmKitchenOrder(storeId, order) {
   const workspace = await checkoutStock(storeId, order.id);
   if (!workspace.enabled) return null;
   const existing = workspace.orders.find((entry) => entry.reference === order.id);
-  const location = existing?.location || order.stockLocation || workspace.locations.find((entry) => entry.name === (retail ? "Main store" : "Kitchen"))?.id;
+  const location = existing?.location || order.stockLocation || workspace.locations.find((entry) => entry.name === checkoutStockLocationName(order))?.id;
   if (!location) throw new Error("Select a kitchen in Production setup before confirming orders.");
   const data = { reference: String(order.id), location, lines: orderStockLines(order.items, existing?.lines, retail) };
   return reliableKitchenCommand(storeId, "confirm", data, `confirm:${order.id}`);
@@ -114,7 +149,15 @@ export async function postKitchenPurchaseReturn(storeId, payload) {
   if (!workspace.enabled) return false;
   const location = workspace.locations.find((l) => l.name === "Main store")?.id;
   if (!location) throw new Error("Configure the Main store return location in Production setup.");
-  const result = await reliableKitchenCommand(storeId, "purchase_return", { ...payload, location }, `return:${payload.source}`);
+  let result;
+  try {
+    result = await reliableKitchenCommand(storeId, "purchase_return", { ...payload, location }, `return:${payload.source}`);
+  } catch (error) {
+    // Only a rejected command is safe to edit. A failed refresh after posting
+    // must retain recovery so that retrying cannot deduct stock twice.
+    error.returnRejected = error.status >= 400 && error.status < 500 && error.status !== 409;
+    throw error;
+  }
   await Promise.all(["inventory", "inventory-transactions"].map((prefix) => syncLocalStateKeyToCloud(`vestora-${prefix}-${storeId}`)));
   return result;
 }

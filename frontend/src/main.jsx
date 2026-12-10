@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ledgerReportDatePreset } from "./lib/ledger-report.js";
+import { calculateAttendanceStatus, isLateAttendance, summarizeAttendance, calculateAttendancePayroll } from "./lib/attendance-status.js";
+import { creditFilterFields, creditSortGroups, creditFilterValue, filterCreditCustomers } from "./lib/crm-credit-filters.js";
+import { buildProductionMenuCatalog } from "./lib/pos-catalog.js";
+import { unitLabel, distinctUnitOptions } from "./lib/unit-display.js";
+import { submitPurchaseReturn } from "./lib/purchase-return-submit.js";
+import { PurchasingReportsWorkspace } from "./lib/purchasing-reports-workspace.jsx";
+import { purchasingReportNames } from "./lib/purchasing-reports.js";
+import { CrmCustomerList } from "./lib/crm-customer-list.jsx";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
 import { withBillingPrice, repriceCart, wholesalePriceError, ecommercePriceError, cardPriceError } from "./lib/pos-pricing.js";
@@ -15,12 +24,14 @@ import { buildKotPrintHtml, kotPrintTitle } from "./lib/kot-printing.js";
 import { buildQzReceiptHtml, receiptDetailRows, receiptFontSize, receiptPaperWidth, receiptTaxBreakup } from "./lib/receipt-printing.js";
 import receiptPrintCss from "./lib/receipt-printing.css?raw";
 import { buildBankAccountSummaries } from "./lib/finance-bank-balances.js";
-import { InventoryStockCount, ProductionWorkspace, useKitchen } from "./lib/production-workspace.jsx";
-import { confirmKitchenOrder, serveKitchenOrder, cancelKitchenOrder, stockLineKey, tableStockItems, groupStockItems, tableStockCancellations, loadKitchen, kitchenCommand, reliableKitchenCommand, pendingKitchenCommand, resumeKitchenCommand, postKitchenPurchase, postKitchenPurchaseReturn, postBulkRepack } from "./lib/production-api.js";
+import { InventoryStockCount, ProductStockEditor, ProductionWorkspace, useKitchen } from "./lib/production-workspace.jsx";
+import { confirmKitchenOrder, serveKitchenOrder, cancelKitchenOrder, stockLineKey, tableStockItems, groupStockItems, tableStockCancellations, loadKitchen, loadProductAdjustments, kitchenCommand, reliableKitchenCommand, pendingKitchenCommand, resumeKitchenCommand, postKitchenPurchase, postKitchenPurchaseReturn, postBulkRepack } from "./lib/production-api.js";
 import { installNumberInputWheelGuard } from "./lib/number-input-wheel.js";
 import { nextAvailablePluNumber, normalizePluNumber } from "./lib/item-plu.js";
-import { addProductToPlu, listPluProducts, nextProductPlu } from "./lib/plu-products.js";
-import { hasProductMasterSearchQuery, searchProductMaster } from "./lib/product-master-search.js";
+import { addProductToPlu, listPluProducts, nextAvailableProductPlu, nextProductPlu, productPluError, updateProductPlu } from "./lib/plu-products.js";
+import { downloadXlsx } from "./lib/xlsx-workbook.js";
+import { PURCHASE_ENTRY_COLUMNS, reviewPurchaseEntryRows } from "./lib/purchase-entry-excel.js";
+import { hasProductMasterSearchQuery, productSearchRank, searchProductMaster } from "./lib/product-master-search.js";
 import { isFiveDigitProductCode, nextProductCode, productCodeInUse } from "./lib/product-codes.js";
 import { reserveGlobalProductCode } from "./lib/global-product-codes.js";
 import { productWorkbook, productImportTemplateWorkbook, readProductWorkbook, reviewProductRows } from "./lib/product-master-excel.js";
@@ -100,6 +111,7 @@ import {
   Table2,
   Truck,
   Trash2,
+  RotateCcw,
   Undo2,
   Upload,
   User,
@@ -125,6 +137,7 @@ import { buildProductSearchCatalog, filterPosCatalog, findPosBarcodeMatch } from
 import { inventoryPackTotals, retailPackAvailability } from "./lib/pack-stock.js";
 import { productBatchStockFields } from "./lib/product-batch-stock.js";
 import { applyUnitStockSale, buildUnitStockRequirements, consolidateProductUnitCart, expandProductUnitCartToBase, groupProductUnitCart, normalizeProductUnits, productUnitStockConversion } from "./lib/product-units.js";
+import { PRODUCT_MASTER_COLUMNS, ProductViewControls } from "./lib/product-view-controls.jsx";
 import { filterSellableMenuItems, isProductEnabled, isProductPurchasable, isProductSellable, productUsage } from "./lib/product-availability.js";
 import "./lib/product-status.css";
 import { buildDashboardOperationalReports, isCompletedOperationalSale } from "./lib/dashboard-operational-reports.js";
@@ -153,6 +166,8 @@ import "./lib/pos-counter-design.css";
 import "./lib/pos-completion.css";
 import "./lib/cashier-login.css";
 import "./lib/printer-connection.css";
+import "./lib/category-directory.css";
+import "./lib/product-master-dark.css";
 import { PosOrderedItems } from "./lib/pos-ordered-items.jsx";
 import { PosBillCustomer } from "./lib/pos-bill-customer.jsx";
 import { META_WHATSAPP_SETTINGS, WhatsAppSettings } from "./lib/whatsapp-settings";
@@ -184,17 +199,21 @@ import { AIIntelligence } from "./lib/ai-intelligence.jsx";
 import { PurchaseItemPicker } from "./lib/purchase-item-picker.jsx";
 import { PurchaseSizePreview } from "./lib/purchase-units-editor.jsx";
 import { normalizePurchaseUnits, purchaseUnitOptions, purchaseUnitKey, resolvePurchaseQuantity, withProductionMeasure, standardPurchaseMeasure, productStockMeasure, purchaseQuantityLabel } from "./lib/purchase-units.js";
-import { handlePurchaseArrowNavigation } from "./lib/purchase-keyboard.js";
+import { handlePurchaseArrowNavigation, purchaseEditableFields } from "./lib/purchase-keyboard.js";
 import { applyPurchaseSellingPrices } from "./lib/purchase-selling-price.js";
-import { purchaseBatchFields } from "./lib/purchase-batches.js";
+import { purchaseBatchFields, purchaseItemOptions } from "./lib/purchase-batches.js";
 import { PurchaseGstSelect } from "./lib/purchase-gst-select.jsx";
 import { VendorFormSurface } from "./lib/vendor-form-surface.jsx";
+import { BranchTransfer } from "./lib/branch-transfer.jsx";
+import { GatePassWorkspace } from "./lib/gate-pass-workspace.jsx";
 import { accessPermissionsForModule, prepareRolePermissionsForEdit, pruneRolePermissions, roleAccessPermission, roleAccessSections, roleCanAccessOption } from "./lib/role-permissions.js";
 import { deletePurchaseDraftRecord, normalizePurchaseDraftDays, purchaseDraftMatches, purchaseDraftNumber, requestPurchaseApprovalRecord, returnPurchaseToDraft, savePurchaseDraftRecord, submitPurchaseDraftRecord } from "./lib/purchase-drafts.js";
 import { PurchaseEntryList } from "./lib/purchase-entry-list.jsx";
 import { BarcodeProvider, BarcodeWorkspace, ProductBarcodeButton, PurchaseBarcodeButton } from "./lib/barcode-printing.jsx";
+import { createLabelPDF } from "./lib/barcode-print-layout.js";
+import { printBarcodePdf } from "./lib/qz-barcode.js";
 import { PurchaseOrdersWorkspace } from "./lib/purchase-orders.jsx";
-import { applyPurchaseOrderReceipt, purchaseOrderToPurchaseDraft } from "./lib/purchase-orders.js";
+import { applyPurchaseOrderReceipt, purchaseOrderToPurchaseDraft, purchaseOrderTotals } from "./lib/purchase-orders.js";
 import { VendorSettlementsView } from "./lib/vendor-settlements-view.jsx";
 import { VendorPurchasePayables } from "./lib/vendor-purchase-payables.jsx";
 import { VendorInvoicePicker } from "./lib/vendor-invoice-picker.jsx";
@@ -203,6 +222,7 @@ import { buildAutomaticFinanceJournals } from "./lib/finance-automatic-journals.
 import { buildCustomerLedgerActivity, customerLedgerFor, ensureCustomerLedgers } from "./lib/customer-ledger.js";
 import { LedgerReportWorkspace } from "./lib/ledger-report-workspace.jsx";
 import { AttendancePageIntro } from "./lib/attendance-page-intro.jsx";
+import { ProductChangeHistory } from "./lib/product-change-history.jsx";
 import { filterVendorPaymentHistory, withPaymentPurchaseNumbers } from "./lib/vendor-payment-filters.js";
 import { buildPurchasePayables, buildVendorBillPickerRows, paymentMatchesPurchase } from "./lib/vendor-settlements.js";
 import { buildVendorPaymentFundingAccounts, normalizeVendorPaymentFundingAccount } from "./lib/vendor-payment-accounts.js";
@@ -395,27 +415,14 @@ const defaultInventoryItems = [
   { id: "INV-003", name: "Cooking Gas", sku: "OPS-GAS-01", category: "Operations", stock: 3, unit: "cyl", reorder: 4, cost: 1150 },
   { id: "INV-004", name: "Coffee Beans", sku: "RAW-COFFEE-01", category: "Beverages", stock: 11, unit: "kg", reorder: 6, cost: 680 },
 ];
-const inventoryDepartmentOptions = ["Food & Beverage", "Kitchen", "Housekeeping", "Packaging", "Operations", "Other"];
+const sampleInventoryDepartments = ["Food & Beverage", "Kitchen", "Housekeeping", "Packaging", "Operations", "Other"];
+const sampleInventoryCategories = ["Dry goods", "Dairy", "Vegetables", "Beverages", "Operations", "Packaging", "Other"];
 const inventoryGstRateOptions = [0, 0.25, 1.5, 3, 5, 18, 40];
-const inventorySubcategoriesByCategory = {
-  "Dry goods": ["Rice & grains", "Flour & baking", "Pulses & legumes", "Spices & condiments", "Sugar & sweeteners"],
-  Dairy: ["Milk & cream", "Cheese & paneer", "Butter & ghee", "Curd & yoghurt"],
-  Vegetables: ["Fresh vegetables", "Herbs & leaves", "Roots & tubers", "Fruits"],
-  Beverages: ["Tea & coffee", "Juices", "Soft drinks", "Water"],
-  Operations: ["Fuel & utilities", "Cleaning supplies", "Maintenance", "Stationery"],
-  Packaging: ["Containers", "Cups & lids", "Carry bags", "Tissues & disposables"],
-  Other: ["Other"],
-};
 
 function inventorySubcategorySuggestions(category, items = []) {
   return Array.from(new Set([
-    ...(inventorySubcategoriesByCategory[category] || []),
     ...items.filter((item) => item.category === category).map((item) => item.subcategory).filter(Boolean),
   ]));
-}
-
-function defaultInventorySubcategory(category) {
-  return inventorySubcategoriesByCategory[category]?.[0] || "";
 }
 
 function productionUnitDefaults(unit) {
@@ -425,8 +432,8 @@ function productionUnitDefaults(unit) {
   const pieces = new Set(["piece", "pieces", "pcs", "pc", "each", "unit", "units", "no", "nos", "cyl"]);
   if (weight.has(normalized)) return { baseUnit: "g", factor: null, label: normalized === "kg" || normalized.startsWith("kilogram") ? `1 ${normalized} = 1,000 g` : `1 ${normalized} = 1 g` };
   if (volume.has(normalized)) return { baseUnit: "ml", factor: null, label: ["l", "ltr", "litre", "liter", "litres", "liters"].includes(normalized) ? `1 ${normalized} = 1,000 ml` : `1 ${normalized} = 1 ml` };
-  if (pieces.has(normalized)) return { baseUnit: "piece", factor: null, label: `1 ${normalized} = 1 piece` };
-  if (normalized === "dozen") return { baseUnit: "piece", factor: "12", label: "1 dozen = 12 pieces" };
+  if (pieces.has(normalized)) return { baseUnit: "piece", factor: null, label: "1 PCS = 1 PCS" };
+  if (normalized === "dozen") return { baseUnit: "piece", factor: "12", label: "1 dozen = 12 PCS" };
   return { baseUnit: "", factor: null, label: "" };
 }
 
@@ -435,8 +442,8 @@ const productionContentUnits = [
   { unit: "kg", label: "kg · kilograms", base: "g", factor: 1000 },
   { unit: "ml", label: "ml · millilitres", base: "ml", factor: 1 },
   { unit: "ltr", label: "ltr · litres", base: "ml", factor: 1000 },
-  { unit: "piece", label: "piece · count", base: "piece", factor: 1 },
-  { unit: "dozen", label: "dozen · 12 pieces", base: "piece", factor: 12 },
+  { unit: "piece", label: "PCS · count", base: "piece", factor: 1 },
+  { unit: "dozen", label: "dozen · 12 PCS", base: "piece", factor: 12 },
 ];
 const productionContentMeasure = (unit) => productionContentUnits.find((entry) => entry.unit === unit);
 
@@ -603,7 +610,7 @@ const settingsSectionConfig = {
     defaults: { upiId: "uvpro@upi", terminal: "PineLabs Counter 1", wallets: "Paytm, PhonePe, GPay", settlement: "HDFC Current Account" },
   },
   "Purchase controls": {
-    description: "Set the purchase draft review limit and Product Master stock conversion fields.",
+    description: "Set the purchase draft review limit and choose whether this store uses production consumption.",
     action: "Save purchase controls",
     fields: [["maximumDraftDays", "Maximum purchase draft days"]],
     defaults: { maximumDraftDays: "7", stockConversionEnabled: true },
@@ -813,6 +820,8 @@ const adminRoleChoicesStore = ["Branch Manager", "Cashier", "Waiter", "Chef", "A
 function formatMoney(value) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
 }
+
+const purchaseUnitCostFormat = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
 function formatPreciseMoney(value) {
   return new Intl.NumberFormat("en-IN", {
@@ -1221,7 +1230,7 @@ function displayUnitFor(unit) {
   if (family === "weight") return "kg";
   if (family === "volume") return "litre";
   const normalized = normalizeProductionUnit(unit);
-  return normalized === "dozen" ? "piece" : normalized;
+  return normalized === "dozen" ? "PCS" : unitLabel(normalized);
 }
 
 function fromBaseQuantity(qty, unit) {
@@ -1465,12 +1474,13 @@ function CloudSyncBanner() {
   // Cross-device merge conflicts remain protected in the sync layer, but hide
   // their internal record key and person name from the operator-facing banner.
   const isCrossDeviceConflict = /changed on another computer|changes are arriving from another computer/i.test(status.message || "");
-  if (status.state !== "error" || isCrossDeviceConflict) return null;
+  const draftConflict = isCrossDeviceConflict && /vestora-pos-drafts-/.test(status.message || "");
+  if (status.state !== "error" || (isCrossDeviceConflict && !draftConflict)) return null;
   const needsBillApproval = /WhatsApp approval (?:missing|required|expired)/i.test(status.message || "");
-  const message = needsBillApproval
+  const message = draftConflict ? "This bill has conflicting saved drafts. Restore the saved bill to continue. A backup of unsynced changes is kept on this device." : needsBillApproval
     ? "A saved bill change needs approval. Restore the saved bill to continue; the unsynced copy stays on this device. If Void bill items approval was turned off, use Retry now."
     : status.message;
-  return <div className="cloud-sync-banner cloud-sync-error" role="alert"><span>{message}</span>{needsBillApproval && <button type="button" onClick={() => restoreRejectedPosDrafts().catch((error) => window.alert(error.message))}>Restore saved bill</button>}<button type="button" onClick={() => { window.dispatchEvent(new Event("vestora-cloud-startup-retry")); retryCloudSyncAfterPolicyChange().catch(() => {}); }}>Retry now</button></div>;
+  return <div className="cloud-sync-banner cloud-sync-error" role="alert"><span>{message}</span>{(needsBillApproval || draftConflict) && <button type="button" onClick={() => restoreRejectedPosDrafts().catch((error) => window.alert(error.message))}>Restore saved bill</button>}<button type="button" onClick={() => { window.dispatchEvent(new Event("vestora-cloud-startup-retry")); retryCloudSyncAfterPolicyChange().catch(() => {}); }}>Retry now</button></div>;
 }
 
 function AuthenticatedApp() {
@@ -1499,7 +1509,6 @@ function AuthenticatedApp() {
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const [dashboardNavOpen, setDashboardNavOpen] = useState(() => ["dashboard", "business-pulse"].includes(initialWorkspaceLocation.active || "dashboard"));
   const [adminView, setAdminView] = useState(() => initialWorkspaceLocation.adminView || "all");
-  const [menuNavOpen, setMenuNavOpen] = useState(false);
   const [menuView, setMenuView] = useState(() => initialWorkspaceLocation.menuView || "items");
   const [menuItemEditId, setMenuItemEditId] = useState("");
   const [crmNavOpen, setCrmNavOpen] = useState(() => initialWorkspaceLocation.active === "crm");
@@ -1512,14 +1521,11 @@ function AuthenticatedApp() {
   const [productionView, setProductionView] = useState(() => initialWorkspaceLocation.productionView || "Recipes");
   const [productionReportView, setProductionReportView] = useState(() => initialWorkspaceLocation.productionReportView || "Production reports");
   const [attendanceNavOpen, setAttendanceNavOpen] = useState(false);
-  const [attendanceView, setAttendanceView] = useState(() => initialWorkspaceLocation.attendanceView || "Add Face ID");
+  const [attendanceView, setAttendanceView] = useState(() => initialWorkspaceLocation.attendanceView || defaultAttendanceTab);
   const [offersNavOpen, setOffersNavOpen] = useState(false);
   const [offersView, setOffersView] = useState(() => initialWorkspaceLocation.offersView || "All offers");
   const [financeNavOpen, setFinanceNavOpen] = useState(false);
   const [financeView, setFinanceView] = useState(() => initialWorkspaceLocation.financeView || "Expenses");
-  const [reportNavOpen, setReportNavOpen] = useState(() => initialWorkspaceLocation.active === "reports"
-    || (initialWorkspaceLocation.active === "production" && initialWorkspaceLocation.productionView === "Reports")
-    || (initialWorkspaceLocation.active === "finance" && initialWorkspaceLocation.financeView === "Finance Reports"));
   const [reportView, setReportView] = useState(() => reports.includes(initialWorkspaceLocation.reportView) ? "Sales reports" : initialWorkspaceLocation.reportView || "Sales reports");
   const [financeReportRequest, setFinanceReportRequest] = useState(null);
   const [dashboardReportId, setDashboardReportId] = useState("");
@@ -1654,7 +1660,7 @@ function AuthenticatedApp() {
     const saved = localStorage.getItem("vestora-kot-printer");
     if (!saved) return defaultKotPrinter;
     const printer = { ...defaultKotPrinter, ...JSON.parse(saved) };
-    return printer.type === "QZ Tray" ? { ...printer, enabled: false, status: "Disconnected" } : printer;
+    return printer.type === "QZ Tray" ? { ...printer, status: "Disconnected" } : printer;
   });
   const [billingPrinter, setBillingPrinter] = useState(() => loadBillingPrinter(localStorage, billTemplate.printerSize));
   const [salesLedger, setSalesLedger, setSalesLedgerLocally] = useBusinessState("vestora-sales-ledger", () => loadStoredArray("vestora-sales-ledger"));
@@ -1824,8 +1830,10 @@ function AuthenticatedApp() {
     // Preserve an authorized stock-count page after reload while keeping the
     // existing management restrictions on other Inventory and Purchase pages.
     if (!currentUser || canManage || inventoryView === "stock" ||
+      inventoryView === "branch-transfer" && roleCanAccessOption(activeCustomRole, "inventory", "branch-transfer") ||
       inventoryView === "stock-count" && roleCanAccessOption(activeCustomRole, "inventory", "stock-count") ||
-      inventoryView === "barcodes" && (barcodeCatalogAccess || barcodePurchaseAccess)) return;
+      inventoryView === "barcodes" && (barcodeCatalogAccess || barcodePurchaseAccess) ||
+      inventoryView === "shelf-edge" && barcodeCatalogAccess) return;
     setInventoryView("stock");
     setInventoryNavOpen(false);
   }, [currentUser, canManage, inventoryView, activeCustomRole, barcodeCatalogAccess, barcodePurchaseAccess]);
@@ -1842,8 +1850,8 @@ function AuthenticatedApp() {
   const visibleModules = modules.filter((module) => allowedModuleIds.includes(module.id)
     || (module.id === "business-pulse" && allowedModuleIds.includes("dashboard"))
     || (module.id === "reports" && hasFinanceReportAccess));
-  const activeModuleAllowed = visibleModules.some((module) => module.id === active)
-    && (active !== "reports" || allowedModuleIds.includes("reports"));
+  const sidebarModules = visibleModules.filter((module) => module.id !== "item-stock");
+  const activeModuleAllowed = visibleModules.some((module) => module.id === active);
   const activeModule = activeModuleAllowed ? active : visibleModules[0]?.id || "dashboard";
   const themeVariables = themeStyleVariables(themeConfig);
 
@@ -1897,7 +1905,6 @@ function AuthenticatedApp() {
       setReturnModule(moduleId);
     }
     if (moduleId !== "admin") setAdminMenuOpen(false);
-    if (moduleId !== "menu") setMenuNavOpen(false);
     if (moduleId !== "crm") setCrmNavOpen(false);
     if (moduleId !== "dashboard" && moduleId !== "business-pulse") setDashboardNavOpen(false);
   if (moduleId !== "inventory") {
@@ -1905,16 +1912,15 @@ function AuthenticatedApp() {
     setPurchaseNavOpen(false);
   }
   if (moduleId !== "attendance") setAttendanceNavOpen(false);
+  else if (attendanceSections.length) setAttendanceView(attendanceSections[0]);
   if (moduleId !== "offers") setOffersNavOpen(false);
   if (moduleId !== "finance") setFinanceNavOpen(false);
-  if (moduleId !== "reports") setReportNavOpen(false);
     setActive(moduleId);
   }
 
   function openMenuView(view, itemId = "") {
     setMenuView(view);
     setMenuItemEditId(itemId);
-    setMenuNavOpen(true);
     setReturnModule("menu");
     setActive("menu");
     window.scrollTo(0, 0);
@@ -1944,7 +1950,7 @@ function AuthenticatedApp() {
     setInventoryView(view);
     setInventoryFilterRequest((current) => ({ id: current.id + 1, value: stockFilter }));
     if (requestNewProduct) setInventoryCreateProductRequest((current) => current + 1);
-    setInventoryNavOpen(["stock", "create", "plu", "variants", "repacking", "stock-count", "wastage", "category-setup", "tax-setup", "brand-setup", "barcodes"].includes(view));
+    setInventoryNavOpen(["stock", "create", "plu", "variants", "repacking", "stock-count", "branch-transfer", "gate-pass", "wastage", "category-setup", "tax-setup", "brand-setup", "barcodes"].includes(view));
     setPurchaseNavOpen(["vendors", "purchase-order", "purchase", "grn", "purchase-return", "vendor-settlements"].includes(view));
     setReturnModule("inventory");
     setActive("inventory");
@@ -1960,12 +1966,14 @@ function AuthenticatedApp() {
   }
 
   function openProductionReport(report) {
-    setReportNavOpen(true);
     setProductionReportView(report);
     openProductionView("Reports");
   }
 
+  const attendanceSections = [defaultAttendanceTab, ...attendanceTabs.filter((tab) => tab !== defaultAttendanceTab)].filter((tab) =>
+    canAccessRoleOption("attendance", tab) && (tab !== "Manual Check In/Out" || canManualAttendance) && (tab !== "Leave Approvals" || canManage));
   function openAttendanceView(view) {
+    if (window.matchMedia("(max-width: 760px)").matches) setSidebarOpen(false);
     if (view === "Leave Approvals" && !canManage) { notify("Admin permission is required to review leave"); return; }
     if (view === "Manual Check In/Out" && !canManualAttendance) { notify("Manual attendance permission is required"); return; }
     setAttendanceView(view);
@@ -1997,20 +2005,17 @@ function AuthenticatedApp() {
   function openReportView(view, initialRange = null) {
     setReportEntryRange(initialRange);
     setReportView(view);
-    setReportNavOpen(true);
     setReturnModule("reports");
     setActive("reports");
     window.scrollTo(0, 0);
   }
 
   function openFinanceView(view) {
+    if (view === "Finance Reports") { openReportView("Sales reports"); return; }
     const financeReportView = view === "Finance Reports";
     setFinanceReportRequest(null);
     setFinanceView(view);
     setFinanceNavOpen(!financeReportView);
-    if (financeReportView) {
-      setReportNavOpen(true);
-    }
     setReturnModule("finance");
     setActive("finance");
     window.scrollTo(0, 0);
@@ -2020,7 +2025,6 @@ function AuthenticatedApp() {
     setFinanceReportRequest({ report, period, requestId: crypto.randomUUID() });
     setFinanceView("Finance Reports");
     setFinanceNavOpen(false);
-    setReportNavOpen(true);
     setReturnModule("finance");
     setActive("finance");
     window.scrollTo(0, 0);
@@ -2551,11 +2555,36 @@ function AuthenticatedApp() {
 
   useEffect(() => {
     qz.websocket.setClosedCallbacks(() => {
-      setKotPrinter((current) => current.type === "QZ Tray" ? { ...current, enabled: false, status: "Disconnected" } : current);
+      setKotPrinter((current) => current.type === "QZ Tray" ? { ...current, status: "Disconnected" } : current);
       setBillingPrinter((current) => ({ ...current, status: "Disconnected" }));
     });
     return () => qz.websocket.setClosedCallbacks([]);
   }, []);
+
+  useEffect(() => {
+    const routes = [kotPrinter, billingPrinter].filter((printer) => printer.type === "QZ Tray" && printer.enabled && printer.name?.trim());
+    if (!routes.length) return;
+    let stopped = false, busy = false;
+    async function reconnect() {
+      if (stopped || busy || qz.websocket.isActive()) return;
+      busy = true;
+      try {
+        const printers = await connectQzTray();
+        if (stopped) return;
+        for (const update of [setKotPrinter, setBillingPrinter]) update((printer) => {
+          if (printer.type !== "QZ Tray" || !printer.enabled) return printer;
+          const found = printers.some((name) => name.toLowerCase() === printer.name?.trim().toLowerCase());
+          return { ...printer, status: found ? "Connected" : "Printer not found" };
+        });
+      } catch {
+        // Retain the saved route and signing files while QZ starts after login.
+      } finally { busy = false; }
+    }
+    reconnect();
+    const timer = window.setInterval(reconnect, 15000);
+    window.addEventListener("focus", reconnect);
+    return () => { stopped = true; window.clearInterval(timer); window.removeEventListener("focus", reconnect); };
+  }, [kotPrinter.type, kotPrinter.enabled, kotPrinter.name, billingPrinter.type, billingPrinter.enabled, billingPrinter.name]);
 
   useEffect(() => {
     const saved = loadStoredArray(`vestora-menu-items-${activeStore.id}`);
@@ -3017,35 +3046,39 @@ function AuthenticatedApp() {
     kds: <KDS storeId={activeStore.id} notify={notify} orders={scopedKdsOrders} setOrders={setKdsOrders} kotPrinter={kotPrinter} enabled={isKdsEnabled(kdsSettings)} />,
     tables: <Tables key={activeStore.id} storeId={activeStore.id} notify={notify} canManageAll={canManage} items={productItems} currentUser={currentUser} tableOrders={scopedTableOrders} onSaveOrder={saveTableOrder} onSendKot={sendTableKot} onSendReception={sendTableToReception} onCancelOrder={cancelTableOrder} onCancelItem={cancelTableOrderItem} kotPrinter={kotPrinter} billTemplate={billTemplate} billingPrinter={billingPrinter} cloudStateReady={cloudStateReady}
       checkoutContext={(allowedModuleIds.includes("pos") || (currentRoleLabel === "Waiter" && users.some((user) => (String(user.id) === String(currentUser.id) || String(user.email).toLowerCase() === String(currentUser.email).toLowerCase()) && user.canSettleTables === true))) ? { activeStore, cashiers: restaurantCashiers, cashier: restaurantCashier ? posCashier : null, currentShift, activeStoreShift, onChangeCashier: changeCashier, onAuthenticated: authenticateTableCashier, onOpenShift: openShift, onCreateCashier: () => openAdminView("create"), items: productItems, foodStock, onFoodStockChange: updateFoodStock, online, notify, billTemplate, billingPrinter, onSale: recordSale, orderHistory: scopedSalesLedger, refundLedger: scopedRefundLedger, pendingTableOrders: scopedTableOrders.filter((order) => !["Paid", "Cancelled"].includes(order.status)), onTableOrderPaid: completeTableOrder, prepare: prepareTableCheckout } : null} />,
-    menu: <MenuManagement key={activeStore.id} storeId={activeStore.id} notify={notify} canManageAll={canManage} productItems={productItems} setProductItems={setProductItems} activeView={menuView} editingItemId={menuItemEditId} onNavigate={openMenuView} />,
-    inventory: <BarcodeProvider key={activeStore.id} storeId={activeStore.id} catalog={barcodeCatalogAccess} purchase={barcodePurchaseAccess} notify={notify}>
-      {inventoryView === "barcodes" ? <BarcodeWorkspace /> : inventoryView === "wastage"
+    menu: <MenuManagement key={activeStore.id} storeId={activeStore.id} notify={notify} canManageAll={canManage} productItems={productItems} setProductItems={setProductItems} activeView={menuView === "create" ? "create" : "items"} editingItemId={menuItemEditId} onNavigate={openMenuView} />,
+    inventory: <BarcodeProvider key={activeStore.id} storeId={activeStore.id} catalog={barcodeCatalogAccess} purchase={barcodePurchaseAccess} notify={notify} findPrinters={connectQzTray} printDirect={printBarcodesWithQz}>
+      {["barcodes", "shelf-edge"].includes(inventoryView) ? <BarcodeWorkspace key={inventoryView} initialView={inventoryView === "shelf-edge" ? "shelf" : undefined} /> : inventoryView === "wastage"
       ? <InventoryWastage key={`${activeStore.id}-inventory-wastage`} storeId={activeStore.id} notify={notify} canManageAll={canManage} activeView="Wastage" wastageOnly menuItems={productItems} foodStock={foodStock} onFoodStockChange={updateFoodStock} cloudStateReady={cloudStateReady} />
       : inventoryView === "stock-count"
       ? <InventoryStockCount key={`${activeStore.id}-inventory-stock-count`} storeId={activeStore.id} notify={notify} cloudStateReady={cloudStateReady} />
-      : <Inventory key={activeStore.id} storeId={activeStore.id} store={activeStore} notify={notify} canManageAll={canManage} cloudStateReady={cloudStateReady} activeView={inventoryView} createProductRequest={inventoryCreateProductRequest} filterRequest={inventoryFilterRequest} onViewChange={openInventoryView} />}</BarcodeProvider>,
+      : inventoryView === "branch-transfer"
+      ? <BranchTransfer key={activeStore.id} storeId={activeStore.id} notify={notify} />
+      : inventoryView === "gate-pass"
+      ? <GatePassWorkspace key={`${activeStore.id}-gate-pass`} storeId={activeStore.id} store={activeStore} notify={notify} />
+      : <Inventory key={activeStore.id} storeId={activeStore.id} store={activeStore} notify={notify} canManageAll={canManage} canEditStock={canAccessRoleOption("inventory", "stock-count")} cloudStateReady={cloudStateReady} activeView={inventoryView} createProductRequest={inventoryCreateProductRequest} filterRequest={inventoryFilterRequest} salesLedger={scopedSalesLedger} onViewChange={openInventoryView} />}</BarcodeProvider>,
     production: <ProductionWorkspace key={activeStore.id} storeId={activeStore.id} salesLedger={scopedSalesLedger} notify={notify} activeView={productionView}
       onOpenKitchen={(storeId) => { const store = stores.find((entry) => String(entry.id) === String(storeId)); if (store) { enterStore(store); setActive("production"); setProductionView("Recipes"); } }}
       activeReport={productionReportView} onReportChange={openProductionReport} availableReports={availableProductionReports}
       onViewChange={(view) => setProductionView(({ Production: "Planning", Stock: "Food Stock" })[view] || view)} />,
     "item-stock": <ProductionWorkspace key={activeStore.id} storeId={activeStore.id} notify={notify} activeView="Stock" />,
-    crm: <CRM notify={notify} canManageAll={canManage} storeId={activeStore.id} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} activeView={crmView} />,
-    attendance: <AttendanceModule key={activeStore.id} notify={notify} activeStore={activeStore} stores={stores} users={users} canManualAttendance={canManualAttendance} canManage={canManage} canManageAll={canManageAll} activeView={attendanceView} onViewChange={setAttendanceView} onOpenAdmin={() => openAdminView("create")} />,
+    crm: <CRM catalog={productItems} notify={notify} canManageAll={canManage} storeId={activeStore.id} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} activeView={crmView} />,
+    attendance: <AttendanceModule key={activeStore.id} notify={notify} activeStore={activeStore} stores={stores} users={users} canManualAttendance={canManualAttendance} canManage={canManage} canManageAll={canManageAll} sections={attendanceSections} activeView={attendanceView} onViewChange={openAttendanceView} onOpenAdmin={() => openAdminView("create")} />,
     offers: offersView === "Poster Design" && canAccessRoleOption("offers", "Poster Design")
       ? <PosterDesign key={activeStore.id} storeId={activeStore.id} brand={activeStore.name} canManage={canManage} notify={notify} />
       : offersView === "Flyer Design" && canAccessRoleOption("offers", "Flyer Design")
         ? <FlyerDesign key={activeStore.id} storeId={activeStore.id} brand={activeStore.name} canManage={canManage} notify={notify} />
         : <PromotionsWorkspace key={activeStore.id} storeId={activeStore.id} productItems={productItems} notify={notify} canManage={canManage} initialOffers={localOfferCatalog} canAccessOption={(option) => canAccessRoleOption("offers", option)} />,
-  finance: <Finance notify={notify} canManageAll={canManage} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} storeId={activeStore.id} view={financeView} reportRequest={financeReportRequest} />,
+  finance: <Finance notify={notify} canManageAll={canManage} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} storeId={activeStore.id} view={financeView} reportRequest={financeReportRequest} onBackToReports={() => openReportView("Sales reports")} />,
     reports: <Reports canCloseShift={canManageAll} notify={notify} storeId={activeStore.id} salesLedger={scopedSalesLedger} voidLedger={scopedVoidLedger} refundLedger={scopedRefundLedger} lastShiftClose={lastShiftClose} reportMenu={productItems} comparisonStores={comparisonStores} comparisonSalesLedger={comparisonSalesLedger} activeView={reportView} initialRange={reportEntryRange}
       onBackToDashboard={reportEntryRange ? () => openModule("dashboard") : undefined} onReportChange={(name) => { setReportEntryRange(null); setReportView(name); }}
-      availableReports={reports.filter((name) => canAccessRoleOption("reports", name))} availableFinanceReports={hasFinanceReportAccess ? financeReportNames : []} availableProductionReports={availableProductionReports} onOpenFinanceReport={openFinanceReport} onOpenProductionReport={openProductionReport} />,
+      availableReports={allowedModuleIds.includes("reports") ? reports.filter((name) => canAccessRoleOption("reports", name)) : []} availableFinanceReports={hasFinanceReportAccess ? financeReportNames : []} availableProductionReports={availableProductionReports} onOpenFinanceReport={openFinanceReport} onOpenProductionReport={openProductionReport} />,
     mis: <MISReports salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger} notify={notify} />,
     admin: <Admin notify={notify} users={users} setUsers={setUsers} currentUser={currentUser} canManageAll={canManageAll} canManageStore={canManage} stores={stores} activeStore={activeStore} activeView={adminView} onViewChange={openAdminView} customRoles={customRoles} setCustomRoles={setCustomRoles} />,
-    settings: <SettingsView notify={notify} billTemplate={billTemplate} setBillTemplate={setBillTemplate} kotPrinter={kotPrinter} setKotPrinter={setKotPrinter} billingPrinter={billingPrinter} setBillingPrinter={setBillingPrinter} canManage={canManage} canManageAll={canManageAll} activeStore={activeStore} setStores={setStores} menuItems={productItems} themeConfig={{ ...themeConfig, mode: dark ? "Dark" : "Light" }} setThemeConfig={setThemeConfig} setDark={setDark} displayScale={displayScale} setDisplayScale={(value) => setThemeConfig((current) => ({ ...current, displayScale: value }))} canManageMeta={canManageMeta} selectedSetting={selectedSetting} setSelectedSetting={setSelectedSetting} />,
+    settings: <SettingsView salesLedger={scopedSalesLedger} notify={notify} billTemplate={billTemplate} setBillTemplate={setBillTemplate} kotPrinter={kotPrinter} setKotPrinter={setKotPrinter} billingPrinter={billingPrinter} setBillingPrinter={setBillingPrinter} canManage={canManage} canManageAll={canManageAll} activeStore={activeStore} setStores={setStores} menuItems={productItems} themeConfig={{ ...themeConfig, mode: dark ? "Dark" : "Light" }} setThemeConfig={setThemeConfig} setDark={setDark} displayScale={displayScale} setDisplayScale={(value) => setThemeConfig((current) => ({ ...current, displayScale: value }))} canManageMeta={canManageMeta} selectedSetting={selectedSetting} setSelectedSetting={setSelectedSetting} />,
   }[activeModule];
-  const vesty = <VestyAssistant store={activeStore} salesLedger={scopedSalesLedger} refundLedger={scopedRefundLedger}
-    tableOrders={scopedTableOrders} kdsOrders={scopedKdsOrders} menuItems={productItems} allowedModules={allowedModuleIds} />;
+  const vesty = <VestyAssistant key={`${currentUser.id}-${activeStore.id}`} store={activeStore}
+    onOpenReport={(report) => report.module === "finance" ? openFinanceReport(report.name, report.period) : report.module === "production" ? openProductionReport(report.name) : openReportView(report.name)} />;
 
   if (activeModule === "pos" || activeModule === "supermarket-pos") {
     return (
@@ -3080,7 +3113,7 @@ function AuthenticatedApp() {
           <span className="navigation-label">Workspace</span>
         </div>}
         <nav aria-label="Main navigation">
-          {visibleModules.filter((item) => item.id !== "business-pulse" && (!sidebarOpen || `${item.label} ${item.id === "dashboard" ? "Business Overview" : item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase()))).map((item) => {
+          {sidebarModules.filter((item) => item.id !== "business-pulse" && (!sidebarOpen || `${item.label} ${item.id === "dashboard" ? "Business Overview" : item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase()))).map((item) => {
             const Icon = item.icon;
             if (item.id === "dashboard") {
               const expanded = sidebarOpen && (dashboardNavOpen || Boolean(navigationSearch.trim()));
@@ -3115,16 +3148,10 @@ function AuthenticatedApp() {
             if (item.id === "menu") {
               const menuActive = activeModule === "menu";
               return (
-                <div className="sidebar-admin-group" key={item.id}>
-                  <button className={menuActive ? "nav active" : "nav"} onClick={() => { if (!menuActive) openModule("menu"); setMenuNavOpen((open) => menuActive ? !open : true); }} title={item.label} aria-expanded={sidebarOpen && menuNavOpen}>
-                    <Icon size={18} />
-                    {sidebarOpen && <><span>{item.label}</span><ChevronDown className={menuNavOpen ? "sidebar-chevron open" : "sidebar-chevron"} size={16} /></>}
-                  </button>
-                  {sidebarOpen && menuNavOpen && <div className="sidebar-subnav">
-                    {canAccessRoleOption("menu", "items") && <button className={menuView === "items" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openMenuView("items")}><PackageSearch size={15} /> All items</button>}
-                    {canAccessRoleOption("menu", "create") && <button className={menuView === "create" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openMenuView("create")}><Plus size={15} /> Item creation</button>}
-                  </div>}
-                </div>
+                <button key={item.id} className={menuActive ? "nav active" : "nav"} onClick={() => openMenuView("items")} title={item.label}>
+                  <Icon size={18} />
+                  {sidebarOpen && <span>{item.label}</span>}
+                </button>
               );
             }
             if (item.id === "admin") {
@@ -3143,7 +3170,7 @@ function AuthenticatedApp() {
               );
             }
             if (item.id === "inventory") {
-              const inventoryActive = activeModule === "inventory" && ["stock", "create", "plu", "variants", "repacking", "stock-count", "wastage", "category-setup", "tax-setup", "brand-setup", "barcodes"].includes(inventoryView);
+              const inventoryActive = activeModule === "inventory" && ["stock", "create", "plu", "variants", "repacking", "stock-count", "branch-transfer", "gate-pass", "wastage", "category-setup", "tax-setup", "brand-setup", "barcodes"].includes(inventoryView);
               const purchaseActive = activeModule === "inventory" && ["vendors", "purchase-order", "purchase", "grn", "purchase-return", "vendor-settlements"].includes(inventoryView);
               return (
                 <React.Fragment key={item.id}>
@@ -3156,10 +3183,13 @@ function AuthenticatedApp() {
                       {canManage && canAccessRoleOption("inventory", "create") && <button className={inventoryView === "create" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("create", true)}><Plus size={15} /> Product Master</button>}
                       {canManage && canAccessRoleOption("inventory", "plu") && <button className={inventoryView === "plu" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("plu")}><QrCode size={15} /> PLU Products</button>}
                       {(barcodeCatalogAccess || barcodePurchaseAccess) && <button className={inventoryView === "barcodes" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("barcodes")}><Printer size={15} /> Barcode Printing</button>}
+                      {barcodeCatalogAccess && <button className={inventoryView === "shelf-edge" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("shelf-edge")}><Printer size={15} /> Shelf Edge Printing</button>}
                       {canManage && canAccessRoleOption("inventory", "variants") && <button className={inventoryView === "variants" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("variants")}><PackageSearch size={15} /> Batches</button>}
                       {canManage && canAccessRoleOption("inventory", "repacking") && <button className={inventoryView === "repacking" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("repacking")}><Scale size={15} /> Bulk Repacking</button>}
                       {canAccessRoleOption("inventory", "stock-count") && <button className={inventoryView === "stock-count" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("stock-count")}><ClipboardCheck size={15} /> Stock Taking</button>}
-                      {canAccessRoleOption("inventory", "wastage") && <button className={inventoryView === "wastage" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("wastage")}><Trash2 size={15} /> Wastage entries</button>}
+                      {canAccessRoleOption("inventory", "branch-transfer") && <button className={inventoryView === "branch-transfer" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("branch-transfer")}><Truck size={15} /> Branch Transfer</button>}
+                      {canAccessRoleOption("inventory", "gate-pass") && <button className={inventoryView === "gate-pass" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("gate-pass")}><Truck size={15} /> Gate Pass</button>}
+                      {canAccessRoleOption("inventory", "wastage") && <button className={inventoryView === "wastage" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("wastage")}><Trash2 size={15} /> Wastage & Damage</button>}
                       {canManage && canAccessRoleOption("inventory", "category-setup") && <button className={["category-setup", "tax-setup", "brand-setup"].includes(inventoryView) ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openInventoryView("category-setup")}><Boxes size={15} /> Categories &amp; masters</button>}
                     </div>}
                   </div>
@@ -3222,17 +3252,10 @@ function AuthenticatedApp() {
               const productionReportActive = activeModule === "production" && productionView === "Reports";
               const reportsActive = activeModule === "reports" || financeReportActive || productionReportActive;
               return (
-                <div className="sidebar-admin-group" key={item.id}>
-                  <button className={reportsActive ? "nav active" : "nav"} onClick={() => { if (!reportsActive) { if (allowedModuleIds.includes("reports")) openModule("reports"); else openFinanceView("Finance Reports"); } setReportNavOpen((open) => reportsActive ? !open : true); }} title={item.label} aria-expanded={sidebarOpen && reportNavOpen}>
-                    <Icon size={18} />
-                    {sidebarOpen && <><span>{item.label}</span><ChevronDown className={reportNavOpen ? "sidebar-chevron open" : "sidebar-chevron"} size={16} /></>}
-                  </button>
-                  {sidebarOpen && reportNavOpen && <div className="sidebar-subnav report-sidebar-subnav">
-                    {reports.some((name) => canAccessRoleOption("reports", name)) && <button className={activeModule === "reports" ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openReportView("Sales reports")}><BadgeIndianRupee size={15} /> Sales reports</button>}
-                    {allowedModuleIds.includes("production") && canAccessRoleOption("reports", "Production reports") && <button className={productionReportActive ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openProductionReport("Production reports")}><DatabaseZap size={15} /> Production reports</button>}
-                    {hasFinanceReportAccess && <button className={financeReportActive ? "sidebar-subnav-item active" : "sidebar-subnav-item"} onClick={() => openFinanceView("Finance Reports")}><FileBarChart size={15} /> Finance reports</button>}
-                  </div>}
-                </div>
+                <button key={item.id} className={reportsActive ? "nav active" : "nav"} onClick={() => openReportView("Sales reports")} title={item.label}>
+                  <Icon size={18} />
+                  {sidebarOpen && <span>{item.label}</span>}
+                </button>
               );
             }
             if (item.id === "finance") {
@@ -3288,7 +3311,7 @@ function AuthenticatedApp() {
               </button>
             );
           })}
-          {sidebarOpen && navigationSearch && !visibleModules.some((item) => `${item.label} ${item.id === "dashboard" ? "Business Overview" : item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase())) && <p className="navigation-empty">No modules found. Try another name.</p>}
+          {sidebarOpen && navigationSearch && !sidebarModules.some((item) => `${item.label} ${item.id === "dashboard" ? "Business Overview" : item.id === "offers" ? "Offers & Promotions Poster Design Flyer Design" : item.id === "crm" ? "Customers Credit customers settlements loyalty redeem wallet" : item.id === "settings" && canManageMeta ? META_WHATSAPP_SETTINGS : ""}`.toLowerCase().includes(navigationSearch.trim().toLowerCase())) && <p className="navigation-empty">No modules found. Try another name.</p>}
           <button className="nav sidebar-logout" onClick={handleLogout} title="Logout">
             <LogOut size={18} />
             {sidebarOpen && <span>Logout</span>}
@@ -3309,7 +3332,7 @@ function AuthenticatedApp() {
             </button>
             <div>
               <p>{storeLabel(activeStore)}</p>
-        <h1>{activeModule === "inventory" && inventoryView === "vendor-settlements" ? "Purchase - Vendor settlements" : activeModule === "inventory" && inventoryView === "purchase-order" ? "Purchase - Purchase order" : activeModule === "attendance" ? `Attendance - ${attendanceView}` : activeModule === "offers" ? `Marketing - ${["Poster Design", "Flyer Design"].includes(offersView) ? offersView : "Offers & Promotions"}` : activeModule === "finance" ? `Finance - ${financeView}` : activeModule === "crm" ? `CRM - ${crmView === "credit-customers" ? "Credit & wallet" : crmView === "loyalty-points" ? "Loyalty points" : "Customers"}` : activeModule === "inventory" ? `Inventory - ${inventoryView === "stock" ? "Stock details" : inventoryView === "barcodes" ? "Barcode Printing" : inventoryView === "plu" ? "PLU Products" : inventoryView === "variants" ? "Batches" : inventoryView === "repacking" ? "Bulk Repacking" : inventoryView === "stock-count" ? "Stock Taking" : inventoryView === "wastage" ? "Wastage entries" : inventoryView === "create" ? "Product Master" : inventoryView === "category-setup" ? "Category setup" : inventoryView === "tax-setup" ? "HSN & GST setup" : inventoryView === "brand-setup" ? "Brand & manufacturer" : inventoryView === "vendors" ? "Vendor creation" : inventoryView === "purchase-return" ? "Purchase Return" : "Purchase entry"}` : modules.find((item) => item.id === activeModule)?.label}</h1>
+        <h1>{activeModule === "inventory" && inventoryView === "vendor-settlements" ? "Purchase - Vendor settlements" : activeModule === "inventory" && inventoryView === "purchase-order" ? "Purchase - Purchase order" : activeModule === "attendance" ? `Attendance - ${attendanceView}` : activeModule === "offers" ? `Marketing - ${["Poster Design", "Flyer Design"].includes(offersView) ? offersView : "Offers & Promotions"}` : activeModule === "finance" ? (financeView === "Finance Reports" ? "Reports" : `Finance - ${financeView}`) : activeModule === "crm" ? `CRM - ${crmView === "credit-customers" ? "Credit & wallet" : crmView === "loyalty-points" ? "Loyalty points" : "Customers"}` : activeModule === "inventory" ? `Inventory - ${inventoryView === "stock" ? "Stock details" : inventoryView === "barcodes" ? "Barcode Printing" : inventoryView === "shelf-edge" ? "Shelf Edge Printing" : inventoryView === "plu" ? "PLU Products" : inventoryView === "variants" ? "Batches" : inventoryView === "repacking" ? "Bulk Repacking" : inventoryView === "stock-count" ? "Stock Taking" : inventoryView === "branch-transfer" ? "Branch Transfer" : inventoryView === "gate-pass" ? "Gate Pass" : inventoryView === "wastage" ? "Wastage & Damage" : inventoryView === "create" ? "Product Master" : inventoryView === "category-setup" ? "Category setup" : inventoryView === "tax-setup" ? "HSN & GST setup" : inventoryView === "brand-setup" ? "Brand & manufacturer" : inventoryView === "vendors" ? "Vendor creation" : inventoryView === "purchase-return" ? "Purchase Return" : "Purchase entry"}` : modules.find((item) => item.id === activeModule)?.label}</h1>
             </div>
           </div>
           <div className="topbar-actions">
@@ -3600,14 +3623,20 @@ function SuperAdminStoreLanding({ stores, setStores, users = [], activeStore, st
 
   function saveStore() {
     const storeName = storeFormMode === "branch" ? storeDraft.parentName : storeDraft.name;
-    const parentStore = stores.find((store) => store.name === storeName);
+    const parentStore = storeFormMode === "branch" && !editingStoreId
+      ? stores.find((store) => store.id === storeDraft.parentStoreId)
+      : stores.find((store) => store.name === storeName);
+    if (storeFormMode === "branch" && !editingStoreId && !parentStore) {
+      notify("Open Add branch from its store in the directory.");
+      return;
+    }
     if (!storeName.trim() || !storeDraft.address.trim() || (storeFormMode === "branch" && !storeDraft.branch.trim()) || newBranchDrafts.some((branch) => !branch.branch.trim())) {
       notify(storeFormMode === "branch" ? "Enter restaurant, branch, and address" : "Enter restaurant name and address");
       return;
     }
     const store = {
       id: editingStoreId || `STORE-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
-      name: storeName.trim(),
+      name: storeFormMode === "branch" && !editingStoreId ? parentStore.name : storeName.trim(),
       parentStoreId: storeFormMode === "branch" ? parentStore?.parentStoreId || parentStore?.id || "" : "",
       legalName: storeDraft.legalName.trim() || parentStore?.legalName || "",
       branch: storeDraft.branch.trim(),
@@ -3731,11 +3760,13 @@ function SuperAdminStoreLanding({ stores, setStores, users = [], activeStore, st
     setShowStoreForm(true);
   }
 
-  function openBranchForm(parentName, returnStoreId = null) {
+  function openBranchForm(parentName, returnStoreId = null, parentId = returnStoreId) {
+    const parent = stores.find((store) => store.id === parentId);
+    if (!parent) return;
     setStoreFormMode("branch");
     setEditingStoreId(null);
     setBranchReturnStoreId(returnStoreId);
-    setStoreDraft({ ...emptyStoreDraft, parentName });
+    setStoreDraft({ ...emptyStoreDraft, parentName: parent.name, parentStoreId: parent.id });
     setNewBranchDrafts([]);
     setShowStoreForm(true);
   }
@@ -3852,7 +3883,7 @@ function SuperAdminStoreLanding({ stores, setStores, users = [], activeStore, st
                 </div>
                 <div className="restaurant-store-actions">
                   <button type="button" className="directory-secondary" onClick={() => editStore(group.head)}><Pencil size={15} /><span>Edit restaurant</span></button>
-                  <button type="button" className="directory-secondary" onClick={() => openBranchForm(group.name)}><Plus size={16} /><span>Add branch</span></button>
+                  <button type="button" className="directory-secondary" onClick={() => openBranchForm(group.name, null, group.head.id)}><Plus size={16} /><span>Add branch</span></button>
                   <button className="destructive-action directory-icon-action" type="button" aria-label={`Delete restaurant ${group.name}`} title="Delete restaurant" onClick={() => deleteRestaurant(group)}><Trash2 size={16} /></button>
                 </div>
               </div>
@@ -3877,7 +3908,7 @@ function SuperAdminStoreLanding({ stores, setStores, users = [], activeStore, st
                     </div>
                   </article>
                 );})}
-                {!group.branches.length && <div className="empty-branch-state"><Store size={24} /><strong>Your first branch starts here</strong><span>Add a branch to open its workspace.</span><button className="directory-secondary" onClick={() => openBranchForm(group.name)}><Plus size={16} /> Add branch</button></div>}
+                {!group.branches.length && <div className="empty-branch-state"><Store size={24} /><strong>Your first branch starts here</strong><span>Add a branch to open its workspace.</span><button className="directory-secondary" onClick={() => openBranchForm(group.name, null, group.head.id)}><Plus size={16} /> Add branch</button></div>}
               </div>
             </section>
           ))}
@@ -3902,13 +3933,13 @@ function SuperAdminStoreLanding({ stores, setStores, users = [], activeStore, st
             <div className="store-create-head">
               <div>
                 <strong>{editingStoreId ? (storeFormMode === "branch" ? "Edit branch" : "Edit store") : (storeFormMode === "branch" ? "Create new branch" : "Add store")}</strong>
-                <span>{storeFormMode === "branch" ? "Update the essential branch details." : (editingStoreId ? "Update restaurant details and manage branches." : "Create the restaurant with essential details.")}</span>
+                <span>{storeFormMode === "branch" ? (editingStoreId ? "Update the essential branch details." : `Add a branch to ${storeDraft.parentName}.`) : (editingStoreId ? "Update restaurant details and manage branches." : "Create the restaurant with essential details.")}</span>
               </div>
               {!editingStoreId && storeFormMode === "store" && <button type="button" onClick={addBranchToNewStore}>Add branch</button>}
             </div>
             <div className={storeFormMode === "branch" ? "store-form-grid branch-short-form" : "store-form-grid store-short-form"}>
               {storeFormMode === "branch" ? (
-                <label>Restaurant<select value={storeDraft.parentName} onChange={(event) => setStoreDraft((current) => ({ ...current, parentName: event.target.value }))}>{restaurantNames.map((name) => <option key={name}>{name}</option>)}</select></label>
+                editingStoreId && <label>Restaurant<select value={storeDraft.parentName} onChange={(event) => setStoreDraft((current) => ({ ...current, parentName: event.target.value }))}>{restaurantNames.map((name) => <option key={name}>{name}</option>)}</select></label>
               ) : (
                 <label>Restaurant name<input value={storeDraft.name} onChange={(event) => setStoreDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Restaurant name" /></label>
               )}
@@ -4102,7 +4133,7 @@ function SupplierOrderDetails({ order, updateOrder, updateItem }) {
               <tr key={item.name}>
                 <td>{item.name}</td>
                 <td><input className="mini-input" type="number" value={item.availableQuantity} onChange={(event) => updateItem(order.id, item.name, "availableQuantity", Number(event.target.value))} /> / {item.quantity}</td>
-                <td>{item.unit}</td>
+                <td>{unitLabel(item.unit)}</td>
                 <td>{formatMoney(item.rate)}</td>
                 <td>{item.tax}%</td>
                 <td><select value={item.available} onChange={(event) => updateItem(order.id, item.name, "available", event.target.value)}><option>Available</option><option>Partial</option><option>Not available</option></select></td>
@@ -4132,7 +4163,7 @@ function SupplierDocuments({ documents, uploadDocument }) {
 }
 
 function SupplierReports({ orders }) {
-  const itemRows = orders.flatMap((order) => order.items.map((item) => [item.name, order.id, `${item.availableQuantity} ${item.unit}`, formatMoney(item.availableQuantity * item.rate)]));
+  const itemRows = orders.flatMap((order) => order.items.map((item) => [item.name, order.id, `${item.availableQuantity} ${unitLabel(item.unit)}`, formatMoney(item.availableQuantity * item.rate)]));
   return <section className="panel supplier-wide"><PanelHead title="Supplier reports" icon={FileBarChart} actions={["Order history", "Item-wise", "Payment", "Monthly"]} /><SimpleTable columns={["Item", "PO", "Supplied qty", "Value"]} rows={itemRows} /></section>;
 }
 
@@ -5128,21 +5159,20 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
           location: String(row.location || "").trim(),
           points: Math.max(0, Number(row[2] || 0) - Number(redeemedByCustomer.get(key) || 0)),
           creditBalance: account?.balance || 0,
+          creditLimit: normalizedCustomerStore.creditLimits[key] ?? null,
           walletBalance: account?.walletBalance || 0,
         };
       })
       .filter((customer) => customer.name || customer.mobile);
-  }, [allSalesLedger, refundLedger, customerCreditSettlements, customerDetailsOverrides, customerMaster, customerWalletEntries, storeId]);
+  }, [allSalesLedger, refundLedger, customerCreditSettlements, customerDetailsOverrides, customerMaster, customerWalletEntries, normalizedCustomerStore.creditLimits, storeId]);
   const [pricingMode, setPricingMode] = useState(() => cart[0]?.pricingMode === "Wholesale" ? "Wholesale" : "Retail");
   const baseCatalogItems = buildProductSearchCatalog(items || [], inventoryProducts || []);
   const catalogItems = baseCatalogItems.map((item) => withBillingPrice(item, pricingMode));
-  const menuCatalogItems = filterSellableMenuItems(items || [], inventoryProducts || []).map((item) => {
-    const master = baseCatalogItems.find((entry) => entry.productMasterItem && String(entry.name).trim().toLowerCase() === String(item.name).trim().toLowerCase());
-    return { ...withBillingPrice(master || item, pricingMode), productionMenuKey: item.id };
-  });
+  const menuCatalogItems = buildProductionMenuCatalog(items || []).map(item => withBillingPrice(item, pricingMode));
   const supermarketCatalogItems = catalogItems.filter((item) => item.productMasterItem && item.status !== "Inactive");
   const saleCatalogItems = training ? catalogItems : isSupermarket ? supermarketCatalogItems : menuCatalogItems;
-  const searchableCatalogItems = training ? catalogItems : isSupermarket ? supermarketCatalogItems : catalogItems;
+  const searchableCatalogItems = training ? catalogItems : isSupermarket ? supermarketCatalogItems
+    : [...menuCatalogItems, ...catalogItems.filter(item => item.productMasterItem && !menuCatalogItems.some(menu => String(menu.id) === String(item.productMasterId || item.id)))];
   const categories = ["All", ...Array.from(new Set(saleCatalogItems.map((item) => item.category).filter(Boolean))), ...(!isSupermarket ? ["Favourites"] : [])];
   const [category, setCategory] = useState("All");
   const [query, setQuery] = useState("");
@@ -5204,7 +5234,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     setAutoPrintBusy(true);
     setAutoPrintStatus("Payment confirmed. Sending bill to the billing printer…");
     autoPrintPineBill({ bill: completedBill, printer: billingPrinter,
-      print: ({ beforeSend }) => printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".completed-print-receipt", beforeSend }),
+      print: ({ beforeSend }) => printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".completed-print-receipt", autoCut: billingPrinter.autoCut !== false, beforeSend }),
     }).then(status => {
       if (status.startsWith("submitted")) {
         setAutoPrintStatus(`Bill sent to ${billingPrinter.name}.`);
@@ -5239,7 +5269,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     if (!isSupermarket) setOrderType(draft.orderType || "Dine-in");
     setCustomerName(String(draft.customerName || ""));
     setCustomerMobile(String(draft.customerMobile || ""));
-    setWhatsAppReceiptOptIn(wantsWhatsAppReceipt({ mobile: String(draft.customerMobile || ""), requested: draft.whatsappReceiptOptIn === true, training, configured: cloudConfigured }));
+    setWhatsAppReceiptOptIn(false);
     setCustomerLocation(String(draft.customerLocation || ""));
     setDiscount(Number(draft.discount || 0));
     setLoyaltyRedemption(Number(draft.loyaltyRedemption || 0));
@@ -5269,7 +5299,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
 
   function makePosDraft(status = "held") {
     return {
-      id: `POS-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+      id: posDraftBillId(orderNumber, orderCreatedAt),
       status,
       items: cart,
       orderType: posOrderType,
@@ -5332,7 +5362,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     if (tableCheckout || draftsRestored.current || checkoutBill.current) return;
     draftsRestored.current = true;
     const savedActive = posDraftState?.[draftOwnerKey]?.active;
-    if (!cart.length && savedActive?.items?.length) {
+    if (savedActive?.items?.length) {
       applySavedPosDraft(savedActive);
       notify(`Draft ${savedActive.orderNumber || "bill"} restored after reopening POS.`);
     }
@@ -5344,8 +5374,9 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     const restore = (event) => {
       if (event.detail?.key !== posDraftStateKey) return;
       const draft = event.detail.value?.[draftOwnerKey]?.active;
-      if (!cart.length && draft?.items?.length && !checkoutBill.current) {
-        applySavedPosDraft(draft);
+      if (!checkoutBill.current) {
+        if (draft?.items?.length) applySavedPosDraft(draft);
+        else resetOpenBill();
         notify(`Saved bill ${draft.orderNumber || "draft"} restored. Request a new code before removing items.`);
       }
     };
@@ -5389,9 +5420,10 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
       return;
     }
     if (options) {
-      try { await printReceiptWithQz({ ...options, selector: ".refund-print-receipt" }); return; }
-      catch (error) { return openSystemPrintDialog("printing-refund-receipt", `Direct printer unavailable; opening print dialog (${error?.message || "check QZ Tray"})`); }
+      try { await printReceiptWithQz({ ...options, selector: ".refund-print-receipt", autoCut: billingPrinter.autoCut !== false }); return; }
+      catch (error) { return notify(`Direct bill printing failed: ${error?.message || "Check the billing printer in QZ Tray"}`, 10000); }
     }
+    if (billingPrinter.type === "QZ Tray") return notify("Connect the billing receipt printer in Settings → Billing printer connection.", 10000);
     openSystemPrintDialog("printing-refund-receipt", "Opening refund receipt print preview.");
   }
 
@@ -5754,13 +5786,13 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
   function showProductAsPieces(item, smallestUnit) {
     if (voidApproval.pending) return;
     setCart((current) => expandProductUnitCartToBase(current, catalogItems, item.unitPricingGroupId || item.productMasterId));
-    notify(`${item.baseProductName || item.name} changed to ${smallestUnit?.salesUnit || "smallest unit"} pricing`);
+    notify(`${item.baseProductName || item.name} changed to ${unitLabel(smallestUnit?.salesUnit || "smallest unit")} pricing`);
   }
 
   function showProductAsBoxes(item, alternateUnit) {
     if (voidApproval.pending) return;
     setCart((current) => groupProductUnitCart(current, catalogItems, item.unitPricingGroupId || item.productMasterId));
-    notify(`${item.baseProductName || item.name} changed to ${alternateUnit?.salesUnit || "box"} price`);
+    notify(`${item.baseProductName || item.name} changed to ${unitLabel(alternateUnit?.salesUnit || "box")} price`);
   }
 
   function renderUnitConversionActions(item) {
@@ -5772,7 +5804,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     const groupedUnit = productSellingUnits.find((option) => Number(option.unitConversion) > Number(smallestUnit?.unitConversion || 0) + 0.000001);
     const canUseSmallestPricing = smallestUnit && Number(item.unitConversion || 1) > Number(smallestUnit.unitConversion || 1) + 0.000001;
     const canUseGroupedPricing = item.unitPricingLocked === "smallest" && groupedUnit && Number(item.qty || 0) * Number(item.unitConversion || 1) >= Number(groupedUnit.unitConversion || 1) - 0.000001;
-    return <>{canUseSmallestPricing && <button className="unit-conversion-action" type="button" onClick={() => showProductAsPieces(item, smallestUnit)}>Use {smallestUnit.salesUnit || "small unit"}</button>}{canUseGroupedPricing && <button className="unit-conversion-action" type="button" onClick={() => showProductAsBoxes(item, groupedUnit)}>Use {groupedUnit.salesUnit || "grouped unit"} price</button>}</>;
+    return <>{canUseSmallestPricing && <button className="unit-conversion-action" type="button" onClick={() => showProductAsPieces(item, smallestUnit)}>Use {unitLabel(smallestUnit.salesUnit || "small unit")}</button>}{canUseGroupedPricing && <button className="unit-conversion-action" type="button" onClick={() => showProductAsBoxes(item, groupedUnit)}>Use {unitLabel(groupedUnit.salesUnit || "grouped unit")} price</button>}</>;
   }
 
   async function removeItem(cartItemKey, quantity) {
@@ -5908,6 +5940,14 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     if (creditAmount > 0 && (!customerName.trim() || !customerMobile)) {
       return rejectPayment("Customer name and mobile are required for a credit sale");
     }
+    const creditCustomerKey = customerRecordKey({ name: customerName, mobile: customerMobile });
+    const customerLimit = normalizedCustomerStore.creditLimits[creditCustomerKey];
+    if (creditAmount > 0 && customerLimit != null) {
+      const storeSales = (allSalesLedger || []).filter(entry => normalizeStoreId(entry.storeId) === normalizeStoreId(storeId));
+      const account = customerAccountBalanceFor(customerAccountBalances(normalizedCustomerStore, storeSales, refundLedger), creditCustomerKey);
+      const available = Math.max(0, Number(customerLimit) - Number(account?.balance || 0));
+      if (Math.round(creditAmount * 100) > Math.round(available * 100)) return rejectPayment("Credit limit exceeded. Available credit is " + formatPreciseMoney(available));
+    }
     if (appliedWalletRedemption > 0 && (!selectedBillCustomer?.key || appliedWalletRedemption > Number(selectedBillCustomer.walletBalance || 0) + 0.005)) {
       return rejectPayment("Select a customer with enough wallet balance before using wallet funds");
     }
@@ -5920,9 +5960,6 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     const shouldCreditCashChange = isCashPayment && Boolean(cashDetails.changeToWallet) && cashChange > 0;
     if (shouldCreditCashChange && !selectedBillCustomer?.key) return rejectPayment("Select a saved customer to credit their wallet change");
     const terminalMethods = training ? [] : hasPineLabsBridge() ? ["UPI", "Card"] : cloudUpi ? ["UPI"] : [];
-    if (!training && !terminalMethods.includes(selectedPayment) && ["UPI", "Card"].includes(selectedPayment) && !window.confirm(`Confirm ${formatMoney(checkoutTotal)} was received by ${selectedPayment} on the external payment provider.`)) {
-      return rejectPayment(`${selectedPayment} payment was not confirmed`);
-    }
     const externalSplitPayments = selectedPayment === "Split" ? splitPayments.filter((entry) => ["UPI", "Card"].includes(entry.method)) : [];
     const manualSplitPayments = externalSplitPayments.filter(entry => !terminalMethods.includes(entry.method));
     if (!training && manualSplitPayments.length && !window.confirm(`Confirm the external split payments were received: ${manualSplitPayments.map((entry) => `${entry.method} ${formatMoney(entry.amount)}`).join(", ")}.`)) {
@@ -6140,11 +6177,14 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     }
     if (!training && billingPrintOptions(billingPrinter)) {
       try {
-        await printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".completed-print-receipt" });
-        notify(`Bill printed on ${billingPrinter.name}`);
+        await printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".completed-print-receipt:not(.history-print-receipt)", autoCut: billingPrinter.autoCut !== false });
+        setAutoPrintStatus(`Bill sent to ${billingPrinter.name} through QZ Tray.`);
+        notify(`Bill sent to ${billingPrinter.name}`);
       } catch (error) {
-        openSystemPrintDialog("printing-completed-bill", `Direct printer unavailable; opening system print dialog (${error?.message || "check QZ Tray"})`);
+        setAutoPrintStatus(`Direct bill printing failed: ${error?.message || "Check the billing printer in QZ Tray"}`);
       }
+    } else if (!training && billingPrinter.type === "QZ Tray") {
+      setAutoPrintStatus("Connect the billing receipt printer in Settings → Billing printer connection. Barcode labels use a separate printer.");
     } else {
       openSystemPrintDialog("printing-completed-bill", "Opening print preview");
     }
@@ -6160,11 +6200,13 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
     }
     if (!training && billingPrintOptions(billingPrinter)) {
       try {
-        await printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".history-print-receipt" });
-        notify(`Bill reprinted on ${billingPrinter.name}`);
+        await printReceiptWithQz({ ...billingPrintOptions(billingPrinter), selector: ".history-print-receipt", autoCut: billingPrinter.autoCut !== false });
+        notify(`Bill sent to ${billingPrinter.name}`);
       } catch (error) {
-        openSystemPrintDialog("printing-history-bill", `Direct printer unavailable; opening system print dialog (${error?.message || "check QZ Tray"})`);
+        notify(`Direct bill printing failed: ${error?.message || "Check the billing printer in QZ Tray"}`, 10000);
       }
+    } else if (!training && billingPrinter.type === "QZ Tray") {
+      notify("Connect the billing receipt printer in Settings → Billing printer connection. Barcode labels use a separate printer.", 10000);
     } else {
       openSystemPrintDialog("printing-history-bill", `Reprinting ${selectedHistoryBill.orderNumber || selectedHistoryBill.id}`);
     }
@@ -6444,6 +6486,9 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
         orderNumber={orderNumber}
         initialMethod={paymentMode}
         customer={selectedBillCustomer}
+        showWhatsAppChoice={!training && cloudConfigured && Boolean(customerMobile) && customerMobileValid}
+        whatsAppReceiptOptIn={whatsappReceiptOptIn}
+        onWhatsAppReceiptChange={setWhatsAppReceiptOptIn}
         error={paymentError}
         couponInput={couponInput}
         appliedCouponCode={appliedCouponCode}
@@ -6505,7 +6550,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
             <label className="search"><Search size={17} /><input role="combobox" aria-label="Search item or scan barcode" aria-expanded={posSearchOpen && Boolean(query.trim())} aria-controls="pos-search-suggestions" aria-autocomplete="list" value={query} onFocus={() => setPosSearchOpen(Boolean(query.trim()))} onChange={(event) => { setQuery(event.target.value); setPosSearchOpen(true); setActivePosSuggestionIndex(0); }} onKeyDown={handlePosSearchKeyDown} placeholder="Search item or scan barcode" /></label>
             {posSearchOpen && query.trim() && <div className="pos-search-suggestions" id="pos-search-suggestions" role="listbox" aria-label="Matching products">
               {posSearchSuggestions.map((item, index) => <button type="button" role="option" aria-selected={index === activePosSuggestionIndex} className={index === activePosSuggestionIndex ? "active" : ""} key={getCartItemKey(item)} onMouseEnter={() => setActivePosSuggestionIndex(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => { add(item); setQuery(""); setPosSearchOpen(false); setActivePosSuggestionIndex(0); }}>
-                <span className="pos-search-suggestion-copy"><strong>{item.name}</strong>{isSupermarket && item.packTracking && kitchenState?.enabled && <small>{retailPackAvailability(item, kitchenState, stockLocation)} unopened {item.salesUnit || item.unit} available at this location</small>}<small>{[[item.category, item.subcategory].filter(Boolean).join(" · "), item.sku ? `SKU ${item.sku}` : "", item.batchBarcode ? `EAN ${item.batchBarcode}` : "", item.stockBatch ? `Stock ${Number(item.stock || 0)} ${item.unit || ""}`.trim() : "", item.plu ? `PLU ${item.plu}` : item.pluNumber ? `PLU ${item.pluNumber}` : ""].filter(Boolean).join(" · ")}</small></span><strong className={productOfferRate(item) !== null ? "pos-search-suggestion-price has-offer" : "pos-search-suggestion-price"}>{productOfferRate(item) !== null && <small className="pos-original-rate">{formatPosSearchPrice(item.price)}</small>}{productOfferRate(item) !== null ? formatPosSearchPrice(productOfferRate(item)) : formatPosSearchPrice(item.price)}{productOfferRate(item) !== null && <small className="pos-offer-rate-label">Offer rate</small>}{item.wholesaleFallback && <small className="pos-retail-fallback">Retail fallback</small>}</strong>
+                <span className="pos-search-suggestion-copy"><strong>{item.name}</strong>{isSupermarket && item.packTracking && kitchenState?.enabled && <small>{retailPackAvailability(item, kitchenState, stockLocation)} unopened {unitLabel(item.salesUnit || item.unit)} available at this location</small>}<small>{[[item.category, item.subcategory].filter(Boolean).join(" · "), item.sku ? `SKU ${item.sku}` : "", item.batchBarcode ? `EAN ${item.batchBarcode}` : "", item.stockBatch ? `Stock ${Number(item.stock || 0)} ${unitLabel(item.unit || "")}`.trim() : "", item.plu ? `PLU ${item.plu}` : item.pluNumber ? `PLU ${item.pluNumber}` : ""].filter(Boolean).join(" · ")}</small></span><strong className={productOfferRate(item) !== null ? "pos-search-suggestion-price has-offer" : "pos-search-suggestion-price"}>{productOfferRate(item) !== null && <small className="pos-original-rate">{formatPosSearchPrice(item.price)}</small>}{productOfferRate(item) !== null ? formatPosSearchPrice(productOfferRate(item)) : formatPosSearchPrice(item.price)}{productOfferRate(item) !== null && <small className="pos-offer-rate-label">Offer rate</small>}{item.wholesaleFallback && <small className="pos-retail-fallback">Retail fallback</small>}</strong>
               </button>)}
               {!posSearchSuggestions.length && <p className="pos-search-no-results">No matching products found</p>}
             </div>}
@@ -6527,7 +6572,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
           const stockAvailable = stockRecord ? Number(stockRecord.available || 0) : null;
           const offerRate = productOfferRate(item);
           const selectedQuantity = cart.filter((line) => getCartItemKey(line) === catalogItemKey).reduce((sum, line) => sum + Number(line.qty || 0), 0);
-          return <button key={catalogItemKey} aria-label={`Add ${item.name}`} className={`${offerRate !== null ? "item-card has-product-offer" : "item-card"}${selectedQuantity ? " in-cart" : ""}`} onClick={() => add(item)}>{selectedQuantity > 0 && <b className="item-cart-count">{selectedQuantity} in bill</b>}<img className="item-photo" src={getMenuItemPhoto(item)} alt="" loading="lazy" /><span>{[item.category, item.subcategory].filter(Boolean).join(" · ")}</span><strong>{item.name}</strong>{item.barcode && <small className="item-barcode">Barcode {item.barcode}</small>}{stockRecord && <small className={stockAvailable <= foodStockThreshold(stockRecord) ? "item-food-stock low" : "item-food-stock"}>{`${stockAvailable} ${stockRecord.unit || "portions"} left`}</small>}{offerRate !== null ? <span className="item-offer-price"><small>{formatMoney(item.price)}</small><em>{formatMoney(offerRate)}</em><b>Offer</b></span> : <em>{formatMoney(item.price)}</em>}</button>;
+          return <button key={catalogItemKey} aria-label={`Add ${item.name}`} className={`${offerRate !== null ? "item-card has-product-offer" : "item-card"}${selectedQuantity ? " in-cart" : ""}`} onClick={() => add(item)}>{selectedQuantity > 0 && <b className="item-cart-count">{selectedQuantity} in bill</b>}<img className="item-photo" src={getMenuItemPhoto(item)} alt="" loading="lazy" /><span>{[item.category, item.subcategory].filter(Boolean).join(" · ")}</span><strong>{item.name}</strong>{item.barcode && <small className="item-barcode">Barcode {item.barcode}</small>}{stockRecord && <small className={stockAvailable <= foodStockThreshold(stockRecord) ? "item-food-stock low" : "item-food-stock"}>{`${stockAvailable} ${unitLabel(stockRecord.unit || "portions")} left`}</small>}{offerRate !== null ? <span className="item-offer-price"><small>{formatMoney(item.price)}</small><em>{formatMoney(offerRate)}</em><b>Offer</b></span> : <em>{formatMoney(item.price)}</em>}</button>;
         })}</div>
         </>}
       </div>
@@ -6559,10 +6604,6 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
           )}
           <BillPreviewSection className="bill-preview-fold" aria-label={isSupermarket ? "Customer" : undefined}>{!isSupermarket && <summary>{customerName || customerMobile || "Add customer"}</summary>}
           <PosBillCustomer training={training} whatsappBilling={cloudConfigured && !training} name={customerName} mobile={customerMobile} location={customerLocation} customers={billCustomers} showOnReceipt={billTemplate.showCustomer !== false} compact={!isSupermarket || Boolean(customerName || customerMobile)} onSaveCustomer={savePosCustomer} onAddWalletFunds={addPosWalletFunds} onRedeem={redeemCustomerWallet} onCredit={startCustomerCreditSale} onSettle={openCustomerSettlement} onChange={({ name, mobile, location }) => { setWhatsAppReceiptOptIn(receiptChoiceForCustomer({ previousMobile: customerMobile, mobile, requested: whatsappReceiptOptIn, training, configured: cloudConfigured })); setCustomerName(name); setCustomerMobile(mobile); setCustomerLocation(location || ""); setLoyaltyRedemption(0); setWalletRedemption(0); setPaymentError(""); }} />
-          {!training && cloudConfigured && customerMobile && customerMobileValid && <label className="whatsapp-receipt-choice">
-            <input type="checkbox" checked={whatsappReceiptOptIn} onChange={(event) => setWhatsAppReceiptOptIn(event.target.checked)} />
-            <span><strong>Send bill on WhatsApp after sale</strong><small>{whatsappReceiptOptIn ? `To ${customerMobile.startsWith("+") ? customerMobile : "+91 " + customerMobile} when this sale is saved` : "No WhatsApp message for this bill"}</small></span>
-          </label>}
           {!customerMobile && cart.length > 0 && posOffers.some((offer) => offer.status === "Active" && (Number(offer.customerMaxUses || 0) > 0 || offer.customerQuantityLimits?.length)) && <p className="pos-customer-offer-hint">Select a customer with a mobile number to use customer-limited offers.</p>}
           </BillPreviewSection>
           <div ref={billItemsRef} className={isSupermarket ? "bill-items scrollable erp-receipt-items" : "bill-items scrollable"} tabIndex={isSupermarket ? -1 : 0} aria-label="Selected bill items">
@@ -6668,7 +6709,7 @@ function POS({ mode = "restaurant", training = false, cart, setCart, items, stor
                 const search = priceCheckQuery.trim().toLocaleLowerCase();
                 return !search || [item.name, item.sku, item.barcode, item.internalBarcode, item.batchBarcode, item.plu, item.pluNumber].some((value) => String(value || "").toLocaleLowerCase().includes(search));
               }).map((item, index) => <article className="pos-price-check-row" key={`${getCartItemKey(item)}-${index}`}>
-                <div><strong>{item.name}</strong><small>{[item.sku ? `SKU ${item.sku}` : "", item.unit || "", item.gstRate != null ? `GST ${item.gstRate}%` : ""].filter(Boolean).join(" · ")}</small></div>
+                <div><strong>{item.name}</strong><small>{[item.sku ? `SKU ${item.sku}` : "", unitLabel(item.unit || ""), item.gstRate != null ? `GST ${item.gstRate}%` : ""].filter(Boolean).join(" · ")}</small></div>
                 <div><strong>{formatMoney(item.price)}</strong><small>{pricingMode} price{item.mrp ? ` · MRP ${formatMoney(item.mrp)}` : ""}</small></div>
               </article>)}
               {!catalogItems.some((item) => {
@@ -7845,28 +7886,38 @@ function Tables({ notify, canManageAll, storeId, items, currentUser, tableOrders
   );
 }
 
-function InventoryCategorySetup({ profiles, setProfiles, departments, setDepartments, categories, setCategories, subcategories, setSubcategories, taxProfiles, setTaxProfiles, gstRates, brands, setBrands, manufacturers, setManufacturers, brandManufacturerProfiles, setBrandManufacturerProfiles, canSave, notify, initialSection = "category" }) {
+function InventoryCategorySetup({ items, profiles, setProfiles, departments, setDepartments, categories, setCategories, subcategories, setSubcategories, taxProfiles, setTaxProfiles, gstRates, brands, setBrands, manufacturers, setManufacturers, brandManufacturerProfiles, setBrandManufacturerProfiles, canSave, notify, initialSection = "category" }) {
   const emptyDraft = { department: "", category: "", subcategory: "" };
   const [draft, setDraft] = useState(emptyDraft);
   const [editingId, setEditingId] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [creatingDepartment, setCreatingDepartment] = useState(false);
+  const [creatingCategory, setCreatingCategory] = useState(false);
   const [creatingSubcategory, setCreatingSubcategory] = useState(false);
   const [activeSection, setActiveSection] = useState(initialSection);
   useEffect(() => setActiveSection(initialSection), [initialSection]);
   const subcategoryOptions = Array.from(new Set([
-    ...(inventorySubcategoriesByCategory[draft.category] || []),
     ...(subcategories?.[draft.category] || []),
     ...profiles.filter((profile) => String(profile.category || "").toLowerCase() === draft.category.trim().toLowerCase()).map((profile) => profile.subcategory),
   ].filter(Boolean)));
   const uniqueName = (values, value) => values.some((entry) => String(entry || "").trim().toLowerCase() === value.trim().toLowerCase()) ? values : [...values, value];
-  const openCreate = () => { setDraft(emptyDraft); setEditingId(""); setCreatingSubcategory(false); setDialogOpen(true); };
+  const openCreate = () => { setDraft(emptyDraft); setEditingId(""); setCreatingDepartment(false); setCreatingCategory(false); setCreatingSubcategory(false); setDialogOpen(true); };
   const openEdit = (profile) => {
     setDraft({ department: profile.department || "", category: profile.category || "", subcategory: profile.subcategory || "" });
     setEditingId(profile.id);
+    setCreatingDepartment(false);
+    setCreatingCategory(false);
     setCreatingSubcategory(false);
     setDialogOpen(true);
   };
-  const closeDialog = () => { setDialogOpen(false); setEditingId(""); setCreatingSubcategory(false); setDraft(emptyDraft); };
+  const closeDialog = () => { setDialogOpen(false); setEditingId(""); setCreatingDepartment(false); setCreatingCategory(false); setCreatingSubcategory(false); setDraft(emptyDraft); };
+  const deleteProfile = (profile) => {
+    if (!canSave) return;
+    const label = profile.department + " / " + profile.category + " / " + profile.subcategory;
+    if (!window.confirm("Delete category path " + label + "?")) return;
+    setProfiles((current) => current.filter((entry) => entry.id !== profile.id));
+    notify("Setup profile deleted");
+  };
   const saveProfile = (event) => {
     event.preventDefault();
     if (!canSave) return notify("Inventory is still synchronizing. Please wait before saving.");
@@ -7895,6 +7946,53 @@ function InventoryCategorySetup({ profiles, setProfiles, departments, setDepartm
     tax: { title: "HSN & GST setup", description: "Manage reusable tax profiles for product entry." },
     identity: { title: "Brand & Manufacturer", description: "Manage linked identity profiles like your HSN/GST setup." },
   }[activeSection];
+  const directoryRef = useRef(null);
+  const [directoryEntry, setDirectoryEntry] = useState({ group: "", name: "", category: "", error: "" });
+  const addDirectoryEntry = (event) => {
+    event.preventDefault();
+    if (!canSave) return;
+    const name = directoryEntry.name.trim().replace(/\s+/g, " ");
+    const group = directoryEntry.group;
+    const existing = group === "Sub-categories"
+      ? [...(subcategories[directoryEntry.category] || []), ...profiles.filter((profile) => profile.category === directoryEntry.category).map((profile) => profile.subcategory)]
+      : masterLists.find((list) => list.title === group)?.values || [];
+    if (!name || (group === "Sub-categories" && !directoryEntry.category)) return;
+    if (existing.some((value) => value.toLowerCase() === name.toLowerCase())) {
+      setDirectoryEntry((current) => ({ ...current, error: "This name already exists." }));
+      return;
+    }
+    if (group === "Sub-categories") {
+      setSubcategories((current) => ({ ...current, [directoryEntry.category]: uniqueName(current[directoryEntry.category] || [], name) }));
+    } else {
+      const setters = { Departments: setDepartments, Categories: setCategories, Brands: setBrands, Manufacturers: setManufacturers };
+      setters[group]((current) => uniqueName(current, name));
+    }
+    setDirectoryEntry({ group: "", name: "", category: "", error: "" });
+    notify(`Added ${name}`);
+  };
+  const deleteDirectoryEntry = (title, value) => {
+    if (!canSave) return;
+    const fields = { Departments: "department", Categories: "category", "Sub-categories": "subcategory", Brands: "brand", Manufacturers: "manufacturer" };
+    const field = fields[title];
+    const matches = (name) => String(name ?? "").trim().toLowerCase() === value.toLowerCase();
+    const product = items.find((item) => matches(item[field]));
+    if (product) return window.alert(`“${value}” is used by ${product.name}. Reassign products using this entry before deleting it.`);
+    if ([...profiles, ...brandManufacturerProfiles].some((profile) => matches(profile[field]))) {
+      return window.alert(`“${value}” belongs to a saved setup profile. Edit the linked profile before deleting this entry.`);
+    }
+    if (field === "category" && Object.entries(subcategories).some(([category, names]) => matches(category) && names.length)) {
+      return window.alert(`“${value}” contains sub-categories. Remove those entries first.`);
+    }
+    if (!window.confirm(`Delete “${value}” from ${title.toLowerCase()} in this store?`)) return;
+    const remove = (names) => names.filter((name) => !matches(name));
+    if (field === "subcategory") {
+      setSubcategories((current) => Object.fromEntries(Object.entries(current).map(([category, names]) => [category, remove(names)])));
+    } else {
+      const setters = { department: setDepartments, category: setCategories, brand: setBrands, manufacturer: setManufacturers };
+      setters[field](remove);
+    }
+    notify(`Deleted ${value}`);
+  };
   const masterLists = [
     { title: "Departments", values: departments },
     { title: "Categories", values: [...categories, ...profiles.map((profile) => profile.category)] },
@@ -7908,23 +8006,19 @@ function InventoryCategorySetup({ profiles, setProfiles, departments, setDepartm
         <div className="inventory-title-block"><span className="inventory-title-icon"><Boxes size={24} /></span><div><span>Inventory setup</span><h2>{sectionDetails.title}</h2><p>{sectionDetails.description}</p></div></div>
         {activeSection === "category" && <div className="inventory-head-actions"><button className="primary" type="button" onClick={openCreate} disabled={!canSave}><Plus size={18} /> Add category setup</button></div>}
       </div>
+      <div className="inventory-directory-toolbar">
       <div className="inventory-setup-tabs" role="tablist" aria-label="Inventory setup options">
         <button type="button" role="tab" aria-selected={activeSection === "category"} className={activeSection === "category" ? "active" : ""} onClick={() => setActiveSection("category")}><Boxes size={16} /> Category paths</button>
         <button type="button" role="tab" aria-selected={activeSection === "tax"} className={activeSection === "tax" ? "active" : ""} onClick={() => setActiveSection("tax")}><Percent size={16} /> HSN &amp; GST</button>
         <button type="button" role="tab" aria-selected={activeSection === "identity"} className={activeSection === "identity" ? "active" : ""} onClick={() => setActiveSection("identity")}><Building2 size={16} /> Brand &amp; Manufacturer</button>
       </div>
-      <section className="inventory-master-directory" aria-label="Inventory master lists">
-        {masterLists.map(({ title, values }) => <article className="inventory-master-list-card" key={title}>
-          <header><strong>{title}</strong><span>{values.length}</span></header>
-          {values.length ? <ul>{values.map((value) => <li key={value}>{value}</li>)}</ul> : <p>No {title.toLowerCase()} added yet</p>}
-        </article>)}
-      </section>
+      <button className="directory-launch" type="button" aria-haspopup="dialog" onClick={() => directoryRef.current?.showModal()}><Boxes size={16} /> Category directory</button>
+      </div>
       {activeSection === "category" && <>
-      <div className="category-setup-explainer"><Boxes size={20} /><div><strong>Product classification</strong><span>Select a sub-category in Product Master to fill its Department and Category. HSN/GST and Brand/Manufacturer use their own linked profiles.</span></div><span className="category-setup-count">{profiles.length} saved</span></div>
       <div className="inventory-card category-setup-list">
         <div className="purchase-history-head"><div><span>Classification paths</span><h3>Department → Category → Sub-category</h3></div><strong>{profiles.length} total</strong></div>
         <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Department</th><th>Category</th><th>Sub-category</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
-          {profiles.map((profile) => <tr key={profile.id}><td>{profile.department}</td><td>{profile.category}</td><td><strong>{profile.subcategory}</strong></td><td><div className="inventory-row-actions"><button type="button" onClick={() => openEdit(profile)} aria-label={`Edit ${profile.subcategory}`} title="Edit category path"><Pencil size={16} /></button></div></td></tr>)}
+          {profiles.map((profile) => <tr key={profile.id}><td>{profile.department}</td><td>{profile.category}</td><td><strong>{profile.subcategory}</strong></td><td><div className="inventory-row-actions"><button type="button" onClick={() => openEdit(profile)} aria-label={`Edit ${profile.subcategory}`} title="Edit category path"><Pencil size={16} /></button><button type="button" className="tax-profile-delete" disabled={!canSave} onClick={() => deleteProfile(profile)} aria-label={"Delete " + (profile.department + " / " + profile.category + " / " + profile.subcategory)} title="Delete category path"><Trash2 size={16} /></button></div></td></tr>)}
           {!profiles.length && <tr><td className="inventory-empty" colSpan="4"><Boxes size={30} /><strong>No category paths yet</strong><span>Add a linked Department, Category, and Sub-category.</span></td></tr>}
         </tbody></table></div>
       </div>
@@ -7932,13 +8026,37 @@ function InventoryCategorySetup({ profiles, setProfiles, departments, setDepartm
         <form className="shift-modal inventory-category-dialog category-setup-dialog" role="dialog" aria-modal="true" aria-label={editingId ? "Edit category path" : "Add category setup"} onSubmit={saveProfile}>
           <div className="shift-modal-head"><div><span>Inventory classification</span><h3>{editingId ? "Edit category setup" : "Add category setup"}</h3></div><button className="icon-button" type="button" onClick={closeDialog} aria-label="Close"> <X size={17} /></button></div>
           <p className="inventory-category-dialog-copy">Create the linked Department, Category, and Sub-category path. Product tax and identity details are managed separately.</p>
-          <div className="category-setup-path"><label className="inventory-category-dialog-field"><span>Department *</span><input list="category-setup-departments" value={draft.department} onChange={(event) => setDraft((current) => ({ ...current, department: event.target.value }))} placeholder="e.g. Food & Beverage" required /><datalist id="category-setup-departments">{departments.map((value) => <option key={value} value={value} />)}</datalist></label><label className="inventory-category-dialog-field"><span>Category *</span><input list="category-setup-categories" value={draft.category} onChange={(event) => { setCreatingSubcategory(false); setDraft((current) => ({ ...current, category: event.target.value, subcategory: "" })); }} placeholder="e.g. Dry goods" required /><datalist id="category-setup-categories">{categories.map((value) => <option key={value} value={value} />)}</datalist></label><label className="inventory-category-dialog-field"><span>Sub-category *</span><select value={creatingSubcategory ? "__new__" : draft.subcategory} onChange={(event) => { const value = event.target.value; setCreatingSubcategory(value === "__new__"); setDraft((current) => ({ ...current, subcategory: value === "__new__" ? "" : value })); }} required={!creatingSubcategory}><option value="">{draft.category ? "Select sub-category" : "Choose category first"}</option>{subcategoryOptions.map((value) => <option key={value} value={value}>{value}</option>)}<option value="__new__">+ Add new sub-category</option></select>{creatingSubcategory && <input className="category-setup-new-subcategory" autoFocus value={draft.subcategory} onChange={(event) => setDraft((current) => ({ ...current, subcategory: event.target.value }))} placeholder="Enter new sub-category" required />}</label></div>
+          <div className="category-setup-path"><label className="inventory-category-dialog-field"><span>Department *</span><InventoryCombobox ariaLabel="Department" value={creatingDepartment ? "__new__" : draft.department} options={[...departments, { value: "__new__", label: "+ Add new department" }]} placeholder="Select department" allowCustom={false} openOnFocus={false} required={!creatingDepartment} onChange={(value) => { setCreatingDepartment(value === "__new__"); setDraft((current) => ({ ...current, department: value === "__new__" ? "" : value })); }} />{creatingDepartment && <input className="category-setup-new-identity" autoFocus value={draft.department} onChange={(event) => setDraft((current) => ({ ...current, department: event.target.value }))} placeholder="Enter new department" required />}</label><label className="inventory-category-dialog-field"><span>Category *</span><InventoryCombobox ariaLabel="Category" value={creatingCategory ? "__new__" : draft.category} options={[...categories, { value: "__new__", label: "+ Add new category" }]} placeholder="Select category" allowCustom={false} openOnFocus={false} required={!creatingCategory} onChange={(value) => { setCreatingCategory(value === "__new__"); setCreatingSubcategory(false); setDraft((current) => ({ ...current, category: value === "__new__" ? "" : value, subcategory: "" })); }} />{creatingCategory && <input className="category-setup-new-identity" autoFocus value={draft.category} onChange={(event) => setDraft((current) => ({ ...current, category: event.target.value, subcategory: "" }))} placeholder="Enter new category" required />}</label><label className="inventory-category-dialog-field"><span>Sub-category *</span><select value={creatingSubcategory ? "__new__" : draft.subcategory} onChange={(event) => { const value = event.target.value; setCreatingSubcategory(value === "__new__"); setDraft((current) => ({ ...current, subcategory: value === "__new__" ? "" : value })); }} required={!creatingSubcategory}><option value="">{draft.category ? "Select sub-category" : "Choose category first"}</option>{subcategoryOptions.map((value) => <option key={value} value={value}>{value}</option>)}<option value="__new__">+ Add new sub-category</option></select>{creatingSubcategory && <input className="category-setup-new-subcategory" autoFocus value={draft.subcategory} onChange={(event) => setDraft((current) => ({ ...current, subcategory: event.target.value }))} placeholder="Enter new sub-category" required />}</label></div>
           <div className="inventory-editor-actions inventory-category-dialog-actions"><button type="button" onClick={closeDialog}>Cancel</button><button className="primary" type="submit" disabled={!canSave}><Save size={16} /> {editingId ? "Save category path" : "Save category setup"}</button></div>
         </form>
       </div>}
       </>}
       {activeSection === "tax" && <InventoryTaxSetup taxProfiles={taxProfiles} setTaxProfiles={setTaxProfiles} gstRates={gstRates} canSave={canSave} notify={notify} embedded />}
       {activeSection === "identity" && <InventoryBrandManufacturerSetup brands={brands} setBrands={setBrands} manufacturers={manufacturers} setManufacturers={setManufacturers} profiles={brandManufacturerProfiles} setProfiles={setBrandManufacturerProfiles} canSave={canSave} notify={notify} embedded />}
+      <dialog ref={directoryRef} className="master-reference inventory-directory-dialog" aria-labelledby="inventory-directory-title">
+        <header><h3 id="inventory-directory-title">Category directory</h3><button type="button" className="icon-button" aria-label="Close category directory" onClick={() => directoryRef.current.close()}><X size={18} /></button></header>
+        <div className="master-reference-groups">
+          {masterLists.map(({ title, values }) => (
+            <details key={title} open>
+              <summary>{title}<small>{values.length}</small></summary>
+              {directoryEntry.group === title ? (
+                <form className="directory-add-form" onSubmit={addDirectoryEntry}>
+                  {title === "Sub-categories" && <label>Category<select required value={directoryEntry.category} onChange={(event) => setDirectoryEntry((current) => ({ ...current, category: event.target.value, error: "" }))}><option value="">Select category</option>{masterLists.find((list) => list.title === "Categories").values.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>}
+                  <label>Name<input autoFocus required value={directoryEntry.name} onChange={(event) => setDirectoryEntry((current) => ({ ...current, name: event.target.value, error: "" }))} /></label>
+                  {directoryEntry.error && <p role="alert">{directoryEntry.error}</p>}
+                  <div><button type="submit" disabled={!canSave}>Save</button><button type="button" onClick={() => setDirectoryEntry({ group: "", name: "", category: "", error: "" })}>Cancel</button></div>
+                </form>
+              ) : <button className="directory-add" type="button" disabled={!canSave} onClick={() => setDirectoryEntry({ group: title, name: "", category: "", error: "" })}><Plus size={15} /> Add</button>}
+              {values.length ? <ul>{values.map((value) => (
+                <li key={value}>
+                  <span>{value}</span>
+                  <button type="button" className="directory-delete" disabled={!canSave} aria-label={`Delete ${value} from ${title}`} title={`Delete ${value}`} onClick={() => deleteDirectoryEntry(title, value)}><Trash2 size={15} /></button>
+                </li>
+              ))}</ul> : <p>No entries yet</p>}
+            </details>
+          ))}
+        </div>
+      </dialog>
     </section>
   );
 }
@@ -7951,6 +8069,12 @@ function InventoryTaxSetup({ taxProfiles, setTaxProfiles, gstRates, canSave, not
   const openCreate = () => { setDraft(emptyDraft); setEditingId(""); setDialogOpen(true); };
   const openEdit = (profile) => { setDraft({ hsnCode: profile.hsnCode, gstRate: String(profile.gstRate) }); setEditingId(profile.id); setDialogOpen(true); };
   const closeDialog = () => { setDialogOpen(false); setEditingId(""); setDraft(emptyDraft); };
+  const deleteProfile = (profile) => {
+    if (!canSave) return;
+    if (!window.confirm(`Delete HSN ${profile.hsnCode} with GST ${profile.gstRate}% from saved tax profiles?`)) return;
+    setTaxProfiles((current) => current.filter((entry) => entry.id !== profile.id));
+    notify("HSN/GST profile deleted");
+  };
   const saveProfile = (event) => {
     event.preventDefault();
     if (!canSave) return notify("Inventory is still synchronizing. Please wait before saving.");
@@ -7968,7 +8092,7 @@ function InventoryTaxSetup({ taxProfiles, setTaxProfiles, gstRates, canSave, not
     <section className={embedded ? "inventory-setup-embedded" : "screen inventory-screen inventory-category-setup-screen"}>
       {!embedded && <div className="inventory-page-head"><div className="inventory-title-block"><span className="inventory-title-icon"><Percent size={24} /></span><div><span>Inventory setup</span><h2>HSN &amp; GST setup</h2><p>Maintain reusable HSN and GST combinations independently of category paths.</p></div></div><div className="inventory-head-actions"><button className="primary" type="button" onClick={openCreate} disabled={!canSave}><Plus size={18} /> Add HSN/GST</button></div></div>}
       <div className="category-setup-explainer"><Percent size={20} /><div><strong>Tax profiles are managed separately</strong><span>Select a saved HSN/GST combination directly when creating or editing a product.</span></div><span className="category-setup-count">{taxProfiles.length} saved</span></div>
-      <div className="inventory-card category-setup-list"><div className="purchase-history-head"><div><span>Tax profiles</span><h3>HSN code → GST rate</h3></div><div className="inventory-setup-list-actions"><strong>{taxProfiles.length} total</strong><button className="primary" type="button" onClick={openCreate} disabled={!canSave}><Plus size={16} /> Add HSN/GST</button></div></div><div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>HSN code</th><th>GST rate</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{taxProfiles.map((profile) => <tr key={profile.id}><td><strong>{profile.hsnCode}</strong></td><td>{profile.gstRate}%</td><td><div className="inventory-row-actions"><button type="button" onClick={() => openEdit(profile)} aria-label={`Edit HSN ${profile.hsnCode}`} title="Edit HSN/GST"><Pencil size={16} /></button></div></td></tr>)}{!taxProfiles.length && <tr><td className="inventory-empty" colSpan="3"><Percent size={30} /><strong>No HSN/GST profiles yet</strong><span>Add the tax combinations used by your products.</span></td></tr>}</tbody></table></div></div>
+      <div className="inventory-card category-setup-list"><div className="purchase-history-head"><div><span>Tax profiles</span><h3>HSN code → GST rate</h3></div><div className="inventory-setup-list-actions"><strong>{taxProfiles.length} total</strong><button className="primary" type="button" onClick={openCreate} disabled={!canSave}><Plus size={16} /> Add HSN/GST</button></div></div><div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>HSN code</th><th>GST rate</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{taxProfiles.map((profile) => <tr key={profile.id}><td><strong>{profile.hsnCode}</strong></td><td>{profile.gstRate}%</td><td><div className="inventory-row-actions"><button type="button" onClick={() => openEdit(profile)} aria-label={`Edit HSN ${profile.hsnCode}`} title="Edit HSN/GST"><Pencil size={16} /></button><button type="button" className="tax-profile-delete" disabled={!canSave} onClick={() => deleteProfile(profile)} aria-label={`Delete HSN ${profile.hsnCode} with GST ${profile.gstRate}%`} title="Delete HSN/GST"><Trash2 size={16} /></button></div></td></tr>)}{!taxProfiles.length && <tr><td className="inventory-empty" colSpan="3"><Percent size={30} /><strong>No HSN/GST profiles yet</strong><span>Add the tax combinations used by your products.</span></td></tr>}</tbody></table></div></div>
       {dialogOpen && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}><form className="shift-modal inventory-category-dialog category-setup-dialog" role="dialog" aria-modal="true" aria-label={editingId ? "Edit HSN/GST" : "Add HSN/GST"} onSubmit={saveProfile}><div className="shift-modal-head"><div><span>Inventory tax master</span><h3>{editingId ? "Edit HSN/GST" : "Add HSN/GST"}</h3></div><button className="icon-button" type="button" onClick={closeDialog} aria-label="Close"><X size={17} /></button></div><p className="inventory-category-dialog-copy">Save an HSN code and its applicable GST rate as a reusable tax profile.</p><div className="category-setup-defaults"><label className="inventory-category-dialog-field"><span>HSN code *</span><input inputMode="numeric" maxLength="8" value={draft.hsnCode} onChange={(event) => setDraft((current) => ({ ...current, hsnCode: event.target.value.replace(/\D/g, "").slice(0, 8) }))} placeholder="4, 6, or 8 digits" required /></label><label className="inventory-category-dialog-field"><span>GST rate *</span><select value={draft.gstRate} onChange={(event) => setDraft((current) => ({ ...current, gstRate: event.target.value }))}>{gstRates.map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label></div><div className="inventory-editor-actions inventory-category-dialog-actions"><button type="button" onClick={closeDialog}>Cancel</button><button className="primary" type="submit" disabled={!canSave}><Save size={16} /> {editingId ? "Save HSN/GST" : "Add HSN/GST"}</button></div></form></div>}
     </section>
   );
@@ -8011,6 +8135,13 @@ function InventoryBrandManufacturerSetup({ brands, setBrands, manufacturers, set
     setCreatingManufacturer(false);
     setDraft(emptyDraft);
   };
+  const deleteProfile = (profile) => {
+    if (!canSave) return;
+    const label = profile.brand + " / " + profile.manufacturer;
+    if (!window.confirm("Delete brand/manufacturer profile " + label + "?")) return;
+    setProfiles((current) => current.filter((entry) => entry.id !== profile.id));
+    notify("Setup profile deleted");
+  };
   const saveProfile = (event) => {
     event.preventDefault();
     if (!canSave) return notify("Inventory is still synchronizing. Please wait before saving.");
@@ -8032,7 +8163,7 @@ function InventoryBrandManufacturerSetup({ brands, setBrands, manufacturers, set
     <section className={embedded ? "inventory-setup-embedded" : "screen inventory-screen inventory-category-setup-screen"}>
       {!embedded && <div className="inventory-page-head"><div className="inventory-title-block"><span className="inventory-title-icon"><Boxes size={24} /></span><div><span>Inventory setup</span><h2>Brand &amp; Manufacturer setup</h2><p>Save linked brand and manufacturer profiles for Product Master.</p></div></div></div>}
       <div className="category-setup-explainer"><Boxes size={20} /><div><strong>Linked product identity profiles</strong><span>Select a saved Brand/Manufacturer combination when creating or editing a product. Adding a profile also saves each name for reuse.</span></div><span className="category-setup-count">{profiles.length} saved</span></div>
-      <div className="inventory-card category-setup-list"><div className="purchase-history-head"><div><span>Identity profiles</span><h3>Brand → Manufacturer</h3></div><div className="inventory-setup-list-actions"><strong>{profiles.length} total</strong><button className="primary" type="button" onClick={openCreate} disabled={!canSave}><Plus size={16} /> Add brand/manufacturer</button></div></div><div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Brand</th><th>Manufacturer</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{profiles.map((profile) => <tr key={profile.id}><td><strong>{profile.brand}</strong></td><td>{profile.manufacturer}</td><td><div className="inventory-row-actions"><button type="button" onClick={() => openEdit(profile)} aria-label={`Edit ${profile.brand} / ${profile.manufacturer}`} title="Edit profile"><Pencil size={16} /></button></div></td></tr>)}{!profiles.length && <tr><td className="inventory-empty" colSpan="3"><Boxes size={30} /><strong>No brand/manufacturer profiles yet</strong><span>Add the linked identity combinations used by your products.</span></td></tr>}</tbody></table></div></div>
+      <div className="inventory-card category-setup-list"><div className="purchase-history-head"><div><span>Identity profiles</span><h3>Brand → Manufacturer</h3></div><div className="inventory-setup-list-actions"><strong>{profiles.length} total</strong><button className="primary" type="button" onClick={openCreate} disabled={!canSave}><Plus size={16} /> Add brand/manufacturer</button></div></div><div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Brand</th><th>Manufacturer</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{profiles.map((profile) => <tr key={profile.id}><td><strong>{profile.brand}</strong></td><td>{profile.manufacturer}</td><td><div className="inventory-row-actions"><button type="button" onClick={() => openEdit(profile)} aria-label={`Edit ${profile.brand} / ${profile.manufacturer}`} title="Edit profile"><Pencil size={16} /></button><button type="button" className="tax-profile-delete" disabled={!canSave} onClick={() => deleteProfile(profile)} aria-label={"Delete " + (profile.brand + " / " + profile.manufacturer)} title="Delete brand/manufacturer profile"><Trash2 size={16} /></button></div></td></tr>)}{!profiles.length && <tr><td className="inventory-empty" colSpan="3"><Boxes size={30} /><strong>No brand/manufacturer profiles yet</strong><span>Add the linked identity combinations used by your products.</span></td></tr>}</tbody></table></div></div>
       {dialogOpen && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}><form className="shift-modal inventory-category-dialog category-setup-dialog" role="dialog" aria-modal="true" aria-label={editingId ? "Edit brand and manufacturer" : "Add brand and manufacturer"} onSubmit={saveProfile}><div className="shift-modal-head"><div><span>Inventory identity master</span><h3>{editingId ? "Edit brand/manufacturer" : "Add brand/manufacturer"}</h3></div><button className="icon-button" type="button" onClick={closeDialog} aria-label="Close"><X size={17} /></button></div><p className="inventory-category-dialog-copy">Save a brand with its associated manufacturer as a reusable Product Master profile.</p><div className="category-setup-defaults"><label className="inventory-category-dialog-field"><span>Brand *</span><select value={creatingBrand ? "__new__" : draft.brand} onChange={(event) => { const value = event.target.value; setCreatingBrand(value === "__new__"); setDraft((current) => ({ ...current, brand: value === "__new__" ? "" : value })); }} required={!creatingBrand}><option value="">Select brand</option>{brandOptions.map((value) => <option key={value} value={value}>{value}</option>)}<option value="__new__">+ Add new brand</option></select>{creatingBrand && <input className="category-setup-new-identity" autoFocus value={draft.brand} onChange={(event) => setDraft((current) => ({ ...current, brand: event.target.value }))} placeholder="Enter new brand" required />}</label><label className="inventory-category-dialog-field"><span>Manufacturer *</span><select value={creatingManufacturer ? "__new__" : draft.manufacturer} onChange={(event) => { const value = event.target.value; setCreatingManufacturer(value === "__new__"); setDraft((current) => ({ ...current, manufacturer: value === "__new__" ? "" : value })); }} required={!creatingManufacturer}><option value="">Select manufacturer</option>{manufacturerOptions.map((value) => <option key={value} value={value}>{value}</option>)}<option value="__new__">+ Add new manufacturer</option></select>{creatingManufacturer && <input className="category-setup-new-identity" autoFocus={!creatingBrand} value={draft.manufacturer} onChange={(event) => setDraft((current) => ({ ...current, manufacturer: event.target.value }))} placeholder="Enter new manufacturer" required />}</label></div><div className="inventory-editor-actions inventory-category-dialog-actions"><button type="button" onClick={closeDialog}>Cancel</button><button className="primary" type="submit" disabled={!canSave}><Save size={16} /> {editingId ? "Save profile" : "Add profile"}</button></div></form></div>}
     </section>
   );
@@ -8044,13 +8175,17 @@ function InventoryCombobox({ value = "", options = [], onChange, placeholder = "
   const [activeIndex, setActiveIndex] = useState(-1);
   const rootRef = useRef(null);
   const id = useId();
+  const unitSelector = /unit/i.test(ariaLabel || "");
   const normalizedOptions = options.map((option) => typeof option === "object"
     ? { value: String(option.value ?? ""), label: String(option.label ?? option.value ?? "") }
-    : { value: String(option ?? ""), label: String(option ?? "") });
+    : { value: String(option ?? ""), label: String(option ?? "") })
+    .map((option) => unitSelector ? { ...option, label: unitLabel(option.label) } : option)
+    .filter((option, index, entries) => !unitSelector || entries.findIndex((entry) => entry.label.toLowerCase() === option.label.toLowerCase()) === index);
   const selectedOption = normalizedOptions.find((option) => option.value === String(value ?? ""));
-  const displayValue = selectedOption?.label ?? String(value ?? "");
-  const filteredOptions = normalizedOptions.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()));
-  const exactMatch = normalizedOptions.some((option) => option.label.toLowerCase() === query.trim().toLowerCase());
+  const displayValue = selectedOption?.label ?? String(unitSelector ? unitLabel(value) : value ?? "");
+  const searchValue = unitSelector ? unitLabel(query.trim()) : query.trim();
+  const filteredOptions = normalizedOptions.filter((option) => option.label.toLowerCase().includes(searchValue.toLowerCase()));
+  const exactMatch = normalizedOptions.some((option) => option.label.toLowerCase() === searchValue.toLowerCase());
   const customOption = allowCustom && query.trim() && !exactMatch
     ? { value: query.trim(), label: `Use “${query.trim()}”` }
     : null;
@@ -8105,7 +8240,7 @@ function InventoryCombobox({ value = "", options = [], onChange, placeholder = "
     }
   };
   return (
-    <div className={`inventory-combobox${open ? " is-open" : ""}`} ref={rootRef}>
+    <div className={`inventory-combobox${open ? " is-open" : ""}`} ref={rootRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) { setOpen(false); setQuery(""); setActiveIndex(-1); } }}>
       <input
         role="combobox"
         aria-label={ariaLabel}
@@ -8205,7 +8340,7 @@ function ProductNameSearch({ value = "", products = [], editingId = "", onChange
   };
 
   return (
-    <div className={`product-name-search${open ? " is-open" : ""}`} ref={rootRef}>
+    <div className={`product-name-search${open ? " is-open" : ""}`} ref={rootRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) { setOpen(false); setActiveIndex(-1); } }}>
       <input
         role="combobox"
         aria-label="Product name"
@@ -8231,7 +8366,13 @@ function ProductNameSearch({ value = "", products = [], editingId = "", onChange
       <button type="button" className="product-name-search-toggle" aria-label="Show matching products" aria-expanded={open} disabled={!hasQuery} onMouseDown={(event) => event.preventDefault()} onClick={() => { setOpen((current) => !current); setActiveIndex(results.length ? 0 : -1); }}><Search size={16} /></button>
       {open && <div id={`${id}-listbox`} className="product-name-search-results" role="listbox" aria-label="Existing products">
         <div className="product-name-search-head"><span>Matching products</span><strong>{results.length}</strong></div>
-        {results.map((product, index) => <button id={`${id}-option-${index}`} key={product.id || `${product.sku}-${product.name}`} type="button" role="option" aria-selected={String(product.id) === String(editingId)} data-active={index === activeIndex ? "true" : undefined} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActiveIndex(index)} onClick={() => choose(product)}><span className="product-name-search-icon" aria-hidden="true"><Boxes size={16} /></span><span className="product-name-search-copy"><strong>{product.name}</strong><small>SKU {product.sku || "—"}{product.plu ? ` · PLU ${product.plu}` : ""}{product.barcode ? ` · EAN ${product.barcode}` : ""}{product.category ? ` · ${product.category}` : ""}</small></span><span className="product-name-search-action">{String(product.id) === String(editingId) ? "Current" : "Open"}</span></button>)}
+        {results.map((product, index) => (
+          <div id={`${id}-option-${index}`} key={product.id || `${product.sku}-${product.name}`} role="option" aria-selected={index === activeIndex} data-active={index === activeIndex ? "true" : undefined} onMouseEnter={() => setActiveIndex(index)}>
+            <span className="product-name-search-icon" aria-hidden="true"><Boxes size={16} /></span>
+            <span className="product-name-search-copy"><strong>{product.name}</strong><small>SKU {product.sku || "—"}{product.category ? ` · ${product.category}` : ""}</small></span>
+            <button type="button" className="product-name-search-action" aria-label={`Use details from ${product.name}`} onMouseDown={(event) => event.preventDefault()} onClick={() => choose(product)}>Use details</button>
+          </div>
+        ))}
         {!results.length && <div className="product-name-search-empty"><PackageSearch size={20} /><span><strong>No matching product</strong><small>Continue with this name to create a new product.</small></span></div>}
         {value.trim() && !exactMatch && <div className="product-name-search-new"><Plus size={15} /><span>New product: <strong>{value.trim()}</strong></span></div>}
       </div>}
@@ -8239,8 +8380,137 @@ function ProductNameSearch({ value = "", products = [], editingId = "", onChange
   );
 }
 
-function Inventory({ notify, canManageAll, storeId, store = null, cloudStateReady = false, activeView = "stock", createProductRequest = 0, filterRequest = null, onViewChange }) {
-  const { data: productionWorkspace } = useKitchen(storeId, cloudStateReady);
+function ProductBatchDetails({ parent, batches, formatQuantity, onClose, onEditProduct, onEditBatch, onToggleStatus, disableStatusChange }) {
+  const dialogRef = useRef(null);
+  const productName = parent?.name || batches[0]?.parentProductName || "Parent product removed";
+  const category = [parent?.category || batches[0]?.category, parent?.subcategory || batches[0]?.subcategory].filter(Boolean).join(" / ");
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const opener = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+
+  return <dialog ref={dialogRef} className="shift-modal product-details-dialog batch-details-dialog"
+    aria-labelledby="batch-details-title" onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onClick={(event) => {
+      if (event.target !== event.currentTarget) return;
+      const bounds = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+    }}>
+    <header className="product-details-header">
+      <div className="product-details-heading">
+        <span aria-hidden="true" className="product-details-avatar">{productName.slice(0, 1).toUpperCase()}</span>
+        <div><small>Inventory / Batches</small><h3 id="batch-details-title">{productName}</h3><p>{[parent?.sku && `SKU ${parent.sku}`, category].filter(Boolean).join(" · ")}</p></div>
+      </div>
+      <button type="button" className="icon-button" aria-label="Close batch details" onClick={onClose}><X size={20} /></button>
+    </header>
+    <div className="product-details-content">
+      <h4 className="batch-details-section-title">Batches <span className="batch-count">{batches.length}</span></h4>
+      <div className="inventory-table-wrap variant-list-wrap">
+  
+        <table className="inventory-table variant-list-table" aria-label={`Batches for ${productName}`}>
+  
+          <thead><tr><th scope="col">Batch</th><th scope="col">EAN / MRP</th><th scope="col">Current stock</th><th scope="col">GST</th><th scope="col">Availability</th><th scope="col">Actions</th></tr></thead>
+  
+          <tbody>
+  
+            {batches.map((item) => {
+  
+              const inStock = Number(item.stock || 0) > 0;
+  
+              const gstRate = parent?.gstRate ?? item.gstRate;
+  
+              const mrp = item.productEanMrpBatch ? item.batchMrp : item.mrp === "" || item.mrp == null ? parent?.mrp : item.mrp;
+  
+              return <tr key={item.id}>
+  
+                <td data-label="Batch"><div className="batch-identity"><strong>{item.variantLabel || item.name}</strong><small>SKU {item.sku || "—"}</small>{item.internalBarcode && <small>Internal barcode {item.internalBarcode}</small>}</div></td>
+  
+                <td data-label="EAN / MRP"><div className="batch-identity"><span>{item.barcode || "EAN not set"}</span><small>{mrp === "" || mrp == null ? "MRP not set" : `MRP ${formatMoney(Number(mrp))}`}</small></div></td>
+  
+                <td data-label="Current stock">{item.productEanMrpBatch ? <span className="batch-tax">Not tracked</span> : <div className="batch-quantity"><strong>{formatQuantity(item.stock)}</strong><span>{unitLabel(item.unit)}</span></div>}</td>
+  
+                <td data-label="GST"><span className="batch-tax">{gstRate === "" || gstRate === null || gstRate === undefined ? "—" : `${Number(gstRate)}%`}</span></td>
+  
+                <td data-label="Availability"><span className={`batch-availability${inStock || item.productEanMrpBatch ? "" : " is-empty"}`}><span aria-hidden="true" />{item.productEanMrpBatch ? "Configured" : inStock ? "In stock" : "Out of stock"}</span></td>
+  
+                <td data-label="Actions"><div className="inventory-row-actions">{item.productEanMrpBatch ? <button type="button" disabled={!parent} onClick={() => onEditProduct(parent)} title={`Edit ${productName} in Product Master`} aria-label={`Edit ${productName} in Product Master`}><Pencil size={16} /></button> : <><button type="button" onClick={() => onEditBatch(item)} title={`Edit ${item.name}`} aria-label={`Edit ${item.name}`}><Pencil size={16} /></button><button className={isProductEnabled(item) ? "product-disable-action" : "product-enable-action"} type="button" disabled={disableStatusChange} onClick={() => onToggleStatus(item)} title={(isProductEnabled(item) ? "Disable " : "Enable ") + item.name} aria-label={(isProductEnabled(item) ? "Disable " : "Enable ") + item.name}>{isProductEnabled(item) ? "Disable" : "Enable"}</button></>}</div></td>
+  
+              </tr>;
+  
+            })}
+  
+          </tbody>
+  
+        </table>
+  
+      </div>
+    </div>
+    <footer className="inventory-editor-actions product-details-actions"><button type="button" onClick={onClose}>Close</button></footer>
+  </dialog>;
+}
+
+function ProductDetailTable({ title, description, headers, emptyMessage, children }) {
+  return (
+    <section className="product-detail-section">
+      <div className="product-detail-section-title"><h4>{title}</h4><p>{description}</p></div>
+      {children.length ? (
+        <div className="product-record-scroll" role="region" aria-label={title} tabIndex={0}>
+          <table className="product-record-table" aria-label={title}>
+            <thead><tr>{headers.map((header) => <th key={header} scope="col">{header}</th>)}</tr></thead>
+            <tbody>{children}</tbody>
+          </table>
+        </div>
+      ) : <p className="product-detail-empty">{emptyMessage}</p>}
+    </section>
+  );
+}
+
+function ProductStockAdjustments({ storeId, productId }) {
+  const [cursors, setCursors] = useState([null]);
+  const [page, setPage] = useState(null);
+  const [error, setError] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const before = cursors[cursors.length - 1];
+
+  useEffect(() => {
+    let active = true;
+    setPage(null);
+    setError(false);
+    loadProductAdjustments(storeId, productId, before).then((result) => {
+      if (active) setPage(result);
+    }).catch(() => {
+      if (active) setError(true);
+    });
+    return () => { active = false; };
+  }, [storeId, productId, before, revision]);
+
+  const signed = (value) => Number(value).toLocaleString("en-IN", { maximumFractionDigits: 6, signDisplay: "exceptZero" });
+  return <div className="product-stock-adjustments">
+    <ProductDetailTable title="Stock adjustments" description="Posted stock count corrections, newest first."
+      headers={["Posted", "Location", "Lot", "Quantity change", "Reason", "Changed by"]}
+      emptyMessage={error ? "Could not load stock adjustments." : page ? "No stock adjustments have been posted for this product." : "Loading stock adjustments…"}>
+      {(page?.rows || []).map((row) => <tr key={row.id}>
+        <td>{formatDateTime(row.posted)}</td><td>{row.location}</td><td>{row.lot}</td>
+        <td><strong className={Number(row.change) < 0 ? "product-detail-negative" : Number(row.change) > 0 ? "product-detail-positive" : undefined}>{signed(row.change)} {unitLabel(row.unit)}</strong>
+          {row.packed && <small>Unopened packs {signed(row.sealed)} · Loose {signed(row.loose)} {unitLabel(row.unit)}</small>}</td>
+        <td>{row.reason}</td><td>{row.actor_name || "—"}{row.actor_id != null && <small>User ID {row.actor_id}</small>}</td>
+      </tr>)}
+    </ProductDetailTable>
+    {(error || cursors.length > 1 || page?.next) && <div className="inventory-page-controls">
+      {error && <button type="button" onClick={() => setRevision((value) => value + 1)}>Retry</button>}
+      {cursors.length > 1 && <button type="button" onClick={() => setCursors((values) => values.slice(0, -1))}>Newer adjustments</button>}
+      {page?.next && <button type="button" onClick={() => setCursors((values) => [...values, page.next])}>Older adjustments</button>}
+    </div>}
+  </div>;
+}
+
+function Inventory({ notify, canManageAll, canEditStock, storeId, store = null, cloudStateReady = false, activeView = "stock", createProductRequest = 0, filterRequest = null, salesLedger = [], onViewChange }) {
+  const { data: productionWorkspace, error: stockWorkspaceError, reload: reloadStockWorkspace } = useKitchen(storeId, cloudStateReady);
   const productionLedgerConfigured = Boolean(productionWorkspace?.configured);
   const storageKey = `vestora-inventory-${storeId}`;
   const categoryStorageKey = `vestora-inventory-categories-${storeId}`;
@@ -8258,7 +8528,6 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const vendorPaymentsStorageKey = `vestora-finance-vendor-payments-${storeId}`;
   const grnRecordsStorageKey = `vestora-grn-register-${storeId}`;
   const grnTemplateStorageKey = `vestora-grn-template-${storeId}`;
-  const defaultCategories = ["Dry goods", "Dairy", "Vegetables", "Beverages", "Operations", "Packaging", "Other"];
   const blankDraft = {
     name: "",
     purchasable: true,
@@ -8270,10 +8539,10 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     barcode: "",
     eanMrpOptions: [],
     hsnCode: "",
-    gstRate: "5",
-    department: "Food & Beverage",
-    category: "Dry goods",
-    subcategory: defaultInventorySubcategory("Dry goods"),
+    gstRate: "",
+    department: "",
+    category: "",
+    subcategory: "",
     classificationProfileId: "",
     brand: "",
     manufacturer: "",
@@ -8311,7 +8580,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const savedTransactions = loadStoredArray(transactionStorageKey);
   const [items, setItems, setItemsLocally] = useBusinessState(storageKey, () => savedItems);
   const purchaseItems = items.map((item) => withProductionMeasure(item, productionWorkspace));
-  const [categories, setCategories, setCategoriesLocally] = useBusinessState(categoryStorageKey, () => Array.from(new Set([...defaultCategories, ...savedCategories, ...(savedItems.length ? savedItems : defaultInventoryItems).map((item) => item.category).filter(Boolean)])));
+  const [categories, setCategories, setCategoriesLocally] = useBusinessState(categoryStorageKey, () => Array.from(new Set([...savedCategories, ...savedItems.map((item) => item.category).filter(Boolean)])));
   const [categoryProfiles, setCategoryProfiles] = useBusinessState(categoryProfilesStorageKey, () => savedCategoryProfiles);
   const [taxProfiles, setTaxProfiles] = useBusinessState(taxProfilesStorageKey, () => {
     const legacyProfiles = [...savedCategoryProfiles, ...savedItems]
@@ -8321,8 +8590,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     return combined.filter((entry, index) => combined.findIndex((other) => String(other.hsnCode) === String(entry.hsnCode) && Number(other.gstRate) === Number(entry.gstRate)) === index);
   });
   const [brandManufacturerProfiles, setBrandManufacturerProfiles] = useBusinessState(brandManufacturerProfilesStorageKey, () => {
-    const legacyProfiles = [...savedCategoryProfiles, ...savedItems]
-      .filter((entry) => String(entry.brand || "").trim() && String(entry.manufacturer || "").trim())
+    const legacyProfiles = savedCategoryProfiles
+      .filter((entry) => String(entry.brand || "").trim() && String(entry.manufacturer || "").trim()
+        && !savedBrandManufacturerProfiles.some((profile) => String(profile.brand || "").trim().toLowerCase() === String(entry.brand || "").trim().toLowerCase()))
       .map((entry) => ({
         id: `ID-LEGACY-${encodeURIComponent(String(entry.brand).trim().toLowerCase())}-${encodeURIComponent(String(entry.manufacturer).trim().toLowerCase())}`,
         brand: String(entry.brand).trim(),
@@ -8332,8 +8602,26 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     return combined.filter((entry, index) => combined.findIndex((other) => String(other.brand || "").trim().toLowerCase() === String(entry.brand || "").trim().toLowerCase()
       && String(other.manufacturer || "").trim().toLowerCase() === String(entry.manufacturer || "").trim().toLowerCase()) === index);
   });
-  const [departments, setDepartments, setDepartmentsLocally] = useBusinessState(departmentStorageKey, () => Array.from(new Set([...inventoryDepartmentOptions, ...savedDepartments, ...(savedItems.length ? savedItems : defaultInventoryItems).map((item) => item.department).filter(Boolean)])));
+  const [departments, setDepartments, setDepartmentsLocally] = useBusinessState(departmentStorageKey, () => Array.from(new Set([...savedDepartments, ...savedItems.map((item) => item.department).filter(Boolean)])));
   const [subcategories, setSubcategories, setSubcategoriesLocally] = useBusinessState(subcategoryStorageKey, () => savedSubcategories);
+  useEffect(() => {
+    if (!cloudStateReady) return;
+    const usedNames = (field) => new Set([...items, ...categoryProfiles]
+      .map((entry) => String(entry[field] || "").trim().toLowerCase()).filter(Boolean));
+    const reconcile = (current, sampleNames, used, field) => {
+      const sample = new Set(sampleNames.map((name) => name.toLowerCase()));
+      const next = [...current.filter((name) => !sample.has(String(name).trim().toLowerCase()) || used.has(String(name).trim().toLowerCase()))];
+      for (const entry of [...items, ...categoryProfiles]) {
+        const name = String(entry[field] || "").trim();
+        if (name && !next.some((value) => String(value).trim().toLowerCase() === name.toLowerCase())) next.push(name);
+      }
+      return JSON.stringify(next) === JSON.stringify(current) ? current : next;
+    };
+    const nextCategories = reconcile(categories, sampleInventoryCategories, usedNames("category"), "category");
+    const nextDepartments = reconcile(departments, sampleInventoryDepartments, usedNames("department"), "department");
+    if (nextCategories !== categories) setCategories(nextCategories);
+    if (nextDepartments !== departments) setDepartments(nextDepartments);
+  }, [cloudStateReady, items, categoryProfiles, categories, departments, setCategories, setDepartments]);
   const [brands, setBrands, setBrandsLocally] = useBusinessState(brandStorageKey, () => Array.from(new Set([...savedBrands, ...savedCategoryProfiles.map((profile) => profile.brand).filter(Boolean), ...savedItems.map((item) => item.brand).filter(Boolean)])));
   const [manufacturers, setManufacturers, setManufacturersLocally] = useBusinessState(manufacturerStorageKey, () => Array.from(new Set([...savedManufacturers, ...savedCategoryProfiles.map((profile) => profile.manufacturer).filter(Boolean), ...savedItems.map((item) => item.manufacturer).filter(Boolean)])));
   const [vendors, setVendors] = useBusinessState(vendorStorageKey, () => {
@@ -8363,16 +8651,24 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     setFilter(["Low stock", "Negative stock", "Stock alerts"].includes(filterRequest.value) ? filterRequest.value : "All");
     setQuery("");
   }, [filterRequest?.id]);
+  const [batchDetailsId, setBatchDetailsId] = useState(null);
   const [batchStockFilter, setBatchStockFilter] = useState("All batches");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [productDetailsItem, setProductDetailsItem] = useState(null);
+  const [productDetailsTab, setProductDetailsTab] = useState("overview");
+  const stockUpdateFormId = useId();
+  const [stockUpdateReady, setStockUpdateReady] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [importReview, setImportReview] = useState(null);
   const [importBusy, setImportBusy] = useState(false);
   const productImportInput = useRef(null);
   const savingProductRef = useRef(false);
   const [pluPickerOpen, setPluPickerOpen] = useState(false);
+  const [editingPluId, setEditingPluId] = useState("");
+  const [pluEditValue, setPluEditValue] = useState("");
+  const [pluEditError, setPluEditError] = useState("");
+  const [hiddenPluColumns, setHiddenPluColumns] = useState([]);
   const [pluPickerQuery, setPluPickerQuery] = useState("");
   const [selectedPluProductId, setSelectedPluProductId] = useState("");
   const [draft, setDraft] = useState(blankDraft);
@@ -8385,6 +8681,11 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const [purchaseDraft, setPurchaseDraft] = useState({ purchaseOrderId: "", purchaseOrderNumber: "", supplier: "", invoice: "", billDiscountBasis: "after_gst", billDiscountSplit: false, date: localDateKey(), notes: "", lines: [] });
   const [purchaseOrders, setPurchaseOrders] = useBusinessState(purchaseOrdersStorageKey, []);
   const [purchaseDraftRecords, setPurchaseDraftRecords] = useBusinessState(purchaseDraftsStorageKey, []);
+  const [purchaseRecallOpen, setPurchaseRecallOpen] = useState(false);
+  const [purchaseRecallType, setPurchaseRecallType] = useState("entry");
+  const [purchaseRecallSource, setPurchaseRecallSource] = useState("");
+  const [purchaseExcelReview, setPurchaseExcelReview] = useState(null);
+  const purchaseExcelInput = useRef(null);
   const [activeBusinessSettings] = useBusinessState(`vestora-active-settings-${storeId}`, {});
   const maximumPurchaseDraftDays = normalizePurchaseDraftDays(activeBusinessSettings?.["Purchase controls"]?.maximumDraftDays);
   const stockConversionEnabled = activeBusinessSettings?.["Purchase controls"]?.stockConversionEnabled !== false;
@@ -8393,7 +8694,6 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const [viewingPurchaseRow, setViewingPurchaseRow] = useState(null);
   const submittedPurchaseDraftIds = useRef(new Set());
   const pendingPurchaseOrderEntry = useRef(null);
-  const productPriceInputRef = useRef(null);
   const savedPurchaseDraft = purchaseDraftRecords.find((record) => record.id === editingPurchaseDraftId);
   const purchaseDraftIsSaved = purchaseDraftMatches(savedPurchaseDraft, purchaseDraft);
   const [settlementPurchase, setSettlementPurchase] = useState(null);
@@ -8402,12 +8702,22 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const [purchaseReturnDraft, setPurchaseReturnDraft] = useState({ supplier: "", reference: "", date: localDateKey(), reason: "", lines: [] });
   const returnRecoveryKey = `uvpro-purchase-return:${storeId}`;
   const retainedPurchaseReturn = useRef(loadStoredObject(returnRecoveryKey));
+  const purchaseReturnPosting = useRef(false);
+  const [purchaseReturnBusy, setPurchaseReturnBusy] = useState(false);
   const [quickVendorFormOpen, setQuickVendorFormOpen] = useState(false);
   const [vendorCreationFormOpen, setVendorCreationFormOpen] = useState(false);
   const [editingVendorId, setEditingVendorId] = useState("");
   const [vendorDraft, setVendorDraft] = useState({ name: "", gstin: "", phone: "", email: "", address: "" });
   const inventorySyncJob = useRef(null);
+  const purchaseProductContext = useRef(null);
   const purchaseLineItemRefs = useRef(new Map());
+  const pendingPurchaseItemFocus = useRef(null);
+  useEffect(() => {
+    const input = purchaseLineItemRefs.current.get(pendingPurchaseItemFocus.current);
+    if (!input) return;
+    pendingPurchaseItemFocus.current = null;
+    input.focus();
+  }, [purchaseDraft.lines]);
   const createProductRequestSeen = useRef(createProductRequest);
   const inventoryWritesReady = !cloudConfigured || cloudStateReady;
   const requireInventoryWritesReady = () => {
@@ -8415,35 +8725,10 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     notify("Cloud inventory is still loading. Wait for synchronization before saving.");
     return false;
   };
-  useEffect(() => {
-    const legacyPairs = items.filter((item) => String(item.brand || "").trim() && String(item.manufacturer || "").trim());
-    if (!legacyPairs.length) return;
-    setBrandManufacturerProfiles((current) => {
-      let next = current;
-      legacyPairs.forEach((item) => {
-        const brand = String(item.brand).trim();
-        const manufacturer = String(item.manufacturer).trim();
-        if (next.some((profile) => String(profile.brand || "").trim().toLowerCase() === brand.toLowerCase() && String(profile.manufacturer || "").trim().toLowerCase() === manufacturer.toLowerCase())) return;
-        if (next === current) next = [...current];
-        next.push({
-          id: `ID-LEGACY-${encodeURIComponent(brand.toLowerCase())}-${encodeURIComponent(manufacturer.toLowerCase())}`,
-          brand,
-          manufacturer,
-        });
-      });
-      return next;
-    });
-  }, [items]);
   const departmentOptions = Array.from(new Set([...departments, ...items.map((item) => item.department).filter(Boolean)]));
   const brandOptions = Array.from(new Set([...brands, ...items.map((item) => item.brand).filter(Boolean)]));
   const manufacturerOptions = Array.from(new Set([...manufacturers, ...items.map((item) => item.manufacturer).filter(Boolean)]));
-  const brandManufacturerProfileOptions = [...brandManufacturerProfiles];
-  items.forEach((item) => {
-    const brand = String(item.brand || "").trim();
-    const manufacturer = String(item.manufacturer || "").trim();
-    if (!brand || !manufacturer || brandManufacturerProfileOptions.some((profile) => String(profile.brand || "").toLowerCase() === brand.toLowerCase() && String(profile.manufacturer || "").toLowerCase() === manufacturer.toLowerCase())) return;
-    brandManufacturerProfileOptions.push({ id: `ID-LEGACY-${encodeURIComponent(brand.toLowerCase())}-${encodeURIComponent(manufacturer.toLowerCase())}`, brand, manufacturer });
-  });
+  const brandManufacturerProfileOptions = brandManufacturerProfiles;
   const selectedBrandManufacturerProfile = brandManufacturerProfileOptions.find((profile) => profile.id === draft.brandManufacturerProfileId)
     || brandManufacturerProfileOptions.find((profile) => String(profile.brand || "").toLowerCase() === String(draft.brand || "").trim().toLowerCase() && String(profile.manufacturer || "").toLowerCase() === String(draft.manufacturer || "").trim().toLowerCase());
   const variantParentProducts = items.filter((item) => !item.parentProductId);
@@ -8498,6 +8783,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       ...(product.eanMrpOptions || []),
     ].filter((option) => String(option.barcode || "").trim() || String(option.mrp ?? "").trim());
   };
+  const getAddedProductBatchCount = (product) =>
+    productVariants.filter((batch) => String(batch.parentProductId) === String(product.id)).length
+    + (product.eanMrpOptions || []).filter((option) => String(option.barcode || "").trim() || String(option.mrp ?? "").trim()).length;
   const eanKey = (value) => String(value || "").replace(/\s/g, "").trim().toUpperCase();
   const findEanOwner = (value) => {
     const normalizedEan = eanKey(value);
@@ -8547,54 +8835,59 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     hsnProfileOptions.push({ value: String(draft.hsnCode), label: String(draft.hsnCode) });
   }
   const selectedHsnProfiles = taxProfiles.filter((profile) => String(profile.hsnCode) === String(draft.hsnCode));
-  const draftSubcategoryOptions = Array.from(new Set([...inventorySubcategorySuggestions(draft.category, items), ...(subcategories?.[draft.category] || [])]));
-  const legacyDraftSubcategoryOptions = draftSubcategoryOptions;
+  const draftSubcategoryOptions = Array.from(new Set([
+    ...items.map((item) => item.subcategory),
+    ...Object.values(subcategories || {}).flat(),
+  ].map((value) => String(value || "").trim()).filter(Boolean)));
+  const profileSubcategoryNames = new Set(categoryProfiles.map((profile) => String(profile.subcategory || "").trim().toLowerCase()));
   const draftSubcategorySelection = categoryProfiles.some((profile) => profile.id === draft.classificationProfileId)
     ? `profile:${draft.classificationProfileId}`
     : draft.subcategory ? `legacy:${draft.subcategory}` : "";
   const subcategoryComboOptions = [
     ...categoryProfiles.map((profile) => ({ value: `profile:${profile.id}`, label: profile.subcategory })),
-    ...legacyDraftSubcategoryOptions.map((subcategory) => ({ value: `legacy:${subcategory}`, label: subcategory })),
+    ...draftSubcategoryOptions.filter((subcategory) => !profileSubcategoryNames.has(String(subcategory).trim().toLowerCase()))
+      .map((subcategory) => ({ value: `legacy:${subcategory}`, label: subcategory })),
   ];
   if (draft.subcategory && !subcategoryComboOptions.some((option) => option.value === draftSubcategorySelection)) {
     subcategoryComboOptions.push({ value: draftSubcategorySelection, label: draft.subcategory });
   }
-  const linkedManufacturerOptions = Array.from(new Set([
-    ...brandManufacturerProfileOptions.filter((profile) => String(profile.brand).trim().toLowerCase() === String(draft.brand).trim().toLowerCase()).map((profile) => profile.manufacturer),
-    ...manufacturerOptions,
-  ].filter(Boolean)));
-  const linkedBrandOptions = Array.from(new Set([
-    ...brandManufacturerProfileOptions.filter((profile) => String(profile.manufacturer).trim().toLowerCase() === String(draft.manufacturer).trim().toLowerCase()).map((profile) => profile.brand),
-    ...brandOptions,
-  ].filter(Boolean)));
+  const manufacturersForBrand = Array.from(new Map(brandManufacturerProfileOptions
+    .filter((profile) => String(profile.brand || "").trim().toLowerCase() === String(draft.brand || "").trim().toLowerCase())
+    .map((profile) => String(profile.manufacturer || "").trim())
+    .filter(Boolean)
+    .map((name) => [name.toLowerCase(), name])).values());
+  const manufacturerChoiceOptions = Array.from(new Map(
+    [...manufacturersForBrand, ...manufacturerOptions, draft.manufacturer]
+      .map((name) => String(name || "").trim())
+      .filter(Boolean)
+      .map((name) => [name.toLowerCase(), name]),
+  ).values());
   const updateProductBrand = (brand) => {
-    setDraft((current) => ({
-      ...current,
-      brand,
-      ...(() => {
-        const matches = brandManufacturerProfileOptions.filter((profile) => String(profile.brand).trim().toLowerCase() === String(brand).trim().toLowerCase());
-        const currentPair = matches.find((profile) => String(profile.manufacturer).trim().toLowerCase() === String(current.manufacturer).trim().toLowerCase());
-        const automaticPair = matches.length === 1 ? matches[0] : currentPair;
-        return {
-          brandManufacturerProfileId: automaticPair?.id || "",
-          manufacturer: automaticPair?.manufacturer || current.manufacturer,
-        };
-      })(),
-    }));
+    const linked = Array.from(new Map(brandManufacturerProfileOptions
+      .filter((profile) => String(profile.brand || "").trim().toLowerCase() === String(brand || "").trim().toLowerCase())
+      .map((profile) => String(profile.manufacturer || "").trim())
+      .filter(Boolean)
+      .map((name) => [name.toLowerCase(), name])).values());
+    setDraft((current) => {
+      const sameBrand = String(current.brand || "").trim().toLowerCase() === String(brand || "").trim().toLowerCase();
+      const manufacturer = sameBrand ? current.manufacturer
+        : linked.length === 1 ? linked[0]
+        : linked.length > 1 ? linked.find((name) => name.toLowerCase() === String(current.manufacturer || "").trim().toLowerCase()) || ""
+        : current.manufacturer;
+      const profile = brandManufacturerProfileOptions.find((entry) =>
+        String(entry.brand || "").trim().toLowerCase() === String(brand || "").trim().toLowerCase()
+        && String(entry.manufacturer || "").trim().toLowerCase() === String(manufacturer || "").trim().toLowerCase());
+      return { ...current, brand, manufacturer, brandManufacturerProfileId: profile?.id || "" };
+    });
   };
   const updateProductManufacturer = (manufacturer) => {
     setDraft((current) => ({
       ...current,
       manufacturer,
-      ...(() => {
-        const matches = brandManufacturerProfileOptions.filter((profile) => String(profile.manufacturer).trim().toLowerCase() === String(manufacturer).trim().toLowerCase());
-        const currentPair = matches.find((profile) => String(profile.brand).trim().toLowerCase() === String(current.brand).trim().toLowerCase());
-        const automaticPair = matches.length === 1 ? matches[0] : currentPair;
-        return {
-          brandManufacturerProfileId: automaticPair?.id || "",
-          brand: automaticPair?.brand || current.brand,
-        };
-      })(),
+      brandManufacturerProfileId: brandManufacturerProfileOptions.find((profile) =>
+        String(profile.brand).trim().toLowerCase() === String(current.brand).trim().toLowerCase()
+        && String(profile.manufacturer).trim().toLowerCase() === String(manufacturer).trim().toLowerCase(),
+      )?.id || "",
     }));
   };
   const standardStockUnit = (unit) => ["pc", "pcs", "piece", "pieces"].includes(String(unit || "").trim().toLowerCase())
@@ -8807,13 +9100,68 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       .some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery));
     return matchesSearch && matchesStockFilter(item);
   });
+  const [masterFilters, setMasterFilters] = useState({});
+  const [masterSort, setMasterSort] = useState("default");
+  const masterColumnsStorageKey = `uvpro-product-master-hidden-columns:${storeId}`;
+  const [hiddenMasterColumns, setHiddenMasterColumns] = useState(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(masterColumnsStorageKey) || "[]");
+      return Array.isArray(saved) ? saved.filter((key) => PRODUCT_MASTER_COLUMNS.some(([column]) => column === key)) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try { window.localStorage.setItem(masterColumnsStorageKey, JSON.stringify(hiddenMasterColumns)); } catch { /* Storage may be unavailable. */ }
+  }, [masterColumnsStorageKey, hiddenMasterColumns]);
+  const masterColumnVisible = (key) => !hiddenMasterColumns.includes(key);
+  const availableMasterColumns = PRODUCT_MASTER_COLUMNS.filter(([key]) => canManageAll || key !== "actions");
+  const visibleMasterColumnCount = availableMasterColumns.filter(([key]) => masterColumnVisible(key)).length;
+  const masterFilterValue = (item, field) => {
+    if (field === "unit") return unitLabel(String(item.unit ?? "").trim());
+    if (field === "stockStatus") return inventoryProductStock(item, items, inventoryStockIndex) < 0 ? "Negative stock" : getStatus(item);
+    if (field === "enabled") return isProductEnabled(item) ? "Enabled" : "Disabled";
+    if (field === "purchasable") return isProductPurchasable(item) ? "Yes" : "No";
+    if (field === "sellable") return isProductSellable(item) ? "Yes" : "No";
+    if (field === "hasBatches") return getAddedProductBatchCount(item) > 0 ? "Yes" : "No";
+    return String(item[field] ?? "").trim();
+  };
   const visibleMasterProducts = variantParentProducts.filter((item) => {
+    if (!Object.entries(masterFilters).every(([field, value]) => !value || (field === "stockStatus" && value === "Low stock" ? getStatus(item) === "Low stock" : masterFilterValue(item, field) === value))) return false;
     const productFields = getMasterProductFields(item);
-    return matchesStockFilter(item) && (!normalizedQuery || [item.name, item.sku, item.plu, productFields.barcode, item.internalBarcode, productFields.price, productFields.mrp, productFields.cost, productFields.sellingPrice, productFields.reorder, item.hsnCode, item.gstRate, item.department, item.category, item.subcategory, item.brand, item.manufacturer, item.preferredVendor, item.unit]
+    return (!normalizedQuery || [item.name, item.sku, item.plu, productFields.barcode, item.internalBarcode, productFields.price, productFields.mrp, productFields.cost, productFields.sellingPrice, productFields.reorder, item.hsnCode, item.gstRate, item.department, item.category, item.subcategory, item.brand, item.manufacturer, item.preferredVendor, item.unit]
       .some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery)));
+  });
+  const rankMasterSearch = activeView === "create" && Boolean(normalizedQuery);
+  const sortedMasterProducts = masterSort === "default" && !rankMasterSearch ? visibleMasterProducts : [...visibleMasterProducts].sort((left, right) => {
+    if (masterSort === "default") {
+      return productSearchRank(left, normalizedQuery) - productSearchRank(right, normalizedQuery);
+    }
+    const [field, direction] = masterSort.split(":");
+    const sortValue = (item) => {
+      if (field === "quantity") {
+        const packs = inventoryPackTotals(item, items);
+        return packs ? packs.unopened : inventoryProductStock(item, items, inventoryStockIndex);
+      }
+      if (field === "sellingPrice") return getMasterProductFields(item).sellingPrice;
+      return item[field] ?? "";
+    };
+    const a = sortValue(left);
+    const b = sortValue(right);
+    let order;
+    if (field === "quantity" || field === "sellingPrice") {
+      const aNumber = a === "" || a == null ? NaN : Number(a);
+      const bNumber = b === "" || b == null ? NaN : Number(b);
+      if (!Number.isFinite(aNumber) || !Number.isFinite(bNumber)) order = Number.isFinite(bNumber) - Number.isFinite(aNumber);
+      else order = (aNumber - bNumber) * (direction === "desc" ? -1 : 1);
+    } else {
+      order = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }) * (direction === "desc" ? -1 : 1);
+    }
+    return order || String(left.name || "").localeCompare(String(right.name || ""), undefined, { numeric: true, sensitivity: "base" });
   });
   const inventoryPageSize = 100;
   const visibleMasterPage = visibleMasterProducts.slice((inventoryPage - 1) * inventoryPageSize, inventoryPage * inventoryPageSize);
+  const sortedMasterPage = sortedMasterProducts.slice((inventoryPage - 1) * inventoryPageSize, inventoryPage * inventoryPageSize);
   const visibleItemsPage = visibleItems.slice((inventoryPage - 1) * inventoryPageSize, inventoryPage * inventoryPageSize);
   const inventoryPager = (count) => count > inventoryPageSize && <nav className="inventory-page-controls" aria-label="Inventory pages">
     <span>Showing {Math.min((inventoryPage - 1) * inventoryPageSize + 1, count)}–{Math.min(inventoryPage * inventoryPageSize, count)} of {count}</span>
@@ -8822,7 +9170,26 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     <button type="button" onClick={() => setInventoryPage((page) => Math.min(Math.ceil(count / inventoryPageSize), page + 1))} disabled={inventoryPage >= Math.ceil(count / inventoryPageSize)}>Next</button>
   </nav>;
   const allPluProducts = listPluProducts(sellableParentProducts);
-  const visiblePluProducts = listPluProducts(sellableParentProducts, query);
+  const pluColumns = [["product", "Product"], ["plu", "PLU"], ["sku", "SKU"], ["ean", "EAN code"],
+    ["weightMachine", "Weight machine"], ["sellingPrice", "Selling price"], ["department", "Department"],
+    ["category", "Category"], ["brand", "Brand"], ...(canManageAll ? [["actions", "Actions"]] : [])];
+  const pluColumnVisible = (key) => !hiddenPluColumns.includes(key);
+  const matchingPluProducts = listPluProducts(sellableParentProducts, query);
+  const filteredPluIds = new Set(sortedMasterProducts.map((item) => item.id));
+  const matchingPluIds = new Set(matchingPluProducts.map((item) => item.id));
+  const visiblePluProducts = masterSort === "default"
+    ? matchingPluProducts.filter((item) => filteredPluIds.has(item.id))
+    : sortedMasterProducts.filter((item) => matchingPluIds.has(item.id));
+  const editingPluProduct = sellableParentProducts.find((item) => String(item.id) === editingPluId);
+  const savePluNumber = (event) => {
+    event.preventDefault();
+    if (!canManageAll || !editingPluProduct || !requireInventoryWritesReady()) return;
+    const error = productPluError(items, editingPluId, pluEditValue);
+    if (error) { setPluEditError(error); return; }
+    setItems((current) => updateProductPlu(current, editingPluId, pluEditValue));
+    setEditingPluId("");
+    notify("PLU number updated");
+  };
   const pluPickerProducts = searchProductMaster(sellableParentProducts, pluPickerQuery);
   const selectedPluProduct = sellableParentProducts.find((item) => String(item.id) === String(selectedPluProductId));
   const closePluPicker = () => {
@@ -8848,30 +9215,67 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const productDetailsFields = productDetailsItem ? getMasterProductFields(productDetailsItem) : null;
   const productDetailsMargin = productDetailsItem ? calculateVariantMargin(productDetailsFields.cost, productDetailsFields.sellingPrice) : null;
   const productDetailsMarkup = productDetailsFields?.markupPercent === "" ? calculateMarkupPercentage(productDetailsFields.cost, productDetailsFields.sellingPrice) : Number(productDetailsFields?.markupPercent);
+  const productDetailsPacks = productDetailsItem ? inventoryPackTotals(productDetailsItem, items) : null;
+  const productDetailsStock = productDetailsItem ? inventoryProductStock(productDetailsItem, items, inventoryStockIndex) : 0;
+  const productDetailsEans = productDetailsItem ? getProductEanMrpCombinations(productDetailsItem) : [];
+  const productDetailsBatches = productDetailsItem ? productVariants.filter((item) => item.parentProductId === productDetailsItem.id) : [];
+  const productDetailsIds = new Set([productDetailsItem?.id, ...productDetailsBatches.map((batch) => batch.id)].filter(Boolean).map(String));
+  const productDetailsSkus = new Set([productDetailsItem?.sku, ...productDetailsBatches.map((batch) => batch.sku)].filter(Boolean).map((value) => String(value).trim().toLowerCase()));
+  const matchesProductDetails = (entry) => {
+    if (!productDetailsItem || !entry) return false;
+    if ([entry.itemId, entry.productId, entry.id].some((value) => value != null && productDetailsIds.has(String(value)))) return true;
+    if (entry.sku && productDetailsSkus.has(String(entry.sku).trim().toLowerCase())) return true;
+    return !entry.itemId && !entry.productId && !entry.sku && String(entry.name || entry.item || entry.itemName || "").trim().toLowerCase() === String(productDetailsItem.name || "").trim().toLowerCase();
+  };
+  const productDetailsPurchases = productDetailsItem ? transactions.filter((entry) => entry.type === "Purchase" && matchesProductDetails(entry)).sort((a, b) => String(b.date || b.createdAt || "").localeCompare(String(a.date || a.createdAt || ""))) : [];
+  const productDetailsReturns = productDetailsItem ? transactions.filter((entry) => entry.type === "Purchase Return" && matchesProductDetails(entry)).sort((a, b) => String(b.date || b.createdAt || "").localeCompare(String(a.date || a.createdAt || ""))) : [];
+  const productDetailsWastage = productDetailsItem ? transactions.filter((entry) => entry.type === "Wastage" && entry.itemSource !== "menu" && matchesProductDetails(entry)).sort((a, b) => String(b.date || b.createdAt || "").localeCompare(String(a.date || a.createdAt || ""))) : [];
+  const productDetailsOrders = productDetailsItem ? purchaseOrders.flatMap((order) => (order.lines || []).filter(matchesProductDetails).map((line) => ({ ...line, order }))).sort((a, b) => String(b.order.orderDate || b.order.createdAt || "").localeCompare(String(a.order.orderDate || a.order.createdAt || ""))) : [];
+  const productDetailsSales = productDetailsItem ? salesLedger.flatMap((bill) => (bill.items || []).filter(matchesProductDetails).map((line) => ({ ...line, bill }))).sort((a, b) => String(b.bill.completedAt || b.bill.createdAt || "").localeCompare(String(a.bill.completedAt || a.bill.createdAt || ""))) : [];
+  const productDetailsActivity = [
+    ...productDetailsPurchases.map((entry) => ({ id: entry.id, date: entry.date || entry.createdAt, type: "Purchase", reference: entry.invoice || entry.purchaseId, quantity: entry.stockQuantity ?? entry.quantity, unit: entry.stockUnit || entry.unit })),
+    ...productDetailsReturns.map((entry) => ({ id: entry.id, date: entry.date || entry.createdAt, type: "Purchase return", reference: entry.reference || entry.returnId, quantity: -(Number(entry.quantity || 0)), unit: entry.unit })),
+    ...productDetailsWastage.map((entry) => ({ id: entry.id, date: entry.date || entry.createdAt, type: "Wastage", reference: entry.reason || entry.batchNo, quantity: -(parseFloat(entry.qty) || 0), unit: entry.unit })),
+    ...productDetailsSales.map((entry) => ({ id: `${entry.bill.id}-${entry.id || entry.lineId || entry.sku || entry.name}`, date: entry.bill.completedAt || entry.bill.createdAt, type: "Sale", reference: entry.bill.orderNumber || entry.bill.id, quantity: -(Number(entry.qty ?? entry.quantity ?? 0)), unit: entry.unit || productDetailsItem?.unit })),
+  ].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const productDetailMoney = (value) => value === "" || value === null || value === undefined ? "—" : formatPreciseMoney(value);
+  const productDetailFields = (rows) => (
+    <dl className="product-field-list">
+      {rows.map(([label, value]) => (
+        <div key={label}><dt>{label}</dt><dd>{value === "" || value == null || value === "—" ? "Not recorded" : value}</dd></div>
+      ))}
+    </dl>
+  );
   const visibleProductVariants = productVariants.filter((item) => {
     const parent = variantParentProducts.find((entry) => entry.id === item.parentProductId);
     const parentName = parent?.name || item.parentProductName || "";
     const productFields = parent ? getMasterProductFields(parent) : {};
     const parentEans = getProductEanMrpCombinations(parent).map((option) => option.barcode);
-    const matchesSearch = !normalizedQuery || [parentName, item.name, item.variantLabel, item.sku, parent?.plu, item.plu, productFields.barcode, ...parentEans, item.hsnCode, item.gstRate, item.category, item.department, item.brand, item.manufacturer, item.preferredVendor]
+    const matchesSearch = !normalizedQuery || [parentName, parent?.sku, item.name, item.variantLabel, item.sku, item.barcode, item.internalBarcode, parent?.plu, item.plu, productFields.barcode, ...parentEans, item.hsnCode, item.gstRate, item.category, item.department, item.brand, item.manufacturer, item.preferredVendor]
       .some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery));
     const inStock = Number(item.stock || 0) > 0;
     return matchesSearch && (batchStockFilter === "All batches" || (batchStockFilter === "In stock" ? inStock : !inStock));
   });
-  const productEanMrpBatches = variantParentProducts.flatMap((product) => getProductEanMrpCombinations(product).map((combination, index) => ({
-    id: `product-ean-mrp-${product.id}-${index}`,
-    parentProductId: product.id,
-    parentProductName: product.name,
-    productEanMrpBatch: true,
-    variantLabel: `Batch ${index + 1}`,
-    sku: product.sku,
-    barcode: combination.barcode,
-    batchMrp: combination.mrp,
-    unit: product.unit,
-    gstRate: product.gstRate,
-    category: product.category,
-    subcategory: product.subcategory,
-  })));
+  const productEanMrpBatches = variantParentProducts.flatMap((product) => {
+    const configuredBatches = [
+      ...(String(product.barcode || "").trim() ? [{ barcode: product.barcode, mrp: product.mrp }] : []),
+      ...(product.eanMrpOptions || []).filter((combination) => String(combination.barcode || "").trim() || String(combination.mrp ?? "").trim()),
+    ];
+    return configuredBatches.map((combination, index) => ({
+      id: `product-ean-mrp-${product.id}-${index}`,
+      parentProductId: product.id,
+      parentProductName: product.name,
+      productEanMrpBatch: true,
+      variantLabel: `Batch ${index + 1}`,
+      sku: product.sku,
+      barcode: combination.barcode,
+      batchMrp: combination.mrp,
+      unit: product.unit,
+      gstRate: product.gstRate,
+      category: product.category,
+      subcategory: product.subcategory,
+    }));
+  });
   const allProductBatches = [...productVariants, ...productEanMrpBatches];
   const visibleProductBatches = [
     ...visibleProductVariants,
@@ -8882,13 +9286,36 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       return matchesSearch && batchStockFilter === "All batches";
     }),
   ];
+  const selectedBatches = batchDetailsId === null ? [] : allProductBatches.filter((batch) => String(batch.parentProductId) === batchDetailsId);
   const batchesInStock = productVariants.filter((item) => Number(item.stock || 0) > 0).length;
+  const batchesByProduct = new Map();
+  for (const batch of visibleProductBatches) {
+    const key = String(batch.parentProductId);
+    if (!batchesByProduct.has(key)) batchesByProduct.set(key, []);
+    batchesByProduct.get(key).push(batch);
+  }
   const batchProductCount = new Set(allProductBatches.map((item) => item.parentProductId)).size;
   const batchStockValue = productVariants.reduce((total, item) => {
     const parent = variantParentProducts.find((entry) => entry.id === item.parentProductId);
     return total + Number(item.stock || 0) * Number(parent ? getMasterProductFields(parent).cost : item.cost || 0);
   }, 0);
   const purchaseHistory = buildPurchasePayables(transactions, vendorPayments);
+  const recallVendor = String(purchaseDraft.supplier || "").trim().toLowerCase();
+  const previousPurchaseEntries = purchaseDraftRecords
+    .filter((record) => record.id !== editingPurchaseDraftId && record.entry?.lines?.length
+      && String(record.entry.supplier || "").trim().toLowerCase() === recallVendor)
+    .map((record) => ({ key: `entry:${record.id}`, label: `${record.entry.invoice || record.purchaseNumber || "Purchase entry"} · ${record.entry.date || "No date"} · ${record.entry.lines.length} items · ${formatPreciseMoney(calculatePurchaseInvoice(record.entry.lines.map(purchaseLineAmounts), record.entry).totals.total)}`, lines: record.entry.lines, updatedAt: record.updatedAt || record.createdAt || record.entry.date }));
+  const recordedPurchaseIds = new Set(purchaseDraftRecords.map((record) => String(record.purchaseId || "")));
+  const olderPurchaseEntries = purchaseHistory
+    .filter((entry) => !recordedPurchaseIds.has(String(entry.id)) && String(entry.supplier || "").trim().toLowerCase() === recallVendor)
+    .map((entry) => ({ key: `posted:${entry.id}`, label: `${entry.invoice || entry.id} · ${entry.date || "No date"} · ${entry.itemCount} items · ${formatPreciseMoney(entry.total)}`, lines: transactions.filter((transaction) => transaction.type === "Purchase" && transaction.purchaseId === entry.id), updatedAt: entry.createdAt || entry.date }));
+  const previousPurchaseOrders = purchaseOrders
+    .filter((order) => order.lines?.length && String(order.vendor || "").trim().toLowerCase() === recallVendor)
+    .map((order) => ({ key: `order:${order.id}`, label: `${order.poNumber} · ${order.orderDate || "No date"} · ${order.lines.length} items · ${formatPreciseMoney(Number.isFinite(Number(order.total)) ? Number(order.total) : purchaseOrderTotals(order.lines).total)}`, lines: order.lines, updatedAt: order.updatedAt || order.orderDate }));
+  const recentFirst = (first, second) => String(second.updatedAt || "").localeCompare(String(first.updatedAt || ""));
+  previousPurchaseEntries.push(...olderPurchaseEntries);
+  previousPurchaseEntries.sort(recentFirst);
+  previousPurchaseOrders.sort(recentFirst);
   const purchaseReturnHistory = Array.from(transactions.filter((entry) => entry.type === "Purchase Return" && entry.returnId).reduce((groups, entry) => {
     const current = groups.get(entry.returnId) || { id: entry.returnId, date: entry.date, supplier: entry.supplier, reference: entry.reference, createdAt: entry.createdAt, itemCount: 0, quantity: 0, total: 0 };
     current.itemCount += 1;
@@ -8937,6 +9364,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const returnOriginalLines = selectedReturnInvoice ? transactions.filter((entry) =>
     entry.type === "Purchase" && entry.purchaseId === selectedReturnInvoice.id) : [];
   const returnInvoiceItems = items.filter((item) => returnOriginalLines.some((entry) => String(entry.itemId) === String(item.id)));
+  const returnPurchasedQuantity = (itemId) => returnOriginalLines
+    .filter((entry) => String(entry.itemId) === String(itemId))
+    .reduce((total, entry) => total + Number(entry.stockQuantity ?? entry.quantity ?? 0), 0);
   const returnInvoiceAmounts = (line) => {
     const purchased = returnOriginalLines.filter((entry) => String(entry.itemId) === String(line.itemId));
     const purchasedQuantity = purchased.reduce((sum, entry) => sum + Number(entry.stockQuantity ?? entry.quantity ?? 0), 0);
@@ -9009,9 +9439,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const openCreate = () => {
     setPurchaseOpen(false);
     setEditingId(null);
-    const defaultRateProfiles = taxProfiles.filter((profile) => Number(profile.gstRate) === Number(blankDraft.gstRate));
-    const defaultHsnCodes = Array.from(new Set(defaultRateProfiles.map((profile) => String(profile.hsnCode || "").trim()).filter(Boolean)));
-    setDraft({ ...blankDraft, sku: generateSku(), hsnCode: defaultHsnCodes.length === 1 ? defaultHsnCodes[0] : "" });
+    setDraft({ ...blankDraft });
     setInventorySetupCreator("");
     setInventorySetupDraft("");
     setEditorOpen(true);
@@ -9028,9 +9456,14 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     const contentQuantity = contentFactor === "" ? "" : String(Number((Number(contentFactor) / (productionContentMeasure(contentUnit)?.factor || 1)).toFixed(9)));
     setDraft({
       ...blankDraft,
-      ...item,
+      ...(asTemplate ? {
+        category: item.category,
+        unit: item.unit,
+        brand: item.brand || "",
+        manufacturer: item.manufacturer || "",
+        preferredVendor: item.preferredVendor || "",
+      } : item),
       id: asTemplate ? "" : item.id,
-      name: String(item.name || ""),
       sku: asTemplate ? generateSku() : String(item.sku || generateSku(item.id)),
       productionManaged: asTemplate ? false : item.productionManaged,
       legacy_key: asTemplate ? undefined : item.legacy_key,
@@ -9048,7 +9481,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       purchasable: isProductPurchasable(item),
       sellable: isProductSellable(item),
       pluEnabled: isProductSellable(item) && Boolean(item.pluEnabled ?? item.plu),
-      plu: asTemplate ? "" : isProductSellable(item) ? String(item.plu || "") : "",
+      plu: asTemplate ? "" : isProductSellable(item) && Boolean(item.pluEnabled ?? item.plu) ? String(item.plu || "") : "",
       alternateUnits: normalizeProductUnits(item.alternateUnits, item.unit).map((unit) => ({
         ...unit,
         id: asTemplate ? crypto.randomUUID() : unit.id || crypto.randomUUID(),
@@ -9059,9 +9492,10 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       })),
       eanMrpOptions: asTemplate ? [] : (item.eanMrpOptions || []).map((option) => ({ ...option, id: option.id || crypto.randomUUID() })),
       ...productFields,
+      name: asTemplate ? draft.name : String(item.name || ""),
       price: productFields.price === "" ? calculatePriceBeforeGst(productFields.cost, item.gstRate) : String(productFields.price),
-      classificationProfileId: categoryProfiles.find((profile) => String(profile.category || "").toLowerCase() === String(item.category || "").toLowerCase() && String(profile.subcategory || "").toLowerCase() === String(item.subcategory || "").toLowerCase())?.id || "",
-      barcode: String(productFields.barcode || ""),
+      classificationProfileId: categoryProfiles.find((profile) => String(profile.department || "").toLowerCase() === String(item.department || "").toLowerCase() && String(profile.category || "").toLowerCase() === String(item.category || "").toLowerCase() && String(profile.subcategory || "").toLowerCase() === String(item.subcategory || "").toLowerCase())?.id || "",
+      barcode: asTemplate ? draft.barcode : String(productFields.barcode || ""),
       hsnCode: String(item.hsnCode || ""),
       gstRate: item.gstRate === null || item.gstRate === undefined ? "" : String(item.gstRate),
       department: item.department || "",
@@ -9084,9 +9518,10 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const openEdit = (item) => populateProductEditor(item);
   const useProductAsTemplate = (item) => {
     populateProductEditor(item, true);
-    notify("Product details copied. Saving will create a new product; the original stays unchanged.");
+    notify("Details copied to your new product.");
   };
   const closeEditor = () => {
+    purchaseProductContext.current = null;
     setEditorOpen(false);
     setEditingId(null);
     setDraft(blankDraft);
@@ -9098,6 +9533,28 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     createProductRequestSeen.current = createProductRequest;
     if (canManageAll && activeView === "create" && !editorOpen) openCreate();
   }, [createProductRequest, canManageAll, activeView, editorOpen]);
+  const openPurchaseProduct = (line, edit, callbacks = {}) => {
+    if (!canManageAll || !inventoryWritesReady) return;
+    const product = items.find((item) => item.id === line.itemId);
+    const master = product?.parentProductId ? items.find((item) => item.id === product.parentProductId) : product;
+    if (edit && !master) return;
+    purchaseProductContext.current = { line, edit, ...callbacks };
+    if (edit) openEdit(master);
+    else openCreate();
+  };
+  const resumePurchase = (lineId) => {
+    const onClose = purchaseProductContext.current?.onClose;
+    closeEditor();
+    if (onClose) { onClose(); return; }
+    setPurchaseOpen(true);
+    window.requestAnimationFrame(() => purchaseLineItemRefs.current.get(lineId)?.focus());
+  };
+  const dismissProductEditor = (navigate = false) => {
+    if (savingProductRef.current) return;
+    if (purchaseProductContext.current) return resumePurchase(purchaseProductContext.current.line.id);
+    closeEditor();
+    if (navigate && activeView !== "create") onViewChange?.("stock");
+  };
   const newPurchaseLine = () => ({
     id: crypto.randomUUID(),
     itemId: "",
@@ -9105,9 +9562,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     sku: "",
     hsnCode: "",
     gstRate: "5",
-    department: "Food & Beverage",
-    category: categories[0] || "Other",
-    subcategory: defaultInventorySubcategory(categories[0] || "Other"),
+    department: "",
+    category: "",
+    subcategory: "",
     unit: "kg",
     reorder: "",
     quantity: "",
@@ -9116,28 +9573,91 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     sellingPrice: "",
     taxRate: "5",
   });
+  const downloadPurchaseEntryTemplate = () => {
+    downloadXlsx("uvpro-purchase-entry-template", PURCHASE_ENTRY_COLUMNS, [], "Purchase items");
+    notify("Purchase entry Excel template downloaded");
+  };
+  const choosePurchaseEntryWorkbook = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setPurchaseExcelReview(null);
+    try {
+      const results = reviewPurchaseEntryRows(await readProductWorkbook(file), purchaseItems);
+      if (!purchaseOpen) openPurchase();
+      setPurchaseExcelReview({ name: file.name, results });
+    } catch (error) { notify(error.message); }
+  };
+  const addPurchaseExcelLines = () => {
+    if (!purchaseExcelReview || purchaseExcelReview.results.some((result) => result.errors.length)) return;
+    const imported = purchaseExcelReview.results.map((result) => {
+      const selected = purchaseSelectionFields(result.product);
+      const purchaseUnit = result.option.purchaseUnit
+        ? { ...result.option.purchaseUnit, ...(result.netContents ? { quantity: result.netContents } : {}), ...(result.netUnit ? { unit: result.netUnit } : {}) }
+        : null;
+      return { ...newPurchaseLine(), ...selected, unit: purchaseUnit?.name || result.option.name,
+        purchaseUnit, quantity: result.quantity, unitCost: result.unitCost,
+        discountPercent: result.discountPercent || "0",
+        sellingPrice: result.sellingPrice || selected.sellingPrice,
+        taxRate: result.taxRate === "" ? selected.taxRate : result.taxRate };
+    });
+    setPurchaseDraft((current) => ({ ...current, lines: [...current.lines, ...imported] }));
+    setPurchaseExcelReview(null);
+    notify(`${imported.length} Excel line${imported.length === 1 ? "" : "s"} added. Review the entry, then click Save draft.`);
+  };
   const addPurchaseLine = () => {
     const line = newPurchaseLine();
+    pendingPurchaseItemFocus.current = line.id;
     setPurchaseDraft((current) => ({ ...current, lines: [...current.lines, line] }));
-    window.requestAnimationFrame(() => purchaseLineItemRefs.current.get(line.id)?.focus());
   };
-  const handlePurchaseLineKeyDown = (event) => {
-    if (event.key !== "Enter") return;
-    if (event.target.closest(".purchase-gst-select")) {
-      event.preventDefault();
-      addPurchaseLine();
-      return;
-    }
-    if (event.target.tagName !== "INPUT") return;
-    const card = event.target.closest(".purchase-line-card");
-    if (!card) return;
-    const fields = Array.from(card.querySelectorAll("input:not(:disabled):not([readonly]), select:not(:disabled)"));
-    const currentIndex = fields.indexOf(event.target);
-    if (currentIndex < 0) return;
+  const handlePurchaseFormEnterNavigation = (event) => {
+    if (event.key !== "Enter" || event.nativeEvent?.isComposing) return;
+    const target = event.target;
+    const clickAction = target.closest("[data-purchase-save], [data-purchase-submit]");
+    if (!target.matches('input, select, textarea, button[role="combobox"]') && !clickAction) return;
     event.preventDefault();
-    const nextField = fields[currentIndex + 1];
-    if (nextField) nextField.focus();
-    else addPurchaseLine();
+    if (event.repeat || clickAction) return;
+    const form = event.currentTarget;
+    // Let item and GST pickers commit their selection before moving forward.
+    window.requestAnimationFrame(() => {
+      if (!form.isConnected || !target.isConnected) return;
+      if (target.closest('[data-purchase-column="item"]')) {
+        target.closest('tr[data-purchase-line-id]')?.querySelector('[data-purchase-column="quantity"] input')?.focus();
+        return;
+      }
+      if (target.matches('.purchase-gst-trigger') && target.closest('[data-purchase-column="tax"]')) {
+        const rows = Array.from(form.querySelectorAll('tr[data-purchase-line-id]'));
+        const row = target.closest('tr[data-purchase-line-id]');
+        const nextRow = rows[rows.indexOf(row) + 1];
+        if (nextRow) nextRow.querySelector('[data-purchase-column="item"] input')?.focus();
+        else addPurchaseLine();
+        return;
+      }
+      const fields = Array.from(form.querySelectorAll(purchaseEditableFields))
+        .filter((field) => field.getClientRects().length > 0);
+      const index = fields.indexOf(target);
+      if (index < 0) return;
+      (fields[index + 1] || form.querySelector("[data-purchase-save]"))?.focus();
+    });
+  };
+  const handleProductFormEnterNavigation = (event) => {
+    if (event.key !== "Enter" || event.nativeEvent?.isComposing) return;
+    const target = event.target;
+    if (!target.matches("input, select, textarea") && !target.closest("[data-product-save]")) return;
+    // Enter commits a field or suggestion; only the save button's click saves.
+    event.preventDefault();
+    if (event.repeat || target.closest("[data-product-save]")) return;
+    const form = event.currentTarget;
+    // Wait for searchable controls to commit their selection and update fields.
+    window.requestAnimationFrame(() => {
+      if (!form.isConnected || !target.isConnected) return;
+      const fields = Array.from(form.querySelectorAll("input:not(:disabled):not([type=hidden]), select:not(:disabled), textarea:not(:disabled)"))
+        .filter((field) => field.getClientRects().length > 0);
+      const index = fields.indexOf(target);
+      if (index < 0) return;
+      const nextField = fields.slice(index + 1).find((field) => !field.readOnly);
+      (nextField || form.querySelector("[data-product-save]"))?.focus();
+    });
   };
   const handleProductFormArrowNavigation = (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -9165,10 +9685,54 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const openPurchase = () => {
     setEditingPurchaseDraftId("");
     setEditingPostedPurchaseId("");
+    setPurchaseRecallOpen(false);
+    setPurchaseRecallType("entry");
+    setPurchaseRecallSource("");
+    setPurchaseExcelReview(null);
     closeEditor();
     closePurchaseReturn();
     setPurchaseDraft({ purchaseOrderId: "", purchaseOrderNumber: "", supplier: "", invoice: "", billDiscountBasis: "after_gst", billDiscountSplit: false, date: localDateKey(), notes: "", lines: [] });
     setPurchaseOpen(true);
+  };
+  const recallPurchaseLines = () => {
+    const choices = purchaseRecallType === "entry" ? previousPurchaseEntries : previousPurchaseOrders;
+    const source = choices.find((entry) => entry.key === purchaseRecallSource);
+    if (!source) return notify("Select a previous purchase entry or purchase order");
+    const recalled = source.lines.flatMap((line) => {
+      const item = purchaseItems.find((product) => String(product.id) === String(line.itemId));
+      if (!item) return [];
+      const selected = purchaseSelectionFields(item, null);
+      const rate = line.taxRate ?? line.gstRate ?? selected.taxRate;
+      return [{
+        ...selected,
+        id: crypto.randomUUID(),
+        itemId: item.id,
+        name: item.name,
+        sku: item.sku || line.sku || "",
+        batchKey: line.batchKey || "",
+        batchLabel: line.batchLabel || "",
+        batchBarcode: line.batchBarcode || line.barcode || "",
+        batchMrp: line.batchMrp ?? line.mrp ?? "",
+        unit: line.unit || selected.unit,
+        purchaseUnit: line.purchaseUnit ? { ...line.purchaseUnit } : selected.purchaseUnit,
+        quantity: String(line.quantity ?? ""),
+        unitCost: String(line.unitCost ?? selected.unitCost ?? ""),
+        discountPercent: String(line.discountPercent ?? 0),
+        sellingPrice: String(line.sellingPrice ?? selected.sellingPrice ?? ""),
+        gstRate: String(rate ?? 0),
+        taxRate: String(rate ?? 0),
+      }];
+    });
+    if (!recalled.length) return notify("The selected source has no products available in Product Master");
+    pendingPurchaseItemFocus.current = recalled[0].id;
+    setPurchaseDraft((current) => ({ ...current, lines: [
+      ...current.lines.filter((line) => line.itemId || String(line.quantity ?? "").trim() || String(line.unitCost ?? "").trim()),
+      ...recalled,
+    ] }));
+    setPurchaseRecallOpen(false);
+    setPurchaseRecallType("entry");
+    setPurchaseRecallSource("");
+    notify(`${recalled.length} item${recalled.length === 1 ? "" : "s"} recalled${recalled.length < source.lines.length ? `; ${source.lines.length - recalled.length} unavailable product${source.lines.length - recalled.length === 1 ? "" : "s"} skipped` : ""}`);
   };
   const loadPurchaseOrderIntoEntry = (purchaseOrderId) => {
     if (!purchaseOrderId) {
@@ -9186,6 +9750,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       billDiscountType: current.billDiscountType,
       billDiscountBasis: current.billDiscountBasis || linkedDraft.billDiscountBasis || "after_gst",
       billDiscountSplit: current.billDiscountSplit ?? linkedDraft.billDiscountSplit ?? false,
+      freightSplit: current.freightSplit ?? linkedDraft.freightSplit ?? true,
+      otherChargesSplit: current.otherChargesSplit ?? linkedDraft.otherChargesSplit ?? true,
       billDiscountValue: current.billDiscountValue,
       freightCharge: current.freightCharge,
       freightGstRate: current.freightGstRate,
@@ -9210,11 +9776,15 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const closePurchase = () => {
     setEditingPurchaseDraftId("");
     setEditingPostedPurchaseId("");
+    setPurchaseRecallOpen(false);
+    setPurchaseRecallType("entry");
+    setPurchaseRecallSource("");
+    setPurchaseExcelReview(null);
     setPurchaseOpen(false);
     setPurchaseDraft({ purchaseOrderId: "", purchaseOrderNumber: "", supplier: "", invoice: "", billDiscountBasis: "after_gst", billDiscountSplit: false, date: localDateKey(), notes: "", lines: [] });
   };
   useEffect(() => {
-    if (activeView !== "variants") setVariantEditorOpen(false);
+    if (activeView !== "variants") { setVariantEditorOpen(false); setBatchDetailsId(null); }
     if (activeView !== "plu") setPluPickerOpen(false);
     if (!canManageAll) {
       setVariantEditorOpen(false);
@@ -9258,7 +9828,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         notify(`${purchaseOrder.poNumber} loaded into Purchase Entry. Save it as a draft before submission.`);
       }
     }
-    else if (activeView === "purchase-return") { setQuickVendorFormOpen(false); openPurchaseReturn(); }
+    else if (activeView === "purchase-return") { setQuickVendorFormOpen(false); closeEditor(); closePurchase(); closePurchaseReturn(); }
     else {
       setVariantEditorOpen(false);
       closeEditor();
@@ -9274,7 +9844,6 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   };
   const selectPurchaseItem = (lineId, itemId, batch) => {
     if (itemId === "__new__") {
-      const category = categories[0] || "Other";
       updatePurchaseLine(lineId, {
         ...purchaseBatchFields(),
         purchaseUnit: null,
@@ -9283,9 +9852,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         sku: "",
         hsnCode: "",
         gstRate: "5",
-        department: "Food & Beverage",
-        category,
-        subcategory: defaultInventorySubcategory(category),
+        department: "",
+        category: "",
+        subcategory: "",
         unit: "kg",
         reorder: "",
         unitCost: "",
@@ -9295,10 +9864,13 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       return;
     }
     const item = purchaseItems.find((entry) => entry.id === itemId);
+    updatePurchaseLine(lineId, item ? purchaseSelectionFields(item, batch) : { ...purchaseBatchFields(), purchaseUnit: null, itemId: "", name: "", sku: "", unitCost: "", sellingPrice: "" });
+  };
+  const purchaseSelectionFields = (item, batch, master = items.find((entry) => entry.id === item.parentProductId) || item) => {
     const customPurchaseUnit = item && !standardPurchaseMeasure(item.unit) && String(item.unit).toLowerCase() !== "dozen";
     const actualDeliverySize = customPurchaseUnit && purchaseUnitOptions(item).find((option) => option.key === "delivery")?.purchaseUnit;
     const savedPackSize = item && !customPurchaseUnit && purchaseUnitOptions(item).find((option) => option.purchaseUnit?.name === "pack" && !option.purchaseUnit.mode)?.purchaseUnit;
-    updatePurchaseLine(lineId, item ? {
+    return {
       ...purchaseBatchFields(batch),
       purchaseUnit: (item.packTracking ? purchaseUnitOptions(item)[0]?.purchaseUnit : null) || actualDeliverySize || savedPackSize || null,
       itemId: item.id,
@@ -9312,9 +9884,42 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       unit: savedPackSize?.name || item.unit,
       reorder: String(item.reorder ?? 0),
       unitCost: savedPackSize ? "" : String(item.price ?? calculatePriceBeforeGst(item.cost, item.gstRate) ?? 0),
-      sellingPrice: String(getMasterProductFields(items.find((entry) => entry.id === item.parentProductId) || item).sellingPrice ?? ""),
+      sellingPrice: String(getMasterProductFields(master).sellingPrice ?? ""),
       taxRate: String(item.gstRate ?? 0),
-    } : { ...purchaseBatchFields(), purchaseUnit: null, itemId: "", name: "", sku: "", unitCost: "", sellingPrice: "" });
+    };
+  };
+  const applyPurchaseProduct = (product, { line, edit }) => {
+    const original = purchaseItems.find((item) => item.id === line.itemId);
+    const isStockBatch = edit && original?.parentProductId === product.id;
+    const selected = isStockBatch
+      ? { ...original, parentProductName: product.name, name: `${product.name} - ${original.variantLabel}` }
+      : withProductionMeasure(product, productionWorkspace);
+    const options = purchaseItemOptions([selected]);
+    const batch = edit && (options.find((opt) => opt.key === line.batchKey)
+      || options.find((opt) => opt.batchBarcode && opt.batchBarcode === line.batchBarcode)
+      || options.find((opt) => opt.batchLabel === line.batchLabel));
+    const fields = purchaseSelectionFields(selected, batch || options[0], product);
+    if (edit && original) {
+      const previous = purchaseSelectionFields(original);
+      // Preserve negotiated invoice rates and the chosen purchase size.
+      for (const field of ["unitCost", "sellingPrice", "taxRate"]) {
+        if (line[field] !== previous[field] || (line.purchaseUnit && field !== "taxRate")) delete fields[field];
+      }
+      if (line.purchaseUnit || line.unit !== previous.unit) {
+        delete fields.purchaseUnit;
+        delete fields.unit;
+      }
+    }
+    if (!edit && line.itemId && line.itemId !== "__new__") {
+      const added = { ...newPurchaseLine(), ...fields };
+      setPurchaseDraft((current) => ({
+        ...current,
+        lines: current.lines.flatMap((entry) => entry.id === line.id ? [entry, added] : [entry]),
+      }));
+      return added.id;
+    }
+    updatePurchaseLine(line.id, fields);
+    return line.id;
   };
   const selectPurchaseUnit = (lineId, product, key) => {
     const option = purchaseUnitOptions(product).find((entry) => entry.key === key);
@@ -9450,7 +10055,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         usedNames.add(nameKey);
         let sku = String(line.sku || "").trim();
         if (!sku) sku = nextProductCode(items, "", [...newProductCodes, ...menuCodes()]);
-        if (!isFiveDigitProductCode(sku)) throw new Error(`SKU for ${line.name.trim()} must be five digits`);
+        if (!isFiveDigitProductCode(sku)) throw new Error(`SKU for ${line.name.trim()} must contain 4 to 64 digits`);
         if (newProductCodes.has(sku) || menuCodes().includes(sku) || productCodeInUse(items, sku)) throw new Error(`SKU ${sku} is already in use as a barcode`);
         newProductCodes.add(sku);
         const productId = line.productId || `INV-PUR-${draftId}-${line.id}`;
@@ -9531,6 +10136,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         billDiscount: line.billDiscount,
         billDiscountBasis: line.billDiscountBasis,
         billDiscountSplit: line.billDiscountSplit,
+        freightSplit: line.freightSplit,
+        otherChargesSplit: line.otherChargesSplit,
         freightCharge: line.freightCharge,
         freightTax: line.freightTax,
         otherCharges: line.otherCharges,
@@ -9603,6 +10210,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       billDiscountType: savedEntry?.billDiscountType || "amount", billDiscountValue: savedEntry?.billDiscountValue ?? String(summary.billDiscount || 0),
       billDiscountBasis: savedEntry?.billDiscountBasis || summary.billDiscountBasis || "before_gst",
       billDiscountSplit: savedEntry?.billDiscountSplit ?? summary.billDiscountSplit ?? true,
+      freightSplit: savedEntry?.freightSplit ?? summary.freightSplit ?? true,
+      otherChargesSplit: savedEntry?.otherChargesSplit ?? summary.otherChargesSplit ?? true,
       freightCharge: savedEntry?.freightCharge ?? String(summary.freight || 0), freightGstRate: savedEntry?.freightGstRate ?? "0",
       otherCharges: savedEntry?.otherCharges ?? String(summary.otherCharges || 0), otherChargesGstRate: savedEntry?.otherChargesGstRate ?? "0",
       roundOffMode: savedEntry?.roundOffMode || (summary.roundOff ? "manual" : "none"), roundOffValue: savedEntry?.roundOffValue ?? String(summary.roundOff || 0), lines,
@@ -9645,7 +10254,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         purchaseUnit: line.purchaseUnit || null, stockQuantity: line.stockQuantity ?? line.quantity,
         stockUnit: line.stockUnit || line.unit, stockNetUnitCost: line.stockNetUnitCost ?? line.netUnitCost,
         unitCost: Number(line.unitCost), discountPercent: Number(line.discountPercent || 0), discount: line.discount,
-        netUnitCost: line.netUnitCost, billDiscount: line.billDiscount, billDiscountBasis: line.billDiscountBasis, billDiscountSplit: line.billDiscountSplit, freightCharge: line.freightCharge,
+        netUnitCost: line.netUnitCost, billDiscount: line.billDiscount, billDiscountBasis: line.billDiscountBasis, billDiscountSplit: line.billDiscountSplit,
+        freightSplit: line.freightSplit, otherChargesSplit: line.otherChargesSplit, freightCharge: line.freightCharge,
         freightTax: line.freightTax, otherCharges: line.otherCharges, otherChargesTax: line.otherChargesTax,
         itemTax: line.itemTax, roundOff: line.roundOff, invoiceSummary: index === 0 ? result.invoiceTotals : undefined,
         sellingPrice: pricedInventory.find((item) => item.id === line.itemId)?.sellingPrice ?? "",
@@ -9721,6 +10331,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   };
   const postPurchaseReturn = async (event) => {
     event.preventDefault();
+    if (purchaseReturnPosting.current) return;
     if (!requireInventoryWritesReady()) return;
     const supplier = purchaseReturnDraft.supplier.trim().replace(/\s+/g, " ");
     const reference = purchaseReturnDraft.reference.trim().replace(/\s+/g, " ");
@@ -9747,8 +10358,10 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       for (const [itemId, quantity] of requestedByItem) {
         const item = items.find((entry) => entry.id === itemId);
         if (!item) throw new Error("A selected inventory item is no longer available");
-        if (quantity > Number(item.stock || 0)) throw new Error(`Cannot return ${formatQuantity(quantity)} ${item.unit} of ${item.name}; only ${formatQuantity(item.stock)} ${item.unit} is currently in stock`);
+        if (quantity > Number(item.stock || 0)) throw new Error(`Cannot return ${formatQuantity(quantity)} ${unitLabel(item.unit)} of ${item.name}; only ${formatQuantity(item.stock)} ${unitLabel(item.unit)} is currently in stock`);
       }
+      purchaseReturnPosting.current = true;
+      setPurchaseReturnBusy(true);
       const now = new Date().toISOString();
       const returnId = retainedPurchaseReturn.current?.sourceId || `RET-${purchaseReturnDraft.date.replaceAll("-", "")}-${crypto.randomUUID().slice(0, 12)}`;
       const returnLines = purchaseReturnDraft.lines.map((line) => {
@@ -9774,7 +10387,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         department: item.department || "",
         category: item.category || "",
         subcategory: item.subcategory || "",
-        qty: `${amounts.quantity} ${item.unit}`,
+        qty: `${amounts.quantity} ${unitLabel(item.unit)}`,
         quantity: amounts.quantity,
         unit: item.unit,
         unitCost: amounts.unitCost,
@@ -9786,13 +10399,20 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         notes: purchaseReturnDraft.reason.trim(),
         createdAt: now,
       }));
-      const returnPayload = retainedPurchaseReturn.current?.payload || {
+      const returnPayload = {
         source: `supplier-return:${supplier}:${reference}:${returnId}`, receipts: returnTransactions,
         business_date: purchaseReturnDraft.date, reason: purchaseReturnDraft.reason.trim() || `Return against ${reference}`,
       };
-      retainedPurchaseReturn.current = { sourceId: returnId, payload: returnPayload };
-      localStorage.setItem(returnRecoveryKey, JSON.stringify(retainedPurchaseReturn.current));
-      const managedReturn = await postKitchenPurchaseReturn(storeId, returnPayload);
+      const managedReturn = await submitPurchaseReturn({
+        previous: retainedPurchaseReturn.current,
+        current: { sourceId: returnId, payload: returnPayload },
+        send: (payload) => postKitchenPurchaseReturn(storeId, payload),
+        retain: (value) => {
+          retainedPurchaseReturn.current = value;
+          if (value) localStorage.setItem(returnRecoveryKey, JSON.stringify(value));
+          else localStorage.removeItem(returnRecoveryKey);
+        },
+      });
       if (managedReturn) { retainedPurchaseReturn.current = null; localStorage.removeItem(returnRecoveryKey); closePurchaseReturn(); notify(`${returnId} returned from Main store through the stock ledger`); return; }
       retainedPurchaseReturn.current = null;
       localStorage.removeItem(returnRecoveryKey);
@@ -9805,20 +10425,21 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       closePurchaseReturn();
       notify(`${returnId} posted · ${returnLines.length} item${returnLines.length === 1 ? "" : "s"} returned to supplier${inventoryWritesReady ? "" : " · saved on this device; sync pending"}`);
     } catch (error) {
+      if (error.returnRejected) {
+        retainedPurchaseReturn.current = null;
+        localStorage.removeItem(returnRecoveryKey);
+      }
       notify(error.message || "Could not post the purchase return");
+    } finally {
+      purchaseReturnPosting.current = false;
+      setPurchaseReturnBusy(false);
     }
   };
   const updateDraft = (field, value) => {
     const nextValue = field === "hsnCode" ? value.replace(/\D/g, "").slice(0, 8) : value;
     setDraft((current) => {
       if (field === "category") {
-        const suggestions = Array.from(new Set([...inventorySubcategorySuggestions(nextValue, items), ...(subcategories?.[nextValue] || []), ...categoryProfiles.filter((profile) => profile.category === nextValue).map((profile) => profile.subcategory)]));
-        return {
-          ...current,
-          category: nextValue,
-          subcategory: suggestions.includes(current.subcategory) ? current.subcategory : (suggestions[0] || ""),
-          classificationProfileId: "",
-        };
+        return { ...current, category: nextValue, classificationProfileId: "" };
       }
       if (field === "price") {
         const next = { ...current, price: nextValue };
@@ -9851,7 +10472,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     });
   };
   const updateProductGstRate = (value) => {
-    const matchingProfiles = taxProfiles.filter((profile) => Number(profile.gstRate) === Number(value));
+    const matchingProfiles = value === "" ? [] : taxProfiles.filter((profile) => Number(profile.gstRate) === Number(value));
     const matchingHsnCodes = Array.from(new Set(matchingProfiles.map((profile) => String(profile.hsnCode || "").trim()).filter(Boolean)));
     setDraft((current) => {
       const next = {
@@ -9869,7 +10490,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   const updateProductHsnCode = (value) => {
     setDraft((current) => {
       const matchingProfiles = taxProfiles.filter((profile) => String(profile.hsnCode) === String(value));
-      const selectedProfile = matchingProfiles.find((profile) => Number(profile.gstRate) === Number(current.gstRate))
+      const selectedProfile = matchingProfiles.find((profile) => current.gstRate !== "" && Number(profile.gstRate) === Number(current.gstRate))
         || (matchingProfiles.length === 1 ? matchingProfiles[0] : null);
       const gstRate = selectedProfile ? String(selectedProfile.gstRate) : current.gstRate;
       const next = { ...current, hsnCode: value, gstRate };
@@ -9894,43 +10515,11 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     const legacySubcategory = selection.startsWith("legacy:") ? selection.slice("legacy:".length) : "";
     setDraft((current) => ({ ...current, classificationProfileId: "", subcategory: legacySubcategory }));
   };
-  const uniqueClassificationValues = (profiles, field) => Array.from(new Map(
-    profiles.map((profile) => [String(profile[field] || "").trim().toLowerCase(), String(profile[field] || "").trim()]).filter(([key, value]) => key && value),
-  ).values());
   const updateProductDepartment = (department) => {
-    const matches = categoryProfiles.filter((profile) => String(profile.department || "").trim().toLowerCase() === String(department || "").trim().toLowerCase());
-    setDraft((current) => {
-      if (!matches.length) return { ...current, department, classificationProfileId: "" };
-      const categoriesForDepartment = uniqueClassificationValues(matches, "category");
-      const category = categoriesForDepartment.length === 1
-        ? categoriesForDepartment[0]
-        : categoriesForDepartment.find((value) => value.toLowerCase() === String(current.category || "").trim().toLowerCase()) || "";
-      const matchingCategoryProfiles = matches.filter((profile) => String(profile.category || "").trim().toLowerCase() === category.toLowerCase());
-      const subcategoriesForPath = uniqueClassificationValues(matchingCategoryProfiles, "subcategory");
-      const subcategory = subcategoriesForPath.length === 1
-        ? subcategoriesForPath[0]
-        : subcategoriesForPath.find((value) => value.toLowerCase() === String(current.subcategory || "").trim().toLowerCase()) || "";
-      const exactProfile = matchingCategoryProfiles.find((profile) => String(profile.subcategory || "").trim().toLowerCase() === subcategory.toLowerCase());
-      return { ...current, department, category, subcategory, classificationProfileId: exactProfile?.id || "" };
-    });
+    setDraft((current) => ({ ...current, department, classificationProfileId: "" }));
   };
   const updateProductCategory = (category) => {
-    const categoryMatches = categoryProfiles.filter((profile) => String(profile.category || "").trim().toLowerCase() === String(category || "").trim().toLowerCase());
-    const currentDepartmentMatches = categoryMatches.filter((profile) => String(profile.department || "").trim().toLowerCase() === String(draft.department || "").trim().toLowerCase());
-    const matches = currentDepartmentMatches.length ? currentDepartmentMatches : categoryMatches;
-    const departmentsForCategory = uniqueClassificationValues(categoryMatches, "department");
-    const department = departmentsForCategory.length === 1
-      ? departmentsForCategory[0]
-      : departmentsForCategory.find((value) => value.toLowerCase() === String(draft.department || "").trim().toLowerCase()) || draft.department;
-    const subcategoriesForPath = uniqueClassificationValues(matches, "subcategory");
-    const legacySubcategories = Array.from(new Set([...inventorySubcategorySuggestions(category, items), ...(subcategories?.[category] || [])]));
-    const availableSubcategories = subcategoriesForPath.length ? subcategoriesForPath : legacySubcategories;
-    const subcategory = availableSubcategories.length === 1
-      ? availableSubcategories[0]
-      : availableSubcategories.find((value) => value.toLowerCase() === String(draft.subcategory || "").trim().toLowerCase()) || "";
-    const exactProfile = matches.find((profile) => String(profile.department || "").trim().toLowerCase() === String(department || "").trim().toLowerCase()
-      && String(profile.subcategory || "").trim().toLowerCase() === subcategory.toLowerCase());
-    setDraft((current) => ({ ...current, department, category, subcategory, classificationProfileId: exactProfile?.id || "" }));
+    setDraft((current) => ({ ...current, category, classificationProfileId: "" }));
   };
   const inventorySetupTypes = {
     department: { title: "Department", field: "department", noun: "department", options: departmentOptions },
@@ -9965,7 +10554,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       if (inventorySetupCreator === "brand") setBrands((current) => [...current, value]);
       if (inventorySetupCreator === "manufacturer") setManufacturers((current) => [...current, value]);
     }
-    updateDraft(config.field, selectedValue);
+    if (inventorySetupCreator === "brand") updateProductBrand(selectedValue);
+    else if (inventorySetupCreator === "manufacturer") updateProductManufacturer(selectedValue);
+    else updateDraft(config.field, selectedValue);
     notify(existing ? `${existing} is already available` : `${value} ${config.noun} created`);
     closeInventorySetupCreator();
   };
@@ -10019,6 +10610,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     setVendors((current) => existing
       ? current.map((entry) => entry.id === existing.id ? vendor : entry)
       : [vendor, ...current]);
+    if (quickVendorFormOpen && editorOpen) setDraft((current) => ({ ...current, preferredVendor: vendor.name }));
     if (purchaseOpen) setPurchaseDraft((current) => ({ ...current, supplier: !existing || current.supplier === existing.name ? vendor.name : current.supplier }));
     if (purchaseReturnOpen) setPurchaseReturnDraft((current) => ({ ...current, supplier: !existing || current.supplier === existing.name ? vendor.name : current.supplier }));
     resetVendorEditor();
@@ -10043,8 +10635,12 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     const existingItem = editingId ? items.find((item) => item.id === editingId) : null;
     const linkedStock = editingId ? productionWorkspace?.items?.find((entry) => String(entry.legacy_key) === String(editingId)) : null;
     if (existingItem?.productionManaged && !linkedStock) return notify("The product's stock setup is still loading. Please try saving again in a moment.");
+    if (draft.productionConsumption && !stockConversionEnabled && !existingItem?.productionConsumption) {
+      notify("Enable Production Consumption in Settings → Purchase controls for this store before using it on a product.");
+      return;
+    }
     if (draft.productionConsumption && existingItem && String(existingItem.unit).trim().toLowerCase() !== String(draft.unit).trim().toLowerCase()) {
-      return notify(`Production tracks this product in ${existingItem.unit}. Keep that stock unit to edit the existing product. To use ${draft.unit}, create a separate product and set its pack conversion.`);
+      return notify(`Production tracks this product in ${unitLabel(existingItem.unit)}. Keep that stock unit to edit the existing product. To use ${unitLabel(draft.unit)}, create a separate product and set its pack conversion.`);
     }
     const preserveUnclassifiedGst = Boolean(existingItem && draft.gstRate === "" && (existingItem.gstRate === "" || existingItem.gstRate === null || existingItem.gstRate === undefined));
     const gstRate = preserveUnclassifiedGst ? "" : Number(draft.gstRate);
@@ -10060,6 +10656,9 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     }
     const purchasable = isProductPurchasable(draft);
     const sellable = isProductSellable(draft);
+    if (purchaseProductContext.current && (!purchasable || !isProductEnabled(draft))) {
+      return notify("Enable this product and allow purchasing to use it on this receipt.");
+    }
     if (!purchasable && !sellable) {
       notify("Enable purchasing or selling for this product");
       return;
@@ -10074,7 +10673,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       const factor = Number(productionUnitFactor);
       const measure = productionContentMeasure(draft.productionContentUnit);
       if (!measure || measure.base !== productionBaseUnit || !String(draft.productionContentQuantity ?? "").trim() || !productionUnitFactor || !Number.isFinite(factor) || factor <= 0 || factor >= 1e14 || Math.abs(factor * 1e6 - Math.round(factor * 1e6)) > 0.01 || (productionBaseUnit === "piece" && !Number.isInteger(factor))) {
-        notify(`Enter how much one ${draft.unit} contains and select a compatible measurement unit (up to 6 decimal places in kitchen stock).`);
+        notify(`Enter how much one ${unitLabel(draft.unit)} contains and select a compatible measurement unit (up to 6 decimal places in kitchen stock).`);
         return;
       }
     }
@@ -10088,7 +10687,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     const barcode = String(draft.barcode || "").trim();
     const resolvedSku = editingId ? String(existingItem?.sku || draft.sku || generateSku(editingId)).trim().toUpperCase() : generateSku();
     const pluEnabled = sellable && Boolean(draft.pluEnabled);
-    const plu = pluEnabled ? String(editingId ? (draft.plu || draft.sku || "") : resolvedSku).trim() : "";
+    const plu = pluEnabled ? String(draft.plu || nextAvailableProductPlu(items, editingId)).trim() : "";
     if (pluEnabled && !plu) {
       notify("Could not generate the PLU code");
       return;
@@ -10174,7 +10773,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       return;
     }
     if (!editingId && !isFiveDigitProductCode(resolvedSku)) {
-      notify("SKU number must be five digits");
+      notify("SKU number must contain 4 to 64 digits");
       return;
     }
     const duplicateSku = items.some((item) => {
@@ -10327,6 +10926,15 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       savingProductRef.current = false;
       setSavingProduct(false);
     }
+    if (purchaseProductContext.current) {
+      const context = purchaseProductContext.current;
+      if (context.onSave) {
+        context.onSave(nextItem);
+        resumePurchase(context.line.id);
+      } else resumePurchase(applyPurchaseProduct(nextItem, context));
+      notify(`${nextItem.name} saved to Product Master.`);
+      return;
+    }
     closeEditor();
     if (created && canManageAll) {
       setEditingVariantId("");
@@ -10359,7 +10967,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     const name = `${parent.name} - ${label}`;
     let sku = variantDraft.sku.trim();
     if (!sku) sku = generateSku();
-    if (!editingVariantId && !isFiveDigitProductCode(sku)) return notify("Batch SKU must be five digits");
+    if (!editingVariantId && !isFiveDigitProductCode(sku)) return notify("Batch SKU must contain 4 to 64 digits");
     if ((!editingVariantId || sku !== String(existingVariant?.sku || "")) && productCodeInUse(items, sku, editingVariantId)) return notify(`SKU ${sku} is already in use as a barcode`);
     const productFields = getMasterProductFields(parent);
     const inheritPricing = !variantDraft.sellingPrice && !variantDraft.mrp;
@@ -10530,6 +11138,20 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify(template ? "Blank Excel template downloaded" : "Product Master exported to Excel");
   };
+  const exportPurchaseEntriesExcel = () => {
+    const columns = ["Date", "Purchase no.", "Vendor", "Supplier invoice", "Purchase order", "Items", "Total", "Paid", "Balance", "Status"];
+    const drafts = purchaseDraftRecords.filter((record) => ["Draft", "PendingApproval"].includes(record.status)).map((record) => {
+      const entry = record.entry || {};
+      return [entry.date || "", purchaseDraftNumber(record), entry.supplier || "", entry.invoice || "", entry.purchaseOrderNumber || "",
+        entry.lines?.filter((line) => line.itemId).length || 0,
+        calculatePurchaseInvoice((entry.lines || []).map(purchaseLineAmounts), entry).totals.total,
+        "", "", record.status === "Draft" ? "Draft" : "Submitted for approval"];
+    });
+    const approved = purchaseHistory.map((purchase) => [purchase.date || "", purchase.id || "", purchase.supplier || "", purchase.invoice || "", purchase.purchaseOrderNumber || "",
+      purchase.itemCount, purchase.total, purchase.paid, purchase.balance, "Approved"]);
+    downloadXlsx(`uvpro-purchase-entries-${localDateKey()}`, columns, [...drafts, ...approved], "Purchase entries");
+    notify("Purchase entries exported to Excel");
+  };
   const chooseProductWorkbook = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -10644,7 +11266,200 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     notify={notify}
   />;
 
-  if (activeView === "purchase-order") return <PurchaseOrdersWorkspace
+  const vendorEditor = ((activeView === "vendors" && vendorCreationFormOpen) || quickVendorFormOpen) && (
+          <VendorFormSurface modal={quickVendorFormOpen} onClose={resetVendorEditor}>
+          <form className={`inventory-editor vendor-editor vendor-details-form${quickVendorFormOpen ? " vendor-editor-quick" : ""}`} aria-label={editingVendorId ? "Edit vendor details" : "New vendor details"} onSubmit={createVendor}>
+            {quickVendorFormOpen && <div className="vendor-dialog-heading"><div><h3>Create vendor</h3><p>Add a supplier without leaving your purchase.</p></div><button type="button" className="icon-button" onClick={resetVendorEditor} aria-label="Close vendor form"><X size={18} /></button></div>}
+            <div className="vendor-form-section">
+              <div className="vendor-section-heading"><span className="vendor-section-icon" aria-hidden="true"><Building2 size={21} /></span><div><h3>Supplier details</h3><p>The business you purchase from.</p></div></div>
+              <div className="vendor-fields-grid">
+                <label><span>Vendor name <em aria-hidden="true">*</em></span><input autoFocus={activeView === "vendors" || quickVendorFormOpen} autoComplete="organization" value={vendorDraft.name} onChange={(event) => setVendorDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Malabar Trading Co." required /></label>
+                <label><span>GSTIN <small>(optional)</small></span><input value={vendorDraft.gstin} onChange={(event) => setVendorDraft((current) => ({ ...current, gstin: event.target.value.replace(/\s+/g, "").toUpperCase().slice(0, 15) }))} placeholder="15-character GSTIN" maxLength="15" /><small>Add the vendor's GST registration number.</small></label>
+              </div>
+            </div>
+            <div className="vendor-form-section">
+              <div className="vendor-section-heading"><span className="vendor-section-icon" aria-hidden="true"><Phone size={20} /></span><div><h3>Contact & address</h3><p>How to reach this supplier.<br /> These details are optional.</p></div></div>
+              <div className="vendor-fields-grid">
+                <label><span>Phone</span><input type="tel" autoComplete="tel" value={vendorDraft.phone} onChange={(event) => setVendorDraft((current) => ({ ...current, phone: event.target.value }))} placeholder="Contact number" /></label>
+                <label><span>Email</span><input type="email" autoComplete="email" value={vendorDraft.email} onChange={(event) => setVendorDraft((current) => ({ ...current, email: event.target.value }))} placeholder="vendor@example.com" /></label>
+                <label className="vendor-address-field"><span>Business address</span><textarea rows={3} autoComplete="street-address" value={vendorDraft.address} onChange={(event) => setVendorDraft((current) => ({ ...current, address: event.target.value }))} placeholder="Street address, city, state and PIN code" /></label>
+              </div>
+            </div>
+            {!inventoryWritesReady && <p className="inventory-local-save-note">Cloud inventory is loading. Saving is enabled after synchronization completes.</p>}
+            <div className="vendor-form-footer"><p><span aria-hidden="true">*</span> Vendor name is required.</p><div className="inventory-editor-actions">{(activeView !== "vendors" || vendorCreationFormOpen) && <button type="button" onClick={resetVendorEditor}>Cancel</button>}<button className="primary" type="submit" disabled={!inventoryWritesReady}><Save size={17} /> {inventoryWritesReady ? (editingVendorId ? "Save changes" : "Save vendor") : "Waiting for cloud sync"}</button></div></div>
+          </form>
+          </VendorFormSurface>
+        );
+
+  const productEditor = editorOpen && (
+          <div className="shift-modal-backdrop inventory-product-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) dismissProductEditor(); }}>
+          <form className="shift-modal inventory-editor inventory-product-modal master-product-dialog" noValidate onSubmit={(event) => event.preventDefault()} role="dialog" aria-modal="true" aria-label={editingId ? `Edit ${draft.name}` : "Create product"} onKeyDownCapture={handleProductFormEnterNavigation} onKeyDown={(event) => { if (event.key === "Escape") dismissProductEditor(); else handleProductFormArrowNavigation(event); }}>
+            <div className="inventory-editor-head inventory-product-header">
+              <div className="inventory-product-heading">
+                <div className="inventory-product-heading-icon" aria-hidden="true"><Boxes size={23} /></div>
+                <div>
+                  <span>Inventory / Product Master</span>
+                  <h3>{editingId ? `Edit ${draft.name}` : "New product"}</h3>
+                </div>
+              </div>
+              <button type="button" className="icon-button" onClick={() => dismissProductEditor(true)} title="Close editor" aria-label="Close editor"><X size={18} /></button>
+            </div>
+            <div className="inventory-product-body">
+            {!inventoryWritesReady && <p className="inventory-local-save-note" role="status">Cloud sync is reconnecting. New products can still be saved on this device and will synchronize automatically.</p>}
+            <section className="inventory-product-form-section">
+              <div className="inventory-product-section-head"><div><strong>Product details</strong></div><span>Name, identification &amp; tax</span></div>
+              <div className="inventory-form-grid inventory-product-details-grid">
+                <label className="inventory-product-auto-sku"><span>SKU / UVPRO barcode</span><input value={editingId ? draft.sku : "Auto-generated"} readOnly /></label>
+                <label className="inventory-product-name-field"><span>Product name</span><ProductNameSearch value={draft.name} products={productNameSearchProducts} editingId={editingId} onChange={(value) => updateDraft("name", value)} onSelect={useProductAsTemplate} /></label>
+                <label><span>EAN code</span><input value={draft.barcode || ""} maxLength="32" onChange={(event) => updateDraft("barcode", event.target.value.replace(/\s/g, ""))} placeholder="Scan or enter EAN code" /></label>
+                <label><span>HSN code</span><InventoryCombobox ariaLabel="HSN code" value={draft.hsnCode || ""} options={hsnProfileOptions} placeholder="Select or enter HSN code" onChange={updateProductHsnCode} /><small className="inventory-product-tax-help">{selectedHsnProfiles.length === 1 ? `Setup linked to GST ${selectedHsnProfiles[0].gstRate}%. You can change either field.` : selectedHsnProfiles.length > 1 ? "This HSN has multiple saved GST options; choose the applicable GST rate." : "Saved HSN values are suggested, or enter a different valid code."}</small></label>
+                <label><span>GST rate</span><select aria-label="GST rate" value={String(draft.gstRate ?? "")} onChange={(event) => updateProductGstRate(event.target.value)}><option value="">Select GST rate</option>{gstRateOptions.map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label>
+              </div>
+              {duplicateEanWarnings.length > 0 && <div className="inventory-ean-duplicate-warning" role="alert">
+                {duplicateEanWarnings.map((warning, index) => <p key={`${warning.label}-${index}`}>{warning.label} {warning.barcode} already belongs to {warning.owner.name}. If this is the same product, edit it and add the code under Additional EAN / MRP batches. Use a unique EAN for a different product.</p>)}
+              </div>}
+            </section>
+            <section className="inventory-product-form-section">
+              <div className="inventory-product-section-head"><div><strong>{isProductSellable(draft) ? "Pricing & stock control" : "Purchase cost & stock control"}</strong></div><span>{isProductSellable(draft) ? "Cost = Price + GST · Markup sets the selling price" : "Purchase cost = Price + GST · This asset is not sold"}</span></div>
+              <div className="inventory-form-grid inventory-product-prices-grid">
+                <label><span>{isProductSellable(draft) ? "Price (before GST)" : "Purchase price (before GST)"}</span><div className="inventory-money-input"><span>₹</span><input aria-label="Price before GST" type="number" min="0" step="0.0001" value={draft.price} onChange={(event) => updateDraft("price", event.target.value)} required={!editingId} /></div></label>
+                <label><span>{isProductSellable(draft) ? "Cost (price + GST)" : "Asset cost (price + GST)"}</span><div className="inventory-money-input"><span>₹</span><input type="text" value={productCost === null ? "" : productCost.toFixed(4)} readOnly aria-label="Cost including GST" /></div></label>
+                {isProductSellable(draft) && <>
+                  <label><span>Markup %</span><div className="inventory-money-input"><input type="number" min="0" step="0.01" value={draft.markupPercent} onChange={(event) => updateDraft("markupPercent", event.target.value)} placeholder="Enter %" aria-label="Markup percentage to calculate selling price" /><span>%</span></div></label>
+                  <label><span>MRP</span><div className="inventory-money-input"><span>₹</span><input type="number" min="0" step="0.01" value={draft.mrp} onChange={(event) => updateDraft("mrp", event.target.value)} required={isProductSellable(draft)} /></div></label>
+                  <label><span>Selling price</span><div className={`inventory-money-input${productSellingPriceAboveMrp ? " is-invalid" : ""}`}><span>₹</span><input type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.sellingPrice} onChange={(event) => updateDraft("sellingPrice", event.target.value)} aria-invalid={productSellingPriceAboveMrp} aria-describedby={productSellingPriceAboveMrp ? "inventory-selling-price-error" : undefined} required={isProductSellable(draft)} /></div></label>
+                  <label><span>Wholesale price (optional)</span><div className={`inventory-money-input${productWholesalePriceError ? " is-invalid" : ""}`}><span>₹</span><input aria-label="Wholesale price" type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.wholesalePrice ?? ""} onChange={(event) => updateDraft("wholesalePrice", event.target.value)} placeholder="Use retail price if blank" aria-invalid={Boolean(productWholesalePriceError)} aria-describedby={productWholesalePriceError ? "inventory-wholesale-price-error" : undefined} /></div></label>
+                  <label><span>E-commerce price (optional)</span><div className={`inventory-money-input${productEcommercePriceError ? " is-invalid" : ""}`}><span>₹</span><input aria-label="E-commerce price" type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.ecommercePrice ?? ""} onChange={(event) => updateDraft("ecommercePrice", event.target.value)} placeholder="Enter e-commerce price" aria-invalid={Boolean(productEcommercePriceError)} aria-describedby={productEcommercePriceError ? "inventory-ecommerce-price-error" : undefined} /></div></label>
+                  <label><span>Card price (optional)</span><div className={`inventory-money-input${productCardPriceError ? " is-invalid" : ""}`}><span>₹</span><input aria-label="Card price" type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.cardPrice ?? ""} onChange={(event) => updateDraft("cardPrice", event.target.value)} placeholder="Enter card price" aria-invalid={Boolean(productCardPriceError)} aria-describedby={productCardPriceError ? "inventory-card-price-error" : undefined} /></div></label>
+                </>}
+              </div>
+              {productWholesalePriceError && <p className="inventory-product-price-error" id="inventory-wholesale-price-error" role="alert">{productWholesalePriceError}</p>}
+              {productEcommercePriceError && <p className="inventory-product-price-error" id="inventory-ecommerce-price-error" role="alert">{productEcommercePriceError}</p>}
+              {productCardPriceError && <p className="inventory-product-price-error" id="inventory-card-price-error" role="alert">{productCardPriceError}</p>}
+              {isProductSellable(draft) && productSellingPriceAboveMrp && <p className="inventory-product-price-error" id="inventory-selling-price-error" role="alert">Selling price cannot be greater than MRP.</p>}
+              <div className="inventory-product-pricing-summary">
+                <label className="inventory-product-reorder"><span>Reorder level{draft.unit ? ` (${unitLabel(draft.unit)})` : ""} (optional)</span><input type="number" min="0" step="0.001" value={draft.reorder} onChange={(event) => updateDraft("reorder", event.target.value)} /></label>
+                <label className="inventory-product-unit"><span>Stock unit *</span><InventoryCombobox ariaLabel="Stock unit" value={draft.unit} options={unitOptions} placeholder="Select or type a unit" onChange={updateProductStockUnit} disabled={editingProductLinked} required /><small>{editingProductLinked ? `Production already tracks this product in ${unitLabel(items.find((item) => item.id === editingId)?.unit || draft.unit)}. Keep this stock unit. Once stock history exists, use a separate product for a different pack size.` : "Inventory is counted in this unit. If you buy packs, enter each pack's contents below."}</small></label>
+                {isProductSellable(draft) && <div className={`inventory-product-margin${productMargin.amount !== null && productMargin.amount < 0 ? " is-negative" : ""}`}>
+                  <div className="inventory-product-margin-caption"><Percent size={17} aria-hidden="true" /><div><strong>Profit margin</strong><small>Calculated from cost &amp; selling price</small></div></div>
+                  <label><span>Margin amount</span><div><span>₹</span><input type="text" value={productMargin.amount === null ? "" : productMargin.amount.toFixed(2)} placeholder="—" readOnly aria-label="Calculated margin amount" /></div></label>
+                  <label><span>Margin %</span><div><input type="text" value={productMargin.percentage === null ? "" : productMargin.percentage.toFixed(2)} placeholder="—" readOnly aria-label="Calculated margin percentage" /><span>%</span></div></label>
+                </div>}
+              </div>
+              {isProductPurchasable(draft) && (stockConversionEnabled || draft.productionConsumption) && <label className="inventory-production-toggle"><input type="checkbox" checked={Boolean(draft.productionConsumption)} onChange={(event) => updateDraft("productionConsumption", event.target.checked)} /><span><strong>Enable Production Consumption</strong><small>Optional. Sell this product normally and use its contents in kitchen recipes. Leave off for retail-only products.</small></span></label>}
+              {isProductPurchasable(draft) && draft.productionConsumption && <div className="inventory-product-contents">
+                <div><strong>Stock conversion &amp; pack size</strong><small>Purchases add unopened packs. Production uses loose contents first and opens packs automatically when needed.</small></div>
+                {productionUnitDefaults(draft.unit).baseUnit ? <p>{productionUnitDefaults(draft.unit).label}</p> : <div className="inventory-product-contents-fields">
+                  <label><span>Net quantity per pack *</span><input aria-label={`Quantity in one ${unitLabel(draft.unit || "purchase unit")}`} type="number" min="0.000000001" step="any" value={draft.productionContentQuantity ?? ""} onChange={(event) => updateProductionContentQuantity(event.target.value)} placeholder="e.g. 100" required /></label>
+                  <label><span>Quantity unit *</span><select aria-label="Contents unit" value={draft.productionContentUnit || ""} onChange={(event) => updateProductionContentUnit(event.target.value)} required><option value="">Choose unit</option>{productionContentUnits.map((measure) => <option key={measure.unit} value={measure.unit}>{measure.label}</option>)}</select></label>
+                </div>}
+                {standardPurchaseMeasure(draft.unit) && <div className="inventory-product-contents-fields">
+                  <label><span>1 pack contains (optional)</span><input aria-label="Quantity in one pack" type="number" min="0.000001" step="0.000001" value={productPackSize?.quantity ?? ""} onChange={(event) => updateProductPackSize({ quantity: event.target.value })} placeholder="e.g. 500" /></label>
+                  <label><span>Pack measure</span><select aria-label="Pack contents unit" value={productPackSize?.unit || (productionUnitDefaults(draft.unit).baseUnit === "g" ? "g" : productionUnitDefaults(draft.unit).baseUnit === "ml" ? "ml" : "piece")} onChange={(event) => updateProductPackSize({ unit: event.target.value })}>{productionUnitDefaults(draft.unit).baseUnit === "g" ? <><option value="g">g</option><option value="kg">kg</option></> : productionUnitDefaults(draft.unit).baseUnit === "ml" ? <><option value="ml">ml</option><option value="ltr">litre</option></> : <option value="piece">PCS</option>}</select></label>
+                </div>}
+                <small>Use a separate product and barcode for each pack size. Existing receipts keep their original size, price and expiry.</small>
+              </div>}
+              {isProductSellable(draft) && <div className="inventory-ean-mrp-options">
+                <div className="inventory-ean-mrp-heading"><div><strong>Additional EAN / MRP batches</strong><span>Use when this product has another EAN and MRP batch.</span></div><button type="button" onClick={() => setDraft((current) => ({ ...current, eanMrpOptions: [...(current.eanMrpOptions || []), { id: crypto.randomUUID(), barcode: "", mrp: "" }] }))}><Plus size={15} /> Add batch</button></div>
+                {(draft.eanMrpOptions || []).map((option, index) => <div className="inventory-ean-mrp-row" key={option.id || index}><label><span>Batch EAN code</span><input value={option.barcode || ""} maxLength="32" onChange={(event) => setDraft((current) => ({ ...current, eanMrpOptions: current.eanMrpOptions.map((entry) => entry.id === option.id ? { ...entry, barcode: event.target.value.replace(/\s/g, "") } : entry) }))} placeholder="Scan or enter EAN code" /></label><label><span>Batch MRP</span><div className="inventory-money-input"><span>₹</span><input type="number" min="0" step="0.01" value={option.mrp ?? ""} onChange={(event) => setDraft((current) => ({ ...current, eanMrpOptions: current.eanMrpOptions.map((entry) => entry.id === option.id ? { ...entry, mrp: event.target.value } : entry) }))} placeholder="Enter MRP" /></div></label><button className="inventory-ean-mrp-remove" type="button" onClick={() => setDraft((current) => ({ ...current, eanMrpOptions: current.eanMrpOptions.filter((entry) => entry.id !== option.id) }))} aria-label={`Remove EAN and MRP batch ${index + 1}`} title="Remove batch"><Trash2 size={16} /></button></div>)}
+                {!(draft.eanMrpOptions || []).length && <p className="inventory-ean-mrp-empty">The main EAN and MRP above are your first batch. Add another batch only when needed.</p>}
+              </div>}
+            </section>
+            <section className="inventory-product-form-section">
+              <div className="inventory-product-section-head"><div><strong>Classification &amp; sourcing</strong></div><span>Group product categories &amp; supplier</span></div>
+              <div className="inventory-form-grid">
+                <div className="inventory-category-field">
+                  <div className="inventory-category-head"><span>Department</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("department")} aria-expanded={inventorySetupCreator === "department"}><Plus size={14} /> Add</button></div>
+                  <InventoryCombobox ariaLabel="Department" value={draft.department || ""} options={departmentOptions} placeholder="Select or type department" onChange={updateProductDepartment} />
+                </div>
+                <div className="inventory-category-field">
+                  <div className="inventory-category-head"><span>Main category</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("category")} aria-expanded={inventorySetupCreator === "category"}><Plus size={14} /> Add</button></div>
+                  <InventoryCombobox ariaLabel="Main category" value={draft.category} options={categories} placeholder="Select or type category" onChange={updateProductCategory} />
+                </div>
+                <div className="inventory-category-field">
+                  <div className="inventory-category-head"><span>Sub-category</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("subcategory")} aria-expanded={inventorySetupCreator === "subcategory"}><Plus size={14} /> Add</button></div>
+                  <InventoryCombobox ariaLabel="Sub-category" value={draftSubcategorySelection} options={subcategoryComboOptions} placeholder="Select or type sub-category" onChange={(value) => value.startsWith("profile:") || value.startsWith("legacy:") ? selectCategoryProfile(value) : updateDraft("subcategory", value)} />
+                </div>
+                <div className="inventory-category-field">
+                  <div className="inventory-category-head"><span>Brand</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("brand")} aria-expanded={inventorySetupCreator === "brand"}><Plus size={14} /> Add</button></div>
+                  <InventoryCombobox ariaLabel="Brand" value={draft.brand || ""} options={brandOptions} placeholder="Select or enter brand" onChange={updateProductBrand} />
+                  <small className="inventory-product-tax-help">Choosing a saved brand fills its linked manufacturer when there is one.</small>
+                </div>
+                <div className="inventory-category-field">
+                  <div className="inventory-category-head"><span>Manufacturer</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("manufacturer")} aria-expanded={inventorySetupCreator === "manufacturer"}><Plus size={14} /> Add</button></div>
+                  <InventoryCombobox ariaLabel="Manufacturer" value={draft.manufacturer || ""} options={manufacturerChoiceOptions} placeholder="Select or enter manufacturer" onChange={updateProductManufacturer} optionListLabel={manufacturersForBrand.length ? "Linked manufacturers appear first" : "Manufacturers"} />
+                  <small className="inventory-product-tax-help">{manufacturersForBrand.length > 1 ? "Choose a linked manufacturer, or use another for this product." : "You can change the brand or manufacturer for this product without changing the saved link."}</small>
+                </div>
+                <div className="inventory-category-field">
+                  <div className="inventory-category-head"><span>Preferred vendor</span><button className="inventory-add-category" type="button" onClick={() => { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setQuickVendorFormOpen(true); }} aria-label="Add preferred vendor"><Plus size={14} /> Add</button></div>
+                  <InventoryCombobox ariaLabel="Preferred vendor" value={draft.preferredVendor || ""} options={vendors.map((vendor) => ({ value: vendor.name, label: vendor.name }))} allowCustom={false} placeholder="Search vendors" onChange={(value) => updateDraft("preferredVendor", value)} />
+                  {!vendors.length && <small>Add a vendor here or under Purchase → Vendor management.</small>}
+                </div>
+                {isProductSellable(draft) && <div className="inventory-plu-field">
+                  <div className="inventory-plu-head"><span>PLU</span><label className="product-toggle" title={draft.pluEnabled ? "Disable PLU" : "Enable PLU"}><input type="checkbox" aria-label="Enable automatic PLU" checked={Boolean(draft.pluEnabled)} onChange={(event) => setDraft((current) => ({ ...current, pluEnabled: event.target.checked, plu: event.target.checked ? (current.plu || nextAvailableProductPlu(items, editingId)) : "" }))} /><span /></label></div>
+                  {draft.pluEnabled ? <input value={draft.plu || nextAvailableProductPlu(items, editingId)} readOnly aria-label="PLU code" /> : <div className="inventory-plu-disabled">PLU disabled</div>}
+                  <small className="inventory-product-tax-help">Enable to generate a PLU automatically.</small>
+                </div>}
+                {isProductSellable(draft) && <div className="inventory-more-units-field">
+                  {(draft.alternateUnits || []).length > 0 && <label className="inventory-more-units-base"><span>Main product / stock unit</span><InventoryCombobox ariaLabel="More units main stock unit" value={draft.unit} options={unitOptions} allowCustom={false} disabled={editingProductLinked} placeholder="Select main unit" onChange={updateProductStockUnit} /><small>For a box of pens, choose Box here and PCS below.</small></label>}
+                  <div className="inventory-more-units-head"><div><span>More units</span><small>Sell this product by box, piece, carton, or pack with a separate MRP and selling price.</small></div><button type="button" onClick={addAlternateSellingUnit}><Plus size={14} /> Add unit</button></div>
+                  {(draft.alternateUnits || []).length ? <div className="inventory-more-units-list">{draft.alternateUnits.map((option, index) => {
+                    const conversionMode = option.conversionMode === "base_contains_unit" ? "base_contains_unit" : "unit_contains_base";
+                    const stockReduction = productUnitStockConversion(option);
+                    return <div className="inventory-more-unit-row" key={option.id || index}>
+                      <label className="inventory-more-unit-field"><span>Selling unit</span><InventoryCombobox ariaLabel={`Additional unit ${index + 1}`} value={option.name || ""} options={unitOptions.filter((unit) => String(unitLabel(unit)).toLowerCase() !== String(unitLabel(draft.unit)).toLowerCase())} placeholder="Select unit" onChange={(value) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, name: value, conversionMode: suggestedUnitRelationship(current.unit, value, entry.conversionMode) } : entry) }))} /></label>
+                      <label className="inventory-more-unit-field inventory-more-unit-relationship"><span>Conversion direction</span><select aria-label={`${option.name || "Additional unit"} conversion direction`} value={conversionMode} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, conversionMode: event.target.value } : entry) }))}><option value="unit_contains_base">1 {option.name || "selling unit"} contains {unitLabel(draft.unit || "stock units")}</option><option value="base_contains_unit">1 {unitLabel(draft.unit || "stock unit")} contains {option.name || "selling units"}</option></select></label>
+                      <label className="inventory-more-unit-field"><span>{conversionMode === "base_contains_unit" ? `${option.name || "Units"} in 1 ${unitLabel(draft.unit || "stock unit")}` : `${unitLabel(draft.unit || "Stock units")} in 1 ${option.name || "selling unit"}`}</span><input aria-label={`${option.name || "Additional unit"} conversion`} type="number" min="0.001" step="0.001" value={option.conversion ?? ""} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, conversion: event.target.value } : entry) }))} /></label>
+                      <label className="inventory-more-unit-field inventory-more-unit-price"><span>{option.name || "Unit"} MRP</span><div className="inventory-money-input"><span>₹</span><input aria-label={`${option.name || "Additional unit"} MRP`} type="number" min="0" step="0.01" value={option.mrp ?? ""} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, mrp: event.target.value } : entry) }))} /></div></label>
+                      <label className="inventory-more-unit-field inventory-more-unit-price"><span>{option.name || "Unit"} selling price</span><div className="inventory-money-input"><span>₹</span><input aria-label={`${option.name || "Additional unit"} selling price`} type="number" min="0" step="0.01" value={option.sellingPrice ?? ""} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, sellingPrice: event.target.value } : entry) }))} /></div></label>
+                      <button className="inventory-more-unit-remove" type="button" onClick={() => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.filter((entry) => entry.id !== option.id) }))} aria-label={`Remove ${option.name || "additional unit"}`} title="Remove unit"><Trash2 size={15} /></button>
+                      <small className="inventory-more-unit-preview">{conversionMode === "base_contains_unit" ? `1 ${unitLabel(draft.unit || "stock unit")} = ${option.conversion || "0"} ${option.name || "selling units"}.` : `1 ${option.name || "selling unit"} = ${option.conversion || "0"} ${unitLabel(draft.unit || "stock units")}.`} Selling 1 {option.name || "unit"} for {formatPreciseMoney(option.sellingPrice || 0)} reduces {Number(stockReduction || 0).toLocaleString("en-IN", { maximumFractionDigits: 4 })} {unitLabel(draft.unit || "stock units")}.</small>
+                    </div>;
+                  })}</div> : <div className="inventory-more-units-empty"><Boxes size={17} aria-hidden="true" /><span><strong>Add another selling unit</strong><small>Example: make Box the main unit, then set 1 box = 12 PCS with a separate PCS MRP and selling price.</small></span></div>}
+                </div>}
+              </div>
+            </section>
+            <section className="inventory-product-form-section inventory-product-availability-section">
+              <div className="inventory-product-section-head"><div><strong>Product availability</strong></div><span>Choose where this product can be used</span></div>
+              <div className="inventory-product-usage" aria-label="Product availability">
+                <div className="inventory-product-use-option">
+                  <span className="inventory-product-use-icon"><ShoppingCart size={17} /></span>
+                  <span className="inventory-product-use-copy"><strong>Purchasable</strong><small>Allow this item in purchase orders and stock receipts.</small></span>
+                  <span className={`inventory-product-use-state${isProductPurchasable(draft) ? " is-on" : ""}`}>{isProductPurchasable(draft) ? "On" : "Off"}</span>
+                  <label className="product-toggle" title={isProductPurchasable(draft) ? "Disable purchasing" : "Enable purchasing"}><input type="checkbox" role="switch" aria-label="Purchasable" checked={isProductPurchasable(draft)} onChange={(event) => setDraft((current) => ({ ...current, purchasable: event.target.checked }))} /><span /></label>
+                </div>
+                <div className="inventory-product-use-option">
+                  <span className="inventory-product-use-icon"><ReceiptText size={17} /></span>
+                  <span className="inventory-product-use-copy"><strong>Sellable</strong><small>Allow this item in POS bills and sales.</small></span>
+                  <span className={`inventory-product-use-state${isProductSellable(draft) ? " is-on" : ""}`}>{isProductSellable(draft) ? "On" : "Off"}</span>
+                  <label className="product-toggle" title={isProductSellable(draft) ? "Disable selling" : "Enable selling"}><input type="checkbox" role="switch" aria-label="Sellable" checked={isProductSellable(draft)} onChange={(event) => setDraft((current) => ({ ...current, sellable: event.target.checked, ...(!event.target.checked ? { pluEnabled: false, plu: "" } : {}) }))} /><span /></label>
+                </div>
+              </div>
+              {isProductPurchasable(draft) && !isProductSellable(draft) && <div className="inventory-product-asset-note" role="status"><Boxes size={17} /><span><strong>Purchase-only asset</strong><small>This product can be bought and tracked in stock, but it won’t appear in POS or sales.</small></span></div>}
+            </section>
+            </div>
+            <div className="inventory-product-footer">
+              <p><Boxes size={16} aria-hidden="true" /> Add stock later through batches or purchases.</p>
+              <div className="inventory-editor-actions">{editingId && <ProductBarcodeButton product={{ id: editingId, name: draft.name }} />}<button type="button" disabled={savingProduct} onClick={() => dismissProductEditor(true)}>Cancel</button><button className="primary" type="button" data-product-save onClick={saveItem} disabled={savingProduct}><Save size={17} /> {savingProduct ? "Saving…" : !inventoryWritesReady ? editingId ? "Save on this device" : "Create on this device" : editingId ? "Save changes" : "Create product"}</button></div>
+            </div>
+          </form>
+          {inventorySetupCreator && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeInventorySetupCreator(); }}>
+            <div className="shift-modal inventory-category-dialog" role="dialog" aria-modal="true" aria-label={`Add ${inventorySetupTypes[inventorySetupCreator]?.title || "product option"}`} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeInventorySetupCreator(); } }}>
+              <div className="shift-modal-head">
+                <h3>Create New {inventorySetupTypes[inventorySetupCreator]?.title}</h3>
+              </div>
+              <p className="inventory-category-dialog-copy">Create a {inventorySetupTypes[inventorySetupCreator]?.title.toLowerCase()} and it will be selected for this product.</p>
+              <label className="inventory-category-dialog-field"><span>Name *</span><input value={inventorySetupDraft} onChange={(event) => setInventorySetupDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); createInventorySetupValue(); } }} placeholder={`Enter ${inventorySetupTypes[inventorySetupCreator]?.title.toLowerCase()} name`} autoFocus required /></label>
+              <div className="inventory-editor-actions inventory-category-dialog-actions">
+                <button type="button" onClick={closeInventorySetupCreator}>Cancel</button>
+                <button className="primary" type="button" onClick={createInventorySetupValue} disabled={!inventoryWritesReady}><Save size={16} /> Create</button>
+              </div>
+            </div>
+          </div>}
+          </div>
+        );
+
+  if (activeView === "purchase-order") return <><div hidden={editorOpen}><PurchaseOrdersWorkspace
     orders={purchaseOrders}
     setOrders={setPurchaseOrders}
     vendors={vendors}
@@ -10655,11 +11470,13 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
     today={localDateKey()}
     onCreatePurchase={openPurchaseEntryFromOrder}
     getLastPurchaseCost={getLastPurchaseCost}
-  />;
+    onProductEditor={openPurchaseProduct}
+  /></div>{productEditor}{vendorEditor}</>;
 
   if (activeView === "vendor-settlements") return <VendorSettlementsView purchases={purchaseHistory} payments={vendorPayments} formatMoney={formatPreciseMoney} onOpenPurchase={() => onViewChange?.("purchase")} />;
 
   if (["category-setup", "tax-setup", "brand-setup"].includes(activeView)) return <InventoryCategorySetup
+    items={items}
     profiles={categoryProfiles}
     setProfiles={setCategoryProfiles}
     departments={departmentOptions}
@@ -10683,6 +11500,14 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   />;
 
   if (activeView === "plu") {
+    const downloadPluWorkbook = () => downloadXlsx("uvpro-plu-products",
+      ["Product name", "PLU number", "MRP", "Selling price", "SKU"],
+      visiblePluProducts.map((item) => {
+        const fields = getMasterProductFields(item);
+        const numericPrice = (value) => value === "" || value == null ? "" : Number(value);
+        return [item.name || "", String(item.plu || ""), numericPrice(fields.mrp),
+          numericPrice(fields.sellingPrice), String(item.sku || "")];
+      }), "PLU Products");
     const weighingProducts = allPluProducts.filter((item) => item.weightMachineEnabled).length;
     const pluCategories = new Set(allPluProducts.map((item) => item.category).filter(Boolean)).size;
     const inStockProducts = allPluProducts.filter((item) => getStatus(item) !== "Low stock").length;
@@ -10693,7 +11518,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
             <span className="inventory-title-icon"><QrCode size={24} /></span>
             <div><span>Inventory / Product identification</span><h2>PLU Products</h2><p>View every Product Master item with an active price look-up code.</p></div>
           </div>
-          <div className="inventory-head-actions"><button className="primary" type="button" onClick={() => { setPluPickerQuery(""); setSelectedPluProductId(""); setPluPickerOpen(true); }} disabled={!inventoryWritesReady}><Plus size={17} /> Add product to PLU</button><button type="button" onClick={() => onViewChange?.("create")}><Boxes size={17} /> Product Master</button></div>
+          <div className="inventory-head-actions"><button type="button" onClick={downloadPluWorkbook} disabled={!visiblePluProducts.length}><Download size={17} /> Download Excel</button><button className="primary" type="button" onClick={() => { setPluPickerQuery(""); setSelectedPluProductId(""); setPluPickerOpen(true); }} disabled={!inventoryWritesReady}><Plus size={17} /> Add product to PLU</button><button type="button" onClick={() => onViewChange?.("create")}><Boxes size={17} /> Product Master</button></div>
         </div>
         <div className="inventory-metrics plu-product-metrics">
           <article><span className="inventory-metric-icon"><QrCode size={21} /></span><div><small>PLU products</small><strong>{allPluProducts.length}</strong><em>Active price look-up codes</em></div></article>
@@ -10709,32 +11534,47 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
           <div className="inventory-search"><Search size={19} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by product, PLU, SKU, EAN, category, or brand" /></div>
           <span className="inventory-result-count">{visiblePluProducts.length} of {allPluProducts.length} products</span>
         </div>
+        <ProductViewControls products={allPluProducts} filterValue={masterFilterValue}
+            filters={masterFilters} onFiltersChange={setMasterFilters} sort={masterSort} onSortChange={setMasterSort}
+            columns={pluColumns} hiddenColumns={hiddenPluColumns} onColumnsChange={setHiddenPluColumns} title="PLU Products" />
         <div className="inventory-table-wrap">
           <table className="inventory-table plu-products-table">
-            <thead><tr><th>Product</th><th>PLU</th><th>SKU</th><th>EAN code</th><th>Weight machine</th><th>Selling price</th><th>Department</th><th>Category</th><th>Brand</th></tr></thead>
+            <thead><tr>{pluColumns.filter(([key]) => pluColumnVisible(key)).map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
             <tbody>
               {visiblePluProducts.map((item) => {
                 const productFields = getMasterProductFields(item);
                 return <tr key={item.id}>
-                  <td><div className="inventory-item-cell"><span>{String(item.name || "P").slice(0, 1).toUpperCase()}</span><div><strong>{item.name}</strong><small>{item.subcategory || "Product Master"}</small></div></div></td>
-                  <td><span className="product-plu-chip">{item.plu}</span></td>
-                  <td>{item.sku || "—"}</td>
-                  <td>{productFields.barcode || "—"}</td>
-                  <td><span className={`inventory-status ${item.weightMachineEnabled ? "healthy" : "watch"}`}>{item.weightMachineEnabled ? <CircleCheck size={14} /> : null}{item.weightMachineEnabled ? "Enabled" : "Disabled"}</span></td>
-                  <td>{productFields.sellingPrice === "" || productFields.sellingPrice === null || productFields.sellingPrice === undefined ? "—" : formatPreciseMoney(productFields.sellingPrice)}</td>
-                  <td>{item.department || "—"}</td>
-                  <td>{item.category || "—"}</td>
-                  <td>{item.brand || "—"}</td>
+                  {pluColumnVisible("product") && <td><div className="inventory-item-cell"><span>{String(item.name || "P").slice(0, 1).toUpperCase()}</span><div><strong>{item.name}</strong><small>{item.subcategory || "Product Master"}</small></div></div></td>}
+                  {pluColumnVisible("plu") && <td><span className="product-plu-chip">{item.plu}</span></td>}
+                  {pluColumnVisible("sku") && <td>{item.sku || "—"}</td>}
+                  {pluColumnVisible("ean") && <td>{productFields.barcode || "—"}</td>}
+                  {pluColumnVisible("weightMachine") && <td><span className={`inventory-status ${item.weightMachineEnabled ? "healthy" : "watch"}`}>{item.weightMachineEnabled ? <CircleCheck size={14} /> : null}{item.weightMachineEnabled ? "Enabled" : "Disabled"}</span></td>}
+                  {pluColumnVisible("sellingPrice") && <td>{productFields.sellingPrice === "" || productFields.sellingPrice === null || productFields.sellingPrice === undefined ? "—" : formatPreciseMoney(productFields.sellingPrice)}</td>}
+                  {pluColumnVisible("department") && <td>{item.department || "—"}</td>}
+                  {pluColumnVisible("category") && <td>{item.category || "—"}</td>}
+                  {pluColumnVisible("brand") && <td>{item.brand || "—"}</td>}
+                  {canManageAll && pluColumnVisible("actions") && <td><button type="button" className="batch-edit-action" disabled={!inventoryWritesReady}
+                    onClick={() => { setEditingPluId(String(item.id)); setPluEditValue(String(item.plu)); setPluEditError(""); }}><Pencil size={15} /> Edit PLU</button></td>}
                 </tr>;
               })}
-              {!visiblePluProducts.length && <tr><td className="inventory-empty" colSpan="9"><QrCode size={30} /><strong>{allPluProducts.length ? "No PLU products match your search" : "No PLU products yet"}</strong><span>{allPluProducts.length ? "Try another product name, PLU, SKU, EAN, category, or brand." : "Enable PLU for a product in Product Master and it will appear here automatically."}</span>{!allPluProducts.length && <button type="button" className="batch-reset-filters" onClick={() => onViewChange?.("create")}>Open Product Master</button>}</td></tr>}
+              {!visiblePluProducts.length && <tr><td className="inventory-empty" colSpan={pluColumns.filter(([key]) => pluColumnVisible(key)).length}><QrCode size={30} /><strong>{allPluProducts.length ? "No PLU products match your search or filters" : "No PLU products yet"}</strong><span>{allPluProducts.length ? "Try another search or clear the active filters." : "Enable PLU for a product in Product Master and it will appear here automatically."}</span>{!allPluProducts.length && <button type="button" className="batch-reset-filters" onClick={() => onViewChange?.("create")}>Open Product Master</button>}</td></tr>}
             </tbody>
           </table>
         </div>
+        {editingPluProduct && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditingPluId(""); }}>
+          <form className="shift-modal inventory-category-dialog" role="dialog" aria-modal="true" aria-label="Edit PLU number" onSubmit={savePluNumber}
+            onKeyDown={(event) => { if (event.key === "Escape") setEditingPluId(""); }}>
+            <div className="shift-modal-head"><div><span>{editingPluProduct.name}</span><h3>Edit PLU number</h3></div><button className="icon-button" type="button" aria-label="Close PLU edit" onClick={() => setEditingPluId("")}><X size={17} /></button></div>
+            <label className="inventory-category-dialog-field"><span>PLU number</span><input autoFocus inputMode="numeric" pattern="[0-9]+" required value={pluEditValue}
+              onChange={(event) => { setPluEditValue(event.target.value); setPluEditError(""); }} /></label>
+            {pluEditError && <p role="alert">{pluEditError}</p>}
+            <div className="inventory-editor-actions"><button type="button" onClick={() => setEditingPluId("")}>Cancel</button><button className="primary" type="submit" disabled={!inventoryWritesReady}><Save size={16} />Save PLU</button></div>
+          </form>
+        </div>}
         {pluPickerOpen && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closePluPicker(); }}>
           <section className="shift-modal plu-product-picker-dialog" role="dialog" aria-modal="true" aria-label="Add product to PLU" onKeyDown={(event) => { if (event.key === "Escape") closePluPicker(); }}>
             <div className="shift-modal-head"><div><span>PLU directory</span><h3>Add product to PLU</h3></div><button className="icon-button" type="button" onClick={closePluPicker} aria-label="Close PLU product picker"><X size={17} /></button></div>
-            <p className="inventory-category-dialog-copy">Choose a Product Master item. Its SKU will be used as the PLU when available; otherwise the next free PLU is assigned.</p>
+            <p className="inventory-category-dialog-copy">Choose a Product Master item. The next free PLU number, starting from 1, will be assigned.</p>
             <label className="plu-picker-search"><Search size={18} /><input autoFocus value={pluPickerQuery} onChange={(event) => setPluPickerQuery(event.target.value)} placeholder="Search all products by name, SKU, PLU, or EAN" /></label>
             <div className="plu-picker-list" role="listbox" aria-label="All Product Master products">
               {pluPickerProducts.map((product) => {
@@ -10757,23 +11597,23 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
   }
 
   return (
-    <section className={`screen inventory-screen${activeView === "variants" ? " inventory-batch-screen" : ""}`}>
-      {retainedPurchaseReturn.current && <div className="pos-food-stock-alert"><div><strong>Supplier return awaiting acknowledgement</strong><span>Recover the saved return before posting another one.</span></div><button type="button" onClick={async () => { try { await postKitchenPurchaseReturn(storeId, retainedPurchaseReturn.current.payload); retainedPurchaseReturn.current = null; localStorage.removeItem(returnRecoveryKey); closePurchaseReturn(); notify("Saved supplier return recovered"); } catch (error) { notify(error.message); } }}>Recover saved return</button></div>}
+    <section className={`screen inventory-screen${activeView === "variants" ? " inventory-batch-screen" : activeView === "create" ? " product-master-screen" : activeView === "vendors" ? " vendor-management-screen" : ""}`}>
+      {retainedPurchaseReturn.current && <div className="pos-food-stock-alert"><div><strong>Supplier return awaiting acknowledgement</strong><span>Recover the saved return before posting another one.</span></div><button type="button" onClick={async () => { try { await postKitchenPurchaseReturn(storeId, retainedPurchaseReturn.current.payload); retainedPurchaseReturn.current = null; localStorage.removeItem(returnRecoveryKey); closePurchaseReturn(); notify("Saved supplier return recovered"); } catch (error) { if (error.returnRejected) { retainedPurchaseReturn.current = null; localStorage.removeItem(returnRecoveryKey); } notify(error.message); } }}>Recover saved return</button></div>}
       <div className="inventory-page-head">
         <div className="inventory-title-block">
-          <span className="inventory-title-icon"><Boxes size={24} /></span>
-          <div><span>{activeView === "vendors" ? "Purchase setup" : activeView === "variants" ? "Inventory / Stock management" : activeView === "create" ? "Inventory setup" : "Stock control"}</span><h2>{activeView === "vendors" ? "Vendor management" : activeView === "variants" ? "Product batches" : activeView === "create" ? "Product Master" : "Inventory management"}</h2><p>{activeView === "vendors" ? "Create and maintain supplier details for purchase entries and returns." : activeView === "variants" ? "Every batch, its product, and available stock — in one place." : activeView === "create" ? "Create parent products and review every product already created." : "Monitor stock levels, reorder points, and inventory value for this branch."}</p></div>
+          <span className="inventory-title-icon">{activeView === "vendors" ? <Truck size={24} /> : <Boxes size={24} />}</span>
+          <div><span>{activeView === "purchase-return" ? "Purchase / Supplier returns" : activeView === "vendors" ? "Purchase / Vendors" : activeView === "variants" ? "Inventory / Stock management" : activeView === "create" ? "Inventory setup" : "Stock control"}</span><h2>{activeView === "purchase-return" ? "Purchase returns" : activeView === "vendors" ? (vendorCreationFormOpen ? (editingVendorId ? "Edit vendor" : "New vendor") : "Vendor management") : activeView === "variants" ? "Product batches" : activeView === "create" ? "Product Master" : "Inventory management"}</h2><p>{activeView === "purchase-return" ? "Review supplier returns and record returned stock." : activeView === "vendors" ? (vendorCreationFormOpen ? "Keep supplier information ready for your purchases and returns." : "Create and maintain supplier details for purchase entries and returns.") : activeView === "variants" ? "Every batch, its product, and available stock — in one place." : activeView === "create" ? "Create parent products and review every product already created." : "Monitor stock levels, reorder points, and inventory value for this branch."}</p></div>
         </div>
-        {activeView === "vendors" ? <div className="inventory-head-actions">
-          <button className={vendorCreationFormOpen ? "" : "primary"} type="button" onClick={() => { if (vendorCreationFormOpen) resetVendorEditor(); else { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setVendorCreationFormOpen(true); } }}>{vendorCreationFormOpen ? "Back to vendors" : <><Plus size={18} /> Add vendor</>}</button>
+        {activeView === "purchase-return" ? <div className="inventory-head-actions">{canManageAll && <button className="primary" type="button" onClick={openPurchaseReturn} disabled={purchaseReturnOpen}><Plus size={18} /> Make purchase return</button>}</div> : activeView === "vendors" ? <div className="inventory-head-actions">
+          <button className={vendorCreationFormOpen ? "" : "primary"} type="button" onClick={() => { if (vendorCreationFormOpen) resetVendorEditor(); else { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setVendorCreationFormOpen(true); } }}>{vendorCreationFormOpen ? <><ArrowLeft size={17} /> Back to vendors</> : <><Plus size={18} /> Add vendor</>}</button>
         </div> : <div className="inventory-head-actions">
           {activeView === "create" ? <>
             <input ref={productImportInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={chooseProductWorkbook} aria-label="Choose Product Master Excel workbook" />
             <button type="button" onClick={() => downloadProductWorkbook(true)}><Download size={17} /> Excel template</button>
             {canManageAll && <button type="button" onClick={() => productImportInput.current?.click()} disabled={!inventoryWritesReady}><Upload size={17} /> Import Excel</button>}
             <button type="button" onClick={() => downloadProductWorkbook()}><Download size={17} /> Export Excel</button>
-          </> : <button type="button" onClick={exportCsv}><Download size={17} /> Export CSV</button>}
-          {canManageAll && (activeView === "variants" ? <button className="primary" type="button" onClick={() => openNewVariant()}><Plus size={18} /> Add product batch</button> : activeView === "purchase" ? <button className="primary" type="button" onClick={openPurchase}><Plus size={18} /> Add purchase entry</button> : <button type="button" onClick={() => activeView === "create" ? openCreate() : onViewChange ? onViewChange("create", true) : openCreate()} disabled={activeView === "create" && editorOpen}><Plus size={18} /> {activeView === "create" ? "New product" : "Product Master"}</button>)}
+          </> : activeView === "purchase" ? <><input ref={purchaseExcelInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" aria-label="Choose purchase entry Excel workbook" onChange={choosePurchaseEntryWorkbook} /><button type="button" onClick={downloadPurchaseEntryTemplate}><Download size={17} /> Excel template</button><button type="button" onClick={() => purchaseExcelInput.current?.click()}><Upload size={17} /> Upload Excel</button><button type="button" onClick={exportPurchaseEntriesExcel}><Download size={17} /> Export Excel</button></> : <button type="button" onClick={exportCsv}><Download size={17} /> Export CSV</button>}
+          {canManageAll && (activeView === "variants" ? <button className="primary" type="button" onClick={() => openNewVariant()}><Plus size={18} /> Add product batch</button> : activeView === "purchase" ? <button className="primary" type="button" onClick={openPurchase}><Plus size={18} /> Add purchase entry</button> : <button className={activeView === "create" ? "product-master-new" : undefined} type="button" onClick={() => activeView === "create" ? openCreate() : onViewChange ? onViewChange("create", true) : openCreate()} disabled={activeView === "create" && editorOpen}><Plus size={18} /> {activeView === "create" ? "New product" : "Product Master"}</button>)}
         </div>}
       </div>
 
@@ -10781,7 +11621,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         <section className="product-import-dialog" role="dialog" aria-modal="true" aria-label="Review Product Master Excel import">
           <div className="product-import-head"><div><small>PRODUCT MASTER · EXCEL IMPORT</small><h3>Review products before import</h3><p>{importReview.fileName} · {importReview.results.length} rows · {importReview.results.filter((result) => result.errors.length).length} need correction · {importReview.importedCount || 0} imported</p></div><button type="button" onClick={() => setImportReview(null)} disabled={importBusy} aria-label="Close import review"><X size={19} /></button></div>
           <div className="product-import-guidance"><span>Fix the highlighted rows in Excel, then choose the corrected file. Leave SKU blank to assign a unique five-digit code.</span><details><summary>Import rules</summary><p>Required: name, stock unit, department, category, GST rate, purchase price, and MRP/selling price for sellable items. Optional columns can be left blank. Purchasable and Sellable default to Yes, Status defaults to Active, and new products start with zero stock. To upload stock quantities after import, open Inventory → Stock Taking → Edit stock quantities and use the stock Excel template.</p></details></div>
-          <div className="product-import-table"><table><thead><tr><th>Excel row</th><th>Product</th><th>SKU</th><th>Category / unit</th><th>Prices</th><th>Check</th></tr></thead><tbody>{(importReview.results.some((result) => result.errors.length) ? importReview.results.filter((result) => result.errors.length) : importReview.results).slice(0, 100).map((result) => <tr key={result.row} className={result.errors.length ? "has-error" : ""}><td>{result.row}</td><td><strong>{result.product.name || "Missing name"}</strong></td><td>{result.product.sku || "Auto assign"}</td><td>{result.product.category || "—"} · {result.product.unit || "—"}</td><td>₹{result.product.price} purchase · ₹{result.product.sellingPrice} sale</td><td>{result.errors.length ? result.errors.join("; ") : "Ready"}</td></tr>)}</tbody></table></div>
+          <div className="product-import-table"><table><thead><tr><th>Excel row</th><th>Product</th><th>SKU</th><th>Category / unit</th><th>Prices</th><th>Check</th></tr></thead><tbody>{(importReview.results.some((result) => result.errors.length) ? importReview.results.filter((result) => result.errors.length) : importReview.results).slice(0, 100).map((result) => <tr key={result.row} className={result.errors.length ? "has-error" : ""}><td>{result.row}</td><td><strong>{result.product.name || "Missing name"}</strong></td><td>{result.product.sku || "Auto assign"}</td><td>{result.product.category || "—"} · {unitLabel(result.product.unit || "—")}</td><td>₹{result.product.price} purchase · ₹{result.product.sellingPrice} sale</td><td>{result.errors.length ? result.errors.join("; ") : "Ready"}</td></tr>)}</tbody></table></div>
           <p className="product-import-table-summary">Showing up to 100 {importReview.results.some((result) => result.errors.length) ? "rows needing correction" : "preview rows"} · {importReview.results.length} rows checked · Imports run in batches of 500</p>
           <div className="product-import-actions"><button type="button" onClick={() => downloadProductWorkbook(true)}>Download template</button><button type="button" onClick={() => productImportInput.current?.click()} disabled={importBusy}>Choose corrected file</button><button type="button" onClick={() => setImportReview(null)} disabled={importBusy}>Cancel</button><button type="button" className="primary" onClick={saveProductWorkbook} disabled={importBusy || importReview.results.some((result) => result.errors.length)}>{importBusy ? `Importing ${importReview.importedCount || 0} / ${importReview.results.length}…` : importReview.importedCount ? `Import remaining ${importReview.results.length - importReview.importedCount}` : `Import ${importReview.results.length} products`}</button></div>
         </section>
@@ -10792,7 +11632,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         <article><span className="inventory-metric-icon"><PackageSearch size={21} /></span><div><small>Linked products</small><strong>{batchProductCount}</strong><em>Products with batches</em></div></article>
         <article className={productVariants.length > batchesInStock ? "watch" : ""}><span className="inventory-metric-icon"><AlertTriangle size={21} /></span><div><small>Out of stock</small><strong>{productVariants.length - batchesInStock}</strong><em>Stock-tracked batches with no stock</em></div></article>
         <article className="batch-value-metric"><span className="inventory-metric-icon"><BadgeIndianRupee size={21} /></span><div><small>Batch stock value</small><strong>{formatMoney(batchStockValue)}</strong><em>At Product Master cost</em></div></article>
-      </div> : activeView !== "vendors" && <div className="inventory-metrics">
+      </div> : activeView !== "vendors" && activeView !== "purchase-return" && <div className="inventory-metrics">
         <article><span className="inventory-metric-icon"><PackageSearch size={21} /></span><div><small>Total items</small><strong>{variantParentProducts.length}</strong><em>Tracked materials</em></div></article>
         <article className="danger"><span className="inventory-metric-icon"><AlertTriangle size={21} /></span><div><small>Low stock</small><strong>{lowCount}</strong><em>Requires attention</em></div></article>
         <article className="watch"><span className="inventory-metric-icon"><Gauge size={21} /></span><div><small>Watch list</small><strong>{watchCount}</strong><em>Near reorder level</em></div></article>
@@ -10802,48 +11642,43 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       {activeView === "stock" && ["Low stock", "Negative stock", "Stock alerts"].includes(filter) && <section className="panel inventory-workspace" aria-label={filter === "Stock alerts" ? filter : `${filter} products`}>
         <div className="purchase-history-head"><div><span>Stock control</span><h3>{filter === "Stock alerts" ? filter : `${filter} products`}</h3></div><button type="button" onClick={() => setFilter("All")}>Close list</button></div>
         <div className="inventory-table-wrap"><table className="inventory-table"><thead><tr><th>Product</th><th>Quantity</th><th>Reorder at</th><th>Status</th></tr></thead><tbody>
-          {visibleMasterPage.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{formatQuantity(inventoryProductStock(item, items, inventoryStockIndex))} {item.unit || "units"}</td><td>{formatQuantity(getMasterProductFields(item).reorder)} {item.unit || "units"}</td><td><span className="inventory-status low-stock"><AlertTriangle size={14} /> {filter === "Stock alerts" ? inventoryStockAlert(item, items, inventoryStockIndex) : filter}</span></td></tr>)}
+          {visibleMasterPage.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{formatQuantity(inventoryProductStock(item, items, inventoryStockIndex))} {unitLabel(item.unit || "units")}</td><td>{formatQuantity(getMasterProductFields(item).reorder)} {unitLabel(item.unit || "units")}</td><td><span className="inventory-status low-stock"><AlertTriangle size={14} /> {filter === "Stock alerts" ? inventoryStockAlert(item, items, inventoryStockIndex) : filter}</span></td></tr>)}
           {!visibleMasterProducts.length && <tr><td className="inventory-empty" colSpan="4">{filter === "Negative stock" ? "No products currently have negative stock." : "No products are currently at or below their reorder level."}</td></tr>}
         </tbody></table></div>
         {inventoryPager(visibleMasterProducts.length)}
       </section>}
 
-      {activeView !== "stock" && <div className="panel inventory-workspace">
+      {activeView !== "stock" && (activeView !== "purchase-return" || purchaseReturnOpen) && <div className={`panel inventory-workspace${activeView === "vendors" && vendorCreationFormOpen ? " vendor-form-workspace" : ""}`}>
         {activeView === "variants" && <>
           <div className="batch-list-heading">
-            <div><h3>Created product batches <span className="batch-count">{allProductBatches.length}</span></h3><p>EAN/MRP batches and stock-tracked batches linked to Product Master.</p></div>
+            <div><h3>Products with batches <span className="batch-count">{batchProductCount}</span></h3><p>Select a product to view its batches.</p></div>
             <span className="batch-list-note"><Boxes size={16} /> Linked to Product Master</span>
           </div>
           <div className="inventory-toolbar batch-toolbar">
             <div className="inventory-search"><Search size={18} /><input aria-label="Search product batches" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search product, batch, SKU or barcode…" />{query && <button type="button" className="batch-clear-search" aria-label="Clear batch search" onClick={() => setQuery("")}><X size={15} /></button>}</div>
             <div className="inventory-filter batch-stock-filter" role="group" aria-label="Filter batches by stock">{["All batches", "In stock", "Out of stock"].map((value) => <button type="button" key={value} className={batchStockFilter === value ? "active" : ""} aria-pressed={batchStockFilter === value} onClick={() => setBatchStockFilter(value)}>{value}</button>)}</div>
           </div>
-          <div className="inventory-table-wrap variant-list-wrap">
-            <table className="inventory-table variant-list-table" aria-label="Created product batches">
-              <thead><tr><th scope="col">Product</th><th scope="col">Batch details</th><th scope="col">Current stock</th><th scope="col">GST</th><th scope="col">Availability</th><th scope="col">Actions</th></tr></thead>
-              <tbody>
-                {visibleProductBatches.map((item) => {
-                  const parent = items.find((entry) => entry.id === item.parentProductId);
-                  const productName = parent?.name || item.parentProductName || "Parent product removed";
-                  const inStock = Number(item.stock || 0) > 0;
-                  const gstRate = parent?.gstRate ?? item.gstRate;
-                  const eanMrpSummary = item.productEanMrpBatch
-                    ? `${item.barcode || "EAN not set"} · ${item.batchMrp === "" || item.batchMrp === null || item.batchMrp === undefined ? "MRP not set" : `MRP ${formatMoney(Number(item.batchMrp))}`}`
-                    : getProductEanMrpSummary(parent || item);
-                  return <tr key={item.id}>
-                    <td data-label="Product"><div className="inventory-item-cell batch-product-cell"><span aria-hidden="true">{productName.charAt(0).toUpperCase()}</span><div><strong>{productName}</strong><small>{[parent?.category || item.category, parent?.subcategory || item.subcategory].filter(Boolean).join(" / ") || "Uncategorized"}</small></div></div></td>
-                    <td data-label="Batch details"><div className="batch-identity"><strong>{item.variantLabel || item.name}</strong><small>SKU {item.sku || "—"}</small><small className="batch-ean-mrp-summary">{eanMrpSummary}</small></div></td>
-                    <td data-label="Current stock">{item.productEanMrpBatch ? <span className="batch-tax">Not tracked</span> : <div className="batch-quantity"><strong>{formatQuantity(item.stock)}</strong><span>{item.unit}</span></div>}</td>
-                    <td data-label="GST"><span className="batch-tax">{gstRate === "" || gstRate === null || gstRate === undefined ? "—" : `${Number(gstRate)}%`}</span></td>
-                    <td data-label="Availability"><span className={`batch-availability${inStock || item.productEanMrpBatch ? "" : " is-empty"}`}><span aria-hidden="true" />{item.productEanMrpBatch ? "Configured" : inStock ? "In stock" : "Out of stock"}</span></td>
-                    <td data-label="Actions"><div className="inventory-row-actions">{item.productEanMrpBatch ? <button type="button" onClick={() => parent && openEdit(parent)} title={`Edit ${productName} in Product Master`} aria-label={`Edit ${productName} in Product Master`}><Pencil size={16} /></button> : <><button type="button" onClick={() => openVariantEdit(item)} title={`Edit ${item.name}`} aria-label={`Edit ${item.name}`}><Pencil size={16} /></button><button className={isProductEnabled(item) ? "product-disable-action" : "product-enable-action"} type="button" disabled={savingProduct || !inventoryWritesReady} onClick={() => toggleProductStatus(item)} title={(isProductEnabled(item) ? "Disable " : "Enable ") + item.name} aria-label={(isProductEnabled(item) ? "Disable " : "Enable ") + item.name}>{isProductEnabled(item) ? "Disable" : "Enable"}</button></>}</div></td>
-                  </tr>;
-                })}
-                {!visibleProductBatches.length && <tr><td className="inventory-empty" colSpan="6"><PackageSearch size={30} /><strong>{allProductBatches.length ? "No matching batches" : "Your batches will appear here"}</strong><span>{allProductBatches.length ? "Try another search or choose a different stock filter." : "Add an EAN/MRP batch in Product Master or add a stock-tracked batch here."}</span>{allProductBatches.length > 0 && <button type="button" className="batch-reset-filters" onClick={() => { setQuery(""); setBatchStockFilter("All batches"); }}>Clear filters</button>}</td></tr>}
-              </tbody>
-            </table>
+          <div className="batch-product-directory">
+            {Array.from(batchesByProduct, ([productId, batches]) => {
+              const parent = variantParentProducts.find((entry) => String(entry.id) === productId);
+              const first = batches[0];
+              const productName = parent?.name || first.parentProductName || "Parent product removed";
+              const category = [parent?.category || first.category, parent?.subcategory || first.subcategory].filter(Boolean).join(" / ");
+              return <button className="batch-product-group" type="button" key={productId} aria-haspopup="dialog" aria-label={`View batches for ${productName}`} onClick={() => setBatchDetailsId(productId)}>
+                  <span className="batch-group-name"><strong>{productName}</strong><small>{[parent?.sku && `SKU ${parent.sku}`, category].filter(Boolean).join(" · ")}</small></span>
+                  <span className="batch-count">{batches.length} {batches.length === 1 ? "batch" : "batches"}</span>
+                  <ChevronRight size={17} aria-hidden="true" />
+                </button>;
+            })}
+            {!batchesByProduct.size && <div className="inventory-empty"><PackageSearch size={30} /><strong>{allProductBatches.length ? "No matching batches" : "Your batches will appear here"}</strong><span>{allProductBatches.length ? "Try another search or choose a different stock filter." : "Add an EAN/MRP batch in Product Master or add a stock-tracked batch here."}</span>{allProductBatches.length > 0 && <button type="button" className="batch-reset-filters" onClick={() => { setQuery(""); setBatchStockFilter("All batches"); }}>Clear filters</button>}</div>}
           </div>
           <div className="batch-list-footer"><span role="status">Showing <strong>{visibleProductBatches.length}</strong> of <strong>{allProductBatches.length}</strong> batches</span><span>EAN/MRP values are managed in Product Master; stock filters apply to stock-tracked batches.</span></div>
+          {batchDetailsId !== null && <ProductBatchDetails
+            parent={variantParentProducts.find((item) => String(item.id) === batchDetailsId)} batches={selectedBatches}
+            onClose={() => setBatchDetailsId(null)} formatQuantity={formatQuantity} disableStatusChange={savingProduct || !inventoryWritesReady}
+            onEditProduct={(product) => { setBatchDetailsId(null); openEdit(product); }}
+            onEditBatch={(batch) => { setBatchDetailsId(null); openVariantEdit(batch); }}
+            onToggleStatus={toggleProductStatus} />}
           {variantEditorOpen && <div className="shift-modal-backdrop inventory-product-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeVariantEditor(); }}>
             <form className="shift-modal inventory-editor inventory-product-modal variant-product-modal" onSubmit={saveVariant} role="dialog" aria-modal="true" aria-label={editingVariantId ? "Edit product batch" : "Add product batch"} onKeyDown={(event) => { if (event.key === "Escape") closeVariantEditor(); }}>
               <div className="inventory-editor-head inventory-product-header">
@@ -10866,25 +11701,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
             </form>
           </div>}
         </>}
-        {((activeView === "vendors" && vendorCreationFormOpen) || quickVendorFormOpen) && (
-          <VendorFormSurface modal={quickVendorFormOpen} onClose={resetVendorEditor}>
-          <form className={activeView === "vendors" ? "inventory-editor vendor-editor" : "inventory-editor vendor-editor vendor-editor-quick"} onSubmit={createVendor}>
-            <div className="inventory-editor-head">
-              <div><span>{editingVendorId ? "Vendor master" : activeView === "vendors" ? "Purchase setup" : "Quick add"}</span><h3>{editingVendorId ? "Edit vendor" : activeView === "vendors" ? "Vendor creation" : "Create vendor"}</h3><p>{editingVendorId ? "Update the supplier details used in new purchase entries and returns." : "Save supplier details once, then select the vendor in purchase entries and returns."}</p></div>
-              {activeView !== "vendors" && <button type="button" className="icon-button" onClick={resetVendorEditor} title="Close vendor form" aria-label="Close vendor form"><X size={18} /></button>}
-            </div>
-            <div className="purchase-meta-grid">
-              <label><span>Vendor name</span><input autoFocus={activeView === "vendors" || quickVendorFormOpen} value={vendorDraft.name} onChange={(event) => setVendorDraft((current) => ({ ...current, name: event.target.value }))} placeholder="Vendor or supplier name" required /></label>
-              <label><span>GSTIN (optional)</span><input value={vendorDraft.gstin} onChange={(event) => setVendorDraft((current) => ({ ...current, gstin: event.target.value.replace(/\s+/g, "").toUpperCase().slice(0, 15) }))} placeholder="15-character GSTIN" maxLength="15" /></label>
-              <label><span>Phone</span><input type="tel" value={vendorDraft.phone} onChange={(event) => setVendorDraft((current) => ({ ...current, phone: event.target.value }))} placeholder="Contact number" /></label>
-              <label><span>Email</span><input type="email" value={vendorDraft.email} onChange={(event) => setVendorDraft((current) => ({ ...current, email: event.target.value }))} placeholder="vendor@example.com" /></label>
-              <label><span>Address</span><input value={vendorDraft.address} onChange={(event) => setVendorDraft((current) => ({ ...current, address: event.target.value }))} placeholder="Business address" /></label>
-            </div>
-            {!inventoryWritesReady && <p className="inventory-local-save-note">Cloud inventory is loading. Saving is enabled after synchronization completes.</p>}
-            <div className="inventory-editor-actions">{(activeView !== "vendors" || vendorCreationFormOpen) && <button type="button" onClick={resetVendorEditor}>Cancel</button>}<button className="primary" type="submit" disabled={!inventoryWritesReady}><Save size={17} /> {inventoryWritesReady ? (editingVendorId ? "Save changes" : "Save vendor") : "Waiting for cloud sync"}</button></div>
-          </form>
-          </VendorFormSurface>
-        )}
+        {vendorEditor}
         {activeView === "vendors" && !vendorCreationFormOpen && <div className="inventory-table-wrap vendor-list-wrap">
           <table className="inventory-table vendor-list-table">
             <thead><tr><th>Vendor</th><th>GSTIN</th><th>Phone</th><th>Email</th><th>Address</th><th>Actions</th></tr></thead>
@@ -10895,14 +11712,14 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
           </table>
         </div>}
         {purchaseOpen && <div className="purchase-entry-modal-backdrop" role="presentation">
-          <form className="inventory-editor purchase-editor purchase-entry-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-entry-dialog-title" onSubmit={editingPostedPurchaseId ? savePostedPurchase : savePurchaseDraft} onKeyDown={handlePurchaseArrowNavigation}>
+          <form className="inventory-editor purchase-editor purchase-entry-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-entry-dialog-title" onSubmit={(event) => event.preventDefault()} onKeyDownCapture={handlePurchaseFormEnterNavigation} onKeyDown={handlePurchaseArrowNavigation}>
             <div className="inventory-editor-head">
               <div><span>{editingPostedPurchaseId ? "Approved purchase" : editingPurchaseDraftId ? "Purchase draft" : "Goods receipt"}</span><h3 id="purchase-entry-dialog-title">{editingPostedPurchaseId ? `Edit ${editingPostedPurchaseId}` : editingPurchaseDraftId ? "Review purchase draft" : "New purchase entry"}</h3><p>Drafts and submissions do not change stock. Approval posts the purchase to inventory.</p></div>
               <button type="button" className="icon-button" onClick={closePurchase} title="Close purchase entry" aria-label="Close purchase entry"><X size={18} /></button>
             </div>
             {!inventoryWritesReady && <p className="inventory-local-save-note">Cloud inventory is loading. You can save this draft on this device; submission and stock posting remain locked until synchronization completes.</p>}
             <div className="purchase-meta-grid">
-              <label><div className="inventory-category-head"><span>Vendor</span><button className="inventory-add-category" type="button" onClick={() => { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setQuickVendorFormOpen(true); }}><Plus size={13} /> New vendor</button></div><select autoFocus value={purchaseDraft.supplier} onChange={(event) => { const supplier = event.target.value; setPurchaseDraft((current) => current.supplier === supplier ? current : { ...current, supplier, purchaseOrderId: "", purchaseOrderNumber: "" }); }} required><option value="">Select a vendor</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.name}>{vendor.name}</option>)}</select></label>
+              <label><div className="inventory-category-head"><span>Vendor</span><button className="inventory-add-category" type="button" onClick={() => { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setQuickVendorFormOpen(true); }}><Plus size={13} /> New vendor</button></div><select autoFocus value={purchaseDraft.supplier} onChange={(event) => { const supplier = event.target.value; setPurchaseRecallSource(""); setPurchaseDraft((current) => current.supplier === supplier ? current : { ...current, supplier, purchaseOrderId: "", purchaseOrderNumber: "" }); }} required><option value="">Select a vendor</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.name}>{vendor.name}</option>)}</select></label>
               <label className="purchase-order-link-field"><span>Purchase order</span><select aria-label="Purchase order" value={purchaseDraft.purchaseOrderId || ""} onChange={(event) => loadPurchaseOrderIntoEntry(event.target.value)} disabled={Boolean(editingPostedPurchaseId)}><option value="">Without purchase order</option>{receivablePurchaseOrders.map((order) => <option key={order.id} value={order.id}>{order.poNumber} · {order.itemCount || order.lines?.length || 0} items</option>)}</select><small>{purchaseDraft.purchaseOrderNumber ? `${purchaseDraft.purchaseOrderNumber} linked; outstanding quantities are loaded. Enter actual quantities received.` : !purchaseDraft.supplier ? "Select a vendor to view its open POs." : receivablePurchaseOrders.length ? "Select an open PO to load its outstanding quantities." : "No open POs for this vendor."}</small></label>
               <label><span>Bill type</span><select value={purchaseDraft.billType ?? "revenue"} onChange={(event) => setPurchaseDraft((current) => ({ ...current, billType: event.target.value }))}><option value="revenue">Revenue (with tax)</option><option value="urd">URD (without tax)</option></select></label>
               <label><span>Supplier invoice number *</span><input aria-label="Supplier invoice number" value={purchaseDraft.invoice} onChange={(event) => setPurchaseDraft((current) => ({ ...current, invoice: event.target.value }))} placeholder="e.g. INV-1042" required /></label>
@@ -10910,14 +11727,26 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
               <label><span>Notes</span><input value={purchaseDraft.notes} onChange={(event) => setPurchaseDraft((current) => ({ ...current, notes: event.target.value }))} placeholder="Optional delivery note" /></label>
             </div>
             <div className="purchase-lines-head">
-              <div><strong>Purchased items</strong><span>{productionLedgerConfigured ? "Create products in Product Master and enter the contents of one purchase unit there. Production stock is linked when saved." : "Select an existing material or create it directly from this invoice."}</span></div>
-              <button type="button" onClick={addPurchaseLine}><Plus size={16} /> Add line</button>
+              <div><strong>Purchased items</strong><span>{productionLedgerConfigured ? "Select a product, or use Add product on a line to create one in Product Master." : "Select an existing material or create it directly from this invoice."}</span></div>
+              <div className="purchase-lines-actions"><button type="button" onClick={downloadPurchaseEntryTemplate}><Download size={16} /> Excel template</button><button type="button" onClick={() => purchaseExcelInput.current?.click()} disabled={Boolean(editingPostedPurchaseId)}><Upload size={16} /> Upload Excel</button><button type="button" aria-expanded={purchaseRecallOpen} aria-controls="purchase-entry-recall-panel" onClick={() => setPurchaseRecallOpen((open) => !open)}><RotateCcw size={16} /> Recall previous</button><button type="button" onClick={addPurchaseLine}><Plus size={16} /> Add line</button></div>
             </div>
-            <div className="purchase-sheet-help">Product Master supplies the quantity in each purchase unit; Production tracks its kitchen stock. Enter quantity and cost per purchase unit. Use Tab or arrow keys to move between cells.</div>
-            <div className="purchase-sheet-scroll" role="region" aria-label="Purchased items spreadsheet" tabIndex="0" onKeyDown={handlePurchaseLineKeyDown}>
+            {purchaseExcelReview && <section className="purchase-entry-excel-review" aria-label="Review purchase Excel upload">
+              <div><strong>Review Excel upload</strong><span>{purchaseExcelReview.name} · {purchaseExcelReview.results.length} lines · {purchaseExcelReview.results.filter((row) => row.errors.length).length} errors</span></div>
+              <div className="purchase-entry-excel-review-list">{purchaseExcelReview.results.slice(0, 50).map((row) => <p key={row.row} className={row.errors.length ? "has-error" : ""}><strong>Row {row.row} · {row.product?.name || row.sku || "Unknown product"}</strong><span>{row.errors.length ? row.errors.join("; ") : `${row.quantity} ${row.option?.name || row.product?.unit || ""} · ₹${row.unitCost} per unit`}</span></p>)}</div>
+              {purchaseExcelReview.results.length > 50 && <small>Showing the first 50 rows. All {purchaseExcelReview.results.length} rows were checked.</small>}
+              <div className="purchase-entry-excel-review-actions"><button type="button" onClick={() => setPurchaseExcelReview(null)}>Cancel</button><button type="button" onClick={() => purchaseExcelInput.current?.click()}>Choose corrected file</button><button className="primary" type="button" disabled={purchaseExcelReview.results.some((row) => row.errors.length)} onClick={addPurchaseExcelLines}>Add {purchaseExcelReview.results.length} lines to draft</button></div>
+            </section>}
+            {purchaseRecallOpen && <section id="purchase-entry-recall-panel" className="purchase-entry-recall" aria-label="Recall previous purchase">
+              <div className="purchase-entry-recall-heading"><strong>Recall purchase items</strong><span>{purchaseDraft.supplier ? `Choose a previous purchase for ${purchaseDraft.supplier}.` : "Choose a vendor first to see its previous purchases."}</span></div>
+              <div className="purchase-entry-recall-types" role="group" aria-label="Recall source type"><button type="button" className={purchaseRecallType === "entry" ? "active" : ""} aria-pressed={purchaseRecallType === "entry"} onClick={() => { setPurchaseRecallType("entry"); setPurchaseRecallSource(""); }}>Purchase entries</button><button type="button" className={purchaseRecallType === "order" ? "active" : ""} aria-pressed={purchaseRecallType === "order"} onClick={() => { setPurchaseRecallType("order"); setPurchaseRecallSource(""); }}>Purchase orders</button></div>
+              {purchaseDraft.supplier && ((purchaseRecallType === "entry" ? previousPurchaseEntries : previousPurchaseOrders).length ? <div className="purchase-entry-recall-controls"><select aria-label={purchaseRecallType === "entry" ? "Previous purchase entry" : "Previous purchase order"} value={purchaseRecallSource} onChange={(event) => setPurchaseRecallSource(event.target.value)}><option value="">{purchaseRecallType === "entry" ? "Select a purchase entry" : "Select a purchase order"}</option>{(purchaseRecallType === "entry" ? previousPurchaseEntries : previousPurchaseOrders).map((source) => <option key={source.key} value={source.key}>{source.label}</option>)}</select><button type="button" disabled={!purchaseRecallSource} onClick={recallPurchaseLines}><RotateCcw size={16} /> Add recalled items</button></div> : <span>No previous {purchaseRecallType === "entry" ? "purchase entries" : "purchase orders"} found for this vendor.</span>)}
+              <small>Recall copies item lines into this entry. To receive against an open PO, use Purchase order above.</small>
+            </section>}
+            <div className="purchase-sheet-help">Product Master supplies the quantity in each purchase unit; Production tracks its kitchen stock. Enter quantity and cost per purchase unit. Use Enter, Tab or arrow keys to move between fields. Enter on the last row’s GST adds a new line.</div>
+            <div className="purchase-sheet-scroll" role="region" aria-label="Purchased items spreadsheet" tabIndex="0">
               <table className="purchase-entry-sheet">
-                <colgroup><col className="sheet-number" /><col className="sheet-item" /><col className="sheet-unit" /><col className="sheet-quantity" /><col className="sheet-price" /><col className="sheet-discount" /><col className="sheet-price" /><col className="sheet-tax" /><col className="sheet-net" /><col className="sheet-total" /><col className="sheet-action" /></colgroup>
-                <thead><tr><th scope="col">#</th><th scope="col">Item</th><th scope="col">Purchase unit</th><th scope="col">Qty / packs</th><th scope="col">Cost / unit</th><th scope="col">Disc. %</th><th scope="col">Selling / unit</th><th scope="col">GST %</th><th scope="col">Net cost / unit<small>Incl. GST</small></th><th scope="col">Line total<small>Incl. GST</small></th><th scope="col"><span className="purchase-sheet-label">Remove</span></th></tr></thead>
+                <colgroup><col className="sheet-number" /><col className="sheet-item" /><col className="sheet-unit" /><col className="sheet-quantity" /><col className="sheet-price" /><col className="sheet-discount" /><col className="sheet-price" /><col className="sheet-tax" /><col className="sheet-comparison" /><col className="sheet-net" /><col className="sheet-total" /><col className="sheet-action" /></colgroup>
+                <thead><tr><th scope="col">#</th><th scope="col">Item</th><th scope="col">Purchase unit</th><th scope="col">Qty / packs</th><th scope="col">Cost / unit</th><th scope="col">Disc. %</th><th scope="col">Selling / unit</th><th scope="col">GST %</th><th scope="col">Last purchase cost<small>Net · excl. GST</small></th><th scope="col">Net cost / unit<small>Incl. GST</small></th><th scope="col">Line total<small>Incl. GST</small></th><th scope="col"><span className="purchase-sheet-label">Remove</span></th></tr></thead>
                 <tbody>
               {purchaseDraft.lines.map((line, index) => {
                 const selectedItem = purchaseItems.find((item) => item.id === line.itemId);
@@ -10935,6 +11764,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                 const displayUnitFactor = displayBaseStock ? stockMeasure.factor : 1;
                 const deliveryBaseQuantityPerUnit = line.purchaseUnit?.mode === "delivery" && Number(line.quantity) > 0 && Number(stockPreview?.baseQuantity) > 0
                   ? stockPreview.baseQuantity / Number(line.quantity) : null;
+                const previousPurchaseCost = lastPurchaseCost !== null && stockPreview
+                  ? lastPurchaseCost * stockPreview.stockFactor : null;
                 const displayedNetCostUnit = deliveryBaseQuantityPerUnit ? stockPreview.baseUnit : displayedStockUnit;
                 const displayedNetCost = stockPreview
                   ? formatPreciseMoney(amounts.receivedUnitCost / (deliveryBaseQuantityPerUnit || stockPreview.stockFactor * displayUnitFactor)) : "—";
@@ -10942,60 +11773,67 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                 return <React.Fragment key={line.id}>
                   <tr className="purchase-line-card purchase-line-grid" data-purchase-line-id={line.id}>
                     <td className="purchase-sheet-number">{index + 1}</td>
-                    <td data-purchase-column="item"><div className="purchase-item-picker"><PurchaseItemPicker items={items} value={line.itemId} batchKey={line.batchKey} lineNumber={index + 1} allowCreate={!productionLedgerConfigured} emptyMessage="Create this item in Product Master, then select it here." inputRef={(element) => { if (element) purchaseLineItemRefs.current.set(line.id, element); else purchaseLineItemRefs.current.delete(line.id); }} onSelect={(itemId, batch) => selectPurchaseItem(line.id, itemId, batch)} />{selectedItem && <small title={`SKU ${selectedItem.sku} · On hand ${formatQuantity(selectedItem.stock * displayUnitFactor)} ${displayedStockUnit}${line.batchLabel ? ` · ${line.batchLabel}` : ""}${line.batchBarcode ? ` · EAN ${line.batchBarcode}` : ""}`}>SKU {selectedItem.sku} · Stock {formatQuantity(selectedItem.stock * displayUnitFactor)} {displayedStockUnit}{line.batchMrp !== "" && line.batchMrp != null ? ` · MRP ${formatMoney(Number(line.batchMrp))}` : ""}</small>}</div></td>
-                    <td data-purchase-column="unit">{selectedItem ? <select aria-label={`Purchase size ${index + 1}`} value={purchaseUnitKey(selectedItem, line)} onChange={(event) => selectPurchaseUnit(line.id, selectedItem, event.target.value)}>{purchaseUnitKey(selectedItem, line) === "saved" && <option value="saved">{line.unit} · reselect size</option>}{line.purchaseUnit?.mode === "delivery" && !purchaseUnitOptions(selectedItem).some((option) => option.key === "delivery") && <option value="delivery">Actual {line.unit} size</option>}{purchaseUnitOptions(selectedItem).map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}</select> : <input aria-label={`Purchase size ${index + 1}`} value={line.unit} disabled />}{line.purchaseUnit?.mode === "delivery" ? <div className="purchase-pack-inline"><span>Net contents</span><input aria-label={`Actual contents per ${selectedItem?.unit || "pack"} ${index + 1}`} title="Read the net contents from the pack delivered with this invoice" type="number" min="0.000001" step={line.purchaseUnit.unit === "piece" ? "1" : "0.000001"} value={line.purchaseUnit.quantity ?? ""} onChange={(event) => updatePurchaseLine(line.id, { purchaseUnit: { ...line.purchaseUnit, quantity: event.target.value } })} required /><span>{line.purchaseUnit.unit}</span></div> : <PurchaseSizePreview product={selectedItem} line={line} />}</td>
-                    <td data-purchase-column="quantity"><input aria-label={`Purchase quantity ${index + 1}`} title={line.purchaseUnit?.mode === "delivery" ? "Number of packs" : `Quantity in ${line.unit || "stock units"}`} type="number" min="0.001" step="0.001" value={line.quantity} onChange={(event) => updatePurchaseLine(line.id, { quantity: event.target.value })} required />{Number.isInteger(line.purchaseOrderLineIndex) && <small title={`Ordered ${line.purchaseOrderQuantity} · received ${line.purchaseOrderReceivedQuantity}`}>Due {formatQuantity(line.purchaseOrderRemainingQuantity)} {line.purchaseOrderUnit}</small>}</td>
-                    <td data-purchase-column="cost"><input aria-label={`Purchase cost ${index + 1}`} title={`Purchase cost for one ${line.unit || "unit"}, before GST`} type="number" min="0" step="0.0001" value={line.unitCost} onChange={(event) => updatePurchaseLine(line.id, { unitCost: event.target.value })} required /><small>/ {line.unit || "unit"}</small></td>
+                    <td data-purchase-column="item"><div className="purchase-item-picker"><PurchaseItemPicker items={items} value={line.itemId} batchKey={line.batchKey} lineNumber={index + 1} allowCreate={!productionLedgerConfigured} emptyMessage="Use Add product on this line to create the item." inputRef={(element) => { if (element) purchaseLineItemRefs.current.set(line.id, element); else purchaseLineItemRefs.current.delete(line.id); }} onSelect={(itemId, batch) => selectPurchaseItem(line.id, itemId, batch)} />{selectedItem && <small title={`SKU ${selectedItem.sku} · On hand ${formatQuantity(selectedItem.stock * displayUnitFactor)} ${unitLabel(displayedStockUnit)}${line.batchLabel ? ` · ${line.batchLabel}` : ""}${line.batchBarcode ? ` · EAN ${line.batchBarcode}` : ""}`}>SKU {selectedItem.sku} · Stock {formatQuantity(selectedItem.stock * displayUnitFactor)} {unitLabel(displayedStockUnit)}{line.batchMrp !== "" && line.batchMrp != null ? ` · MRP ${formatMoney(Number(line.batchMrp))}` : ""}</small>}
+                      {canManageAll && <div className="purchase-line-product-actions">
+                        <button className="inventory-add-category" type="button" disabled={!selectedItem} aria-label={`Edit product on line ${index + 1}`} onClick={() => openPurchaseProduct(line, true)}><Pencil size={13} /> Edit product</button>
+                        <button className="inventory-add-category" type="button" aria-label={`Add product on line ${index + 1}`} onClick={() => openPurchaseProduct(line, false)}><Plus size={13} /> Add product</button>
+                      </div>}
+                    </div></td>
+                    <td data-purchase-column="unit">{selectedItem ? <select aria-label={`Purchase size ${index + 1}`} value={purchaseUnitKey(selectedItem, line)} onChange={(event) => selectPurchaseUnit(line.id, selectedItem, event.target.value)}>{purchaseUnitKey(selectedItem, line) === "saved" && <option value="saved">{unitLabel(line.unit)} · reselect size</option>}{line.purchaseUnit?.mode === "delivery" && !purchaseUnitOptions(selectedItem).some((option) => option.key === "delivery") && <option value="delivery">Actual {unitLabel(line.unit)} size</option>}{purchaseUnitOptions(selectedItem).map((option) => <option key={option.key} value={option.key}>{unitLabel(option.name)}</option>)}</select> : <input aria-label={`Purchase size ${index + 1}`} value={line.unit} disabled />}{line.purchaseUnit?.mode === "delivery" ? <div className="purchase-pack-inline"><span>Net contents</span><input aria-label={`Actual contents per ${unitLabel(selectedItem?.unit || "pack")} ${index + 1}`} title="Read the net contents from the pack delivered with this invoice" type="number" min="0.000001" step={line.purchaseUnit.unit === "piece" ? "1" : "0.000001"} value={line.purchaseUnit.quantity ?? ""} onChange={(event) => updatePurchaseLine(line.id, { purchaseUnit: { ...line.purchaseUnit, quantity: event.target.value } })} required /><span>{unitLabel(line.purchaseUnit.unit)}</span></div> : <PurchaseSizePreview product={selectedItem} line={line} />}</td>
+                    <td data-purchase-column="quantity"><input aria-label={`Purchase quantity ${index + 1}`} title={line.purchaseUnit?.mode === "delivery" ? "Number of packs" : `Quantity in ${unitLabel(line.unit || "stock units")}`} type="number" min="0.001" step="0.001" value={line.quantity} onChange={(event) => updatePurchaseLine(line.id, { quantity: event.target.value })} required />{Number.isInteger(line.purchaseOrderLineIndex) && <small title={`Ordered ${line.purchaseOrderQuantity} · received ${line.purchaseOrderReceivedQuantity}`}>Due {formatQuantity(line.purchaseOrderRemainingQuantity)} {line.purchaseOrderUnit}</small>}</td>
+                    <td data-purchase-column="cost"><input aria-label={`Purchase cost ${index + 1}`} title={`Purchase cost for one ${unitLabel(line.unit || "unit")}, before GST`} type="number" min="0" step="0.0001" value={line.unitCost} onChange={(event) => updatePurchaseLine(line.id, { unitCost: event.target.value })} required /><small>/ {unitLabel(line.unit || "unit")}</small></td>
                     <td data-purchase-column="discount"><input aria-label={`Item discount ${index + 1}`} type="number" min="0" max="100" step="0.01" value={line.discountPercent ?? "0"} onChange={(event) => updatePurchaseLine(line.id, { discountPercent: event.target.value })} /></td>
-                    <td data-purchase-column="selling"><input aria-label={`Selling price ${index + 1}`} type="number" min="0" step="0.01" value={line.sellingPrice ?? ""} onChange={(event) => updatePurchaseLine(line.id, { sellingPrice: event.target.value })} /><small>/ {selectedItem?.unit || line.unit || "unit"}</small></td>
+                    <td data-purchase-column="selling"><input aria-label={`Selling price ${index + 1}`} type="number" min="0" step="0.01" value={line.sellingPrice ?? ""} onChange={(event) => updatePurchaseLine(line.id, { sellingPrice: event.target.value })} /><small>/ {unitLabel(selectedItem?.unit || line.unit || "unit")}</small></td>
                     <td data-purchase-column="tax">{withoutPurchaseTax ? "0%" : <PurchaseGstSelect rates={gstRateOptions} value={line.itemId === "__new__" ? line.gstRate ?? line.taxRate : line.taxRate} onChange={(rate) => updatePurchaseLine(line.id, line.itemId === "__new__" ? { gstRate: rate, taxRate: rate } : { taxRate: rate })} />}</td>
-                    <td className="purchase-sheet-net" title={lastPurchaseCost === null ? "Last purchase cost: —" : `Last purchase cost: ${formatPreciseMoney(lastPurchaseCost / displayUnitFactor)} / ${displayedStockUnit || "unit"}`}><strong>{displayedNetCost}</strong><small>/ {displayedNetCostUnit || line.unit || "unit"}</small>{stockPreview?.baseUnit && <small>+{Number(stockPreview.baseQuantity.toFixed(6))} {stockPreview.baseUnit}</small>}</td>
+                    <td className="purchase-sheet-net purchase-previous-cost"><strong>{previousPurchaseCost === null ? "—" : purchaseUnitCostFormat.format(previousPurchaseCost)}</strong>{previousPurchaseCost !== null ? <small>/ {unitLabel(line.unit)}</small> : selectedItem && lastPurchaseCost === null && <small>No previous purchase</small>}</td>
+                    <td className="purchase-sheet-net"><strong>{displayedNetCost}</strong><small>/ {unitLabel(displayedNetCostUnit || line.unit || "unit")}</small>{stockPreview?.baseUnit && <small>+{Number(stockPreview.baseQuantity.toFixed(6))} {unitLabel(stockPreview.baseUnit)}</small>}</td>
                     <td className="purchase-sheet-total"><strong>{formatPreciseMoney(amounts.total)}</strong>{amounts.billDiscount > 0 && <small title="Bill discount allocated to this item">Discount −{formatPreciseMoney(amounts.billDiscount)}</small>}</td>
                     <td><button className="purchase-remove-line" type="button" onClick={() => setPurchaseDraft((current) => ({ ...current, lines: current.lines.filter((entry) => entry.id !== line.id) }))} title="Remove line" aria-label={`Remove purchase line ${index + 1}`}><Trash2 size={15} /></button></td>
                   </tr>
-                  {purchaseUnitError && <tr className="purchase-sheet-message"><td colSpan="11"><span role="status">Item {index + 1}: {purchaseUnitError}</span></td></tr>}
-                  {line.itemId === "__new__" && productionLedgerConfigured && <tr className="purchase-sheet-message"><td colSpan="11"><span role="status">Create the product in Product Master, then select it here. Approval has not posted stock.</span></td></tr>}
-                  {line.itemId === "__new__" && !productionLedgerConfigured && <tr><td colSpan="11"><div className="purchase-new-item-fields">
+                  {purchaseUnitError && <tr className="purchase-sheet-message"><td colSpan="12"><span role="status">Item {index + 1}: {purchaseUnitError}</span></td></tr>}
+                  {line.itemId === "__new__" && productionLedgerConfigured && <tr className="purchase-sheet-message"><td colSpan="12"><span role="status">Create the product in Product Master, then select it here. Approval has not posted stock.</span></td></tr>}
+                  {line.itemId === "__new__" && !productionLedgerConfigured && <tr><td colSpan="12"><div className="purchase-new-item-fields">
                     {withoutPurchaseTax && <label><span>Product GST %</span><select value={line.gstRate ?? line.taxRate ?? "0"} onChange={(event) => updatePurchaseLine(line.id, { gstRate: event.target.value, taxRate: event.target.value })}>{[...new Set([...gstRateOptions, Number(line.gstRate ?? line.taxRate ?? 0)])].sort((a, b) => a - b).map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label>}
                     <label><span>New item name</span><input value={line.name} onChange={(event) => updatePurchaseLine(line.id, { name: event.target.value })} placeholder="e.g. Wheat Flour" /></label>
                     <label><span>SKU / UVPRO barcode</span><input value={line.sku} inputMode="numeric" pattern="[0-9]*" maxLength="5" onChange={(event) => updatePurchaseLine(line.id, { sku: event.target.value.replace(/\D/g, "") })} placeholder="Auto-generated five-digit code" /></label>
                     <label><span>HSN code</span><input value={line.hsnCode || ""} inputMode="numeric" pattern="[0-9]*" maxLength="8" onChange={(event) => updatePurchaseLine(line.id, { hsnCode: event.target.value.replace(/\D/g, "").slice(0, 8) })} placeholder="4, 6, or 8 digits" /></label>
                     <label><span>Department</span><select value={line.department || "Food & Beverage"} onChange={(event) => updatePurchaseLine(line.id, { department: event.target.value })}>{departmentOptions.map((department) => <option key={department}>{department}</option>)}</select></label>
-                    <label><span>Category</span><select value={line.category} onChange={(event) => { const category = event.target.value; const suggestions = inventorySubcategorySuggestions(category, items); updatePurchaseLine(line.id, { category, subcategory: suggestions[0] || "" }); }}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+                    <label><span>Category</span><select value={line.category} onChange={(event) => { const category = event.target.value; const suggestions = inventorySubcategorySuggestions(category, items); updatePurchaseLine(line.id, { category, subcategory: suggestions[0] || "" }); }}><option value="">Select category</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
                     <label><span>Sub-category</span><input list={`purchase-subcategories-${line.id}`} value={line.subcategory || ""} onChange={(event) => updatePurchaseLine(line.id, { subcategory: event.target.value })} placeholder="Select or enter" /><datalist id={`purchase-subcategories-${line.id}`}>{lineSubcategoryOptions.map((subcategory) => <option key={subcategory} value={subcategory} />)}</datalist></label>
-                    <label><span>Unit *</span><select value={line.unit} onChange={(event) => updatePurchaseLine(line.id, { unit: event.target.value })} required><option>kg</option><option>g</option><option>ltr</option><option>ml</option><option>pcs</option><option>cyl</option><option>box</option><option>pack</option></select></label>
+                    <label><span>Unit *</span><select value={line.unit} onChange={(event) => updatePurchaseLine(line.id, { unit: event.target.value })} required><option>kg</option><option>g</option><option>ltr</option><option>ml</option><option value="pcs">PCS</option><option>cyl</option><option>box</option><option>pack</option></select></label>
                     <label><span>Reorder level</span><input type="number" min="0" step="0.001" value={line.reorder} onChange={(event) => updatePurchaseLine(line.id, { reorder: event.target.value })} /></label>
                   </div></td></tr>}
                 </React.Fragment>;
               })}
-                {!purchaseDraft.lines.length && <tr><td colSpan="11"><div className="purchase-lines-empty"><ReceiptText size={24} /><span>Add a line to record purchased stock.</span></div></td></tr>}
+                {!purchaseDraft.lines.length && <tr><td colSpan="12"><div className="purchase-lines-empty"><ReceiptText size={24} /><span>Add a line to record purchased stock.</span></div></td></tr>}
                 </tbody>
               </table>
             </div>
             <PurchaseInvoiceAdjustments value={purchaseDraft} onChange={(patch) => setPurchaseDraft((current) => ({ ...current, ...patch }))} gstRates={gstRateOptions} errors={currentPurchaseInvoice.errors} totals={currentPurchaseTotals} formatMoney={formatPreciseMoney} />
             <div className="purchase-footer">
               <div className="purchase-totals"><span>Subtotal <strong>{formatPreciseMoney(currentPurchaseTotals.subtotal)}</strong></span><span>Item discount <strong>{formatPreciseMoney(currentPurchaseTotals.discount)}</strong></span><span className="purchase-bill-discount-total">Bill discount <strong>{formatPreciseMoney(currentPurchaseTotals.billDiscount)}</strong></span><span>Freight <strong>{formatPreciseMoney(currentPurchaseTotals.freight)}</strong></span><span>Other charges <strong>{formatPreciseMoney(currentPurchaseTotals.otherCharges)}</strong></span><span>GST total <strong>{formatPreciseMoney(currentPurchaseTotals.tax)}</strong></span><span>Round off <strong>{formatPreciseMoney(currentPurchaseTotals.roundOff)}</strong></span><span className="grand-total">Invoice total <strong>{formatPreciseMoney(currentPurchaseTotals.total)}</strong></span></div>
-              <div className="inventory-editor-actions"><button type="button" onClick={closePurchase}>Cancel</button><button className={editingPurchaseDraftId ? "" : "primary"} type="submit" formNoValidate={!editingPostedPurchaseId} disabled={Boolean(editingPostedPurchaseId) && !inventoryWritesReady}><Save size={17} /> {editingPostedPurchaseId ? "Save bill changes" : editingPurchaseDraftId ? "Update draft" : "Save draft"}</button>{editingPurchaseDraftId && <button className="primary" type="button" disabled={!inventoryWritesReady || !purchaseDraftIsSaved} onClick={(event) => { if (event.currentTarget.form.reportValidity()) submitPurchaseForApproval(savedPurchaseDraft); }}>Submit for approval</button>}</div>
+              <div className="inventory-editor-actions"><button type="button" onClick={closePurchase}>Cancel</button><button className={editingPurchaseDraftId ? "" : "primary"} type="button" data-purchase-save disabled={Boolean(editingPostedPurchaseId) && !inventoryWritesReady} onClick={(event) => { if (!editingPostedPurchaseId) savePurchaseDraft(event); else if (event.currentTarget.form.reportValidity()) savePostedPurchase(event); }}><Save size={17} /> {editingPostedPurchaseId ? "Save bill changes" : editingPurchaseDraftId ? "Update draft" : "Save draft"}</button>{editingPurchaseDraftId && <button className="primary" type="button" data-purchase-submit disabled={!inventoryWritesReady || !purchaseDraftIsSaved} onClick={(event) => { if (event.currentTarget.form.reportValidity()) submitPurchaseForApproval(savedPurchaseDraft); }}>Submit for approval</button>}</div>
               {editingPurchaseDraftId && <p role="status" className="inventory-local-save-note">{purchaseDraftIsSaved ? "Draft saved. Submit it for approval; stock updates after approval." : "Unsaved changes. Update the draft before submitting."}</p>}
             </div>
           </form>
         </div>}
         {purchaseReturnOpen && (
-          <form className="inventory-editor purchase-editor" onSubmit={postPurchaseReturn}>
+          <div className="purchase-entry-modal-backdrop" role="presentation">
+          <form className="inventory-editor purchase-editor purchase-entry-modal purchase-return-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-return-dialog-title" onSubmit={postPurchaseReturn}>
             <div className="inventory-editor-head">
-              <div><span>Supplier return</span><h3>New purchase return</h3><p>Returned quantities are deducted from current inventory stock.</p></div>
-              <button type="button" className="icon-button" onClick={() => { closePurchaseReturn(); onViewChange?.("stock"); }} title="Close purchase return" aria-label="Close purchase return"><X size={18} /></button>
+              <div><span>Supplier return</span><h3 id="purchase-return-dialog-title">New purchase return</h3><p>Returned quantities are deducted from current inventory stock.</p></div>
+              <button type="button" className="icon-button" onClick={closePurchaseReturn} title="Close purchase return" aria-label="Close purchase return"><X size={18} /></button>
             </div>
             {!inventoryWritesReady && <p className="inventory-local-save-note">Cloud inventory is loading. Posting is enabled after synchronization completes.</p>}
             <div className="purchase-meta-grid">
-              <label><div className="inventory-category-head"><span>Vendor</span><button className="inventory-add-category" type="button" onClick={() => { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setQuickVendorFormOpen(true); }}><Plus size={13} /> New vendor</button></div><select autoFocus value={purchaseReturnDraft.supplier} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, supplier: event.target.value }))} required><option value="">Select a vendor</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.name}>{vendor.name}</option>)}</select></label>
-              <label><span>Original purchase invoice</span><select value={selectedReturnInvoice?.id || ""} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, reference: event.target.value, lines: [newPurchaseReturnLine()] }))} required><option value="">Select an approved invoice</option>{returnInvoices.map((invoice) => <option key={invoice.id} value={invoice.id}>{invoice.invoice || invoice.id} · {invoice.date}</option>)}</select></label>
+              <label><div className="inventory-category-head"><span>Vendor</span><button className="inventory-add-category" type="button" onClick={() => { setEditingVendorId(""); setVendorDraft({ name: "", gstin: "", phone: "", email: "", address: "" }); setQuickVendorFormOpen(true); }}><Plus size={13} /> New vendor</button></div><select autoFocus value={purchaseReturnDraft.supplier} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, supplier: event.target.value, reference: "", lines: [newPurchaseReturnLine()] }))} required><option value="">Select a vendor</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.name}>{vendor.name} · {purchaseHistory.filter(invoice => invoice.supplier?.trim().toLowerCase() === vendor.name.trim().toLowerCase()).length} invoices</option>)}</select></label>
+              <label><span>Original purchase invoice</span><select disabled={!returnSupplier || !returnInvoices.length} value={selectedReturnInvoice?.id || ""} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, reference: event.target.value, lines: [newPurchaseReturnLine()] }))} required><option value="">{!returnSupplier ? "Select a vendor first" : !returnInvoices.length ? "No approved invoices for this vendor" : "Select an approved invoice"}</option>{returnInvoices.map((invoice) => <option key={invoice.id} value={invoice.id}>{invoice.invoice || invoice.id} · {invoice.date} · {formatMoney(invoice.total)}</option>)}</select>{returnSupplier && !returnInvoices.length && <small>No approved purchase invoices for this vendor in this branch. Select the vendor shown on the original purchase entry.</small>}</label>
               <label><span>Return date</span><input type="date" value={purchaseReturnDraft.date} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, date: event.target.value }))} required /></label>
               <label><span>Reason / notes</span><input value={purchaseReturnDraft.reason} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, reason: event.target.value }))} placeholder="Damaged, expired, excess stock…" /></label>
             </div>
             <div className="purchase-lines-head">
               <div><strong>Items to return</strong><span>Return quantities cannot exceed the current stock on hand.</span></div>
-              <button type="button" onClick={() => setPurchaseReturnDraft((current) => ({ ...current, lines: [...current.lines, newPurchaseReturnLine()] }))}><Plus size={16} /> Add item</button>
+              <button type="button" disabled={!selectedReturnInvoice} onClick={() => setPurchaseReturnDraft((current) => ({ ...current, lines: [...current.lines, newPurchaseReturnLine()] }))}><Plus size={16} /> Add item</button>
             </div>
             <div className="purchase-lines">
               {purchaseReturnDraft.lines.map((line, index) => {
@@ -11004,7 +11842,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                 return <article className="purchase-line-card" key={line.id}>
                   <div className="purchase-line-number">{index + 1}</div>
                   <div className="purchase-line-grid purchase-return-line-grid">
-                    <label className="purchase-item-picker"><span>Inventory item</span><select value={line.itemId} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, lines: current.lines.map((entry) => entry.id === line.id ? { ...entry, itemId: event.target.value } : entry) }))} required><option value="">Select an item from the invoice</option>{returnInvoiceItems.map((item) => <option key={item.id} value={item.id}>{item.name} · {formatQuantity(item.stock)} {item.unit}</option>)}</select>{selectedItem && <small>SKU {selectedItem.sku} · On hand {formatQuantity(selectedItem.stock)} {selectedItem.unit}</small>}</label>
+                    <label className="purchase-item-picker"><span>Inventory item</span><select disabled={!selectedReturnInvoice} value={line.itemId} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, lines: current.lines.map((entry) => entry.id === line.id ? { ...entry, itemId: event.target.value } : entry) }))} required><option value="">Select an item from the invoice</option>{returnInvoiceItems.map((item) => <option key={item.id} value={item.id}>{item.name} · Available stock {formatQuantity(item.stock)} {unitLabel(item.unit)} · Invoice quantity {formatQuantity(returnPurchasedQuantity(item.id))} {unitLabel(item.unit)}</option>)}</select>{selectedItem && <small>SKU {selectedItem.sku} · Available stock {formatQuantity(selectedItem.stock)} {unitLabel(selectedItem.unit)} · Invoice quantity {formatQuantity(returnPurchasedQuantity(selectedItem.id))} {unitLabel(selectedItem.unit)}</small>}</label>
                     <label><span>Return quantity</span><input type="number" min="0.001" step="0.001" max={selectedItem?.stock ?? undefined} value={line.quantity} onChange={(event) => setPurchaseReturnDraft((current) => ({ ...current, lines: current.lines.map((entry) => entry.id === line.id ? { ...entry, quantity: event.target.value } : entry) }))} required /></label>
                     <div className="purchase-line-total"><span>Estimated credit</span><strong>{formatMoney(lineAmounts.total)}</strong></div>
                     <button className="purchase-remove-line" type="button" onClick={() => setPurchaseReturnDraft((current) => ({ ...current, lines: current.lines.filter((entry) => entry.id !== line.id) }))} title="Remove item" aria-label={`Remove return item ${index + 1}`}><Trash2 size={17} /></button>
@@ -11015,174 +11853,12 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
             </div>
             <div className="purchase-footer">
               <div className="purchase-totals"><span>Credit before tax <strong>{formatMoney(purchaseReturnTotals.subtotal)}</strong></span><span>Tax credit <strong>{formatMoney(purchaseReturnTotals.tax)}</strong></span><span className="grand-total">Estimated credit <strong>{formatMoney(purchaseReturnTotals.total)}</strong></span></div>
-              <div className="inventory-editor-actions"><button type="button" onClick={() => { closePurchaseReturn(); onViewChange?.("stock"); }}>Cancel</button><button className="primary" type="submit" disabled={!inventoryWritesReady}><Undo2 size={17} /> {inventoryWritesReady ? "Post return & update stock" : "Waiting for cloud sync"}</button></div>
+              <div className="inventory-editor-actions"><button type="button" onClick={closePurchaseReturn} disabled={purchaseReturnBusy}>Cancel</button><button className="primary" type="submit" disabled={purchaseReturnBusy || !inventoryWritesReady || !selectedReturnInvoice || !purchaseReturnDraft.lines.length}><Undo2 size={17} /> {purchaseReturnBusy ? "Posting return…" : inventoryWritesReady ? "Post return & update stock" : "Waiting for cloud sync"}</button></div>
             </div>
           </form>
-        )}
-        {editorOpen && (
-          <div className="shift-modal-backdrop inventory-product-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEditor(); }}>
-          <form className="shift-modal inventory-editor inventory-product-modal" noValidate onSubmit={saveItem} role="dialog" aria-modal="true" aria-label={editingId ? `Edit ${draft.name}` : "Create product"} onKeyDown={(event) => { if (event.key === "Escape") closeEditor(); else handleProductFormArrowNavigation(event); }}>
-            <div className="inventory-editor-head inventory-product-header">
-              <div className="inventory-product-heading">
-                <div className="inventory-product-heading-icon" aria-hidden="true"><Boxes size={23} /></div>
-                <div>
-                  <span>Inventory / Product Master</span>
-                  <h3>{editingId ? `Edit ${draft.name}` : "New product"}</h3>
-                  <p className="inventory-product-description">Organize your product, set its prices, and keep every batch consistent.</p>
-                </div>
-              </div>
-              <button type="button" className="icon-button" onClick={() => { closeEditor(); if (activeView !== "create") onViewChange?.("stock"); }} title="Close editor" aria-label="Close editor"><X size={18} /></button>
-            </div>
-            <div className="inventory-product-body">
-            {!inventoryWritesReady && <p className="inventory-local-save-note" role="status">Cloud sync is reconnecting. New products can still be saved on this device and will synchronize automatically.</p>}
-            <section className="inventory-product-form-section">
-              <div className="inventory-product-section-head"><div><span className="inventory-section-number">01</span><strong>Product details</strong></div><span>Name, identification &amp; tax</span></div>
-              <div className="inventory-form-grid inventory-product-details-grid">
-                <label className="inventory-product-auto-sku"><span>SKU / UVPRO barcode</span><input value={editingId ? draft.sku : "Assigned when saved"} readOnly aria-describedby="inventory-auto-sku-help" /><small id="inventory-auto-sku-help">Five-digit SKU, unique across all stores and used as the barcode</small></label>
-                <label className="inventory-product-name-field"><span>Product name</span><ProductNameSearch value={draft.name} products={productNameSearchProducts} editingId={editingId} onChange={(value) => updateDraft("name", value)} onSelect={useProductAsTemplate} /></label>
-                <label><span>EAN code</span><input value={draft.barcode || ""} maxLength="32" onChange={(event) => updateDraft("barcode", event.target.value.replace(/\s/g, ""))} placeholder="Scan or enter EAN code" /></label>
-                <label><span>HSN code</span><InventoryCombobox ariaLabel="HSN code" value={draft.hsnCode || ""} options={hsnProfileOptions} placeholder="Select or enter HSN code" onChange={updateProductHsnCode} /><small className="inventory-product-tax-help">{selectedHsnProfiles.length === 1 ? `Setup linked to GST ${selectedHsnProfiles[0].gstRate}%. You can change either field.` : selectedHsnProfiles.length > 1 ? "This HSN has multiple saved GST options; choose the applicable GST rate." : "Saved HSN values are suggested, or enter a different valid code."}</small></label>
-                <label><span>GST rate</span><select aria-label="GST rate" value={String(draft.gstRate ?? "")} onChange={(event) => updateProductGstRate(event.target.value)} onKeyDown={(event) => { if (event.key !== "Enter") return; event.preventDefault(); productPriceInputRef.current?.focus(); }}>{gstRateOptions.map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label>
-              </div>
-              {duplicateEanWarnings.length > 0 && <div className="inventory-ean-duplicate-warning" role="alert">
-                {duplicateEanWarnings.map((warning, index) => <p key={`${warning.label}-${index}`}>{warning.label} {warning.barcode} already belongs to {warning.owner.name}. If this is the same product, edit it and add the code under Additional EAN / MRP batches. Use a unique EAN for a different product.</p>)}
-              </div>}
-            </section>
-            <section className="inventory-product-form-section">
-              <div className="inventory-product-section-head"><div><span className="inventory-section-number">02</span><strong>{isProductSellable(draft) ? "Pricing & stock control" : "Purchase cost & stock control"}</strong></div><span>{isProductSellable(draft) ? "Cost = Price + GST · Markup sets the selling price" : "Purchase cost = Price + GST · This asset is not sold"}</span></div>
-              <div className="inventory-form-grid inventory-product-prices-grid">
-                <label><span>{isProductSellable(draft) ? "Price (before GST)" : "Purchase price (before GST)"}</span><div className="inventory-money-input"><span>₹</span><input ref={productPriceInputRef} aria-label="Price before GST" type="number" min="0" step="0.0001" value={draft.price} onChange={(event) => updateDraft("price", event.target.value)} required={!editingId} /></div></label>
-                <label><span>{isProductSellable(draft) ? "Cost (price + GST)" : "Asset cost (price + GST)"}</span><div className="inventory-money-input"><span>₹</span><input type="text" value={productCost === null ? "" : productCost.toFixed(4)} readOnly aria-label="Cost including GST" /></div></label>
-                {isProductSellable(draft) && <>
-                  <label><span>Markup %</span><div className="inventory-money-input"><input type="number" min="0" step="0.01" value={draft.markupPercent} onChange={(event) => updateDraft("markupPercent", event.target.value)} placeholder="Enter %" aria-label="Markup percentage to calculate selling price" /><span>%</span></div></label>
-                  <label><span>MRP</span><div className="inventory-money-input"><span>₹</span><input type="number" min="0" step="0.01" value={draft.mrp} onChange={(event) => updateDraft("mrp", event.target.value)} required={isProductSellable(draft)} /></div></label>
-                  <label><span>Selling price</span><div className={`inventory-money-input${productSellingPriceAboveMrp ? " is-invalid" : ""}`}><span>₹</span><input type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.sellingPrice} onChange={(event) => updateDraft("sellingPrice", event.target.value)} aria-invalid={productSellingPriceAboveMrp} aria-describedby={productSellingPriceAboveMrp ? "inventory-selling-price-error" : undefined} required={isProductSellable(draft)} /></div></label>
-                  <label><span>Wholesale price (optional)</span><div className={`inventory-money-input${productWholesalePriceError ? " is-invalid" : ""}`}><span>₹</span><input aria-label="Wholesale price" type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.wholesalePrice ?? ""} onChange={(event) => updateDraft("wholesalePrice", event.target.value)} placeholder="Use retail price if blank" aria-invalid={Boolean(productWholesalePriceError)} aria-describedby={productWholesalePriceError ? "inventory-wholesale-price-error" : undefined} /></div></label>
-                  <label><span>E-commerce price (optional)</span><div className={`inventory-money-input${productEcommercePriceError ? " is-invalid" : ""}`}><span>₹</span><input aria-label="E-commerce price" type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.ecommercePrice ?? ""} onChange={(event) => updateDraft("ecommercePrice", event.target.value)} placeholder="Enter e-commerce price" aria-invalid={Boolean(productEcommercePriceError)} aria-describedby={productEcommercePriceError ? "inventory-ecommerce-price-error" : undefined} /></div></label>
-                  <label><span>Card price (optional)</span><div className={`inventory-money-input${productCardPriceError ? " is-invalid" : ""}`}><span>₹</span><input aria-label="Card price" type="number" min="0" max={draft.mrp === "" || !Number.isFinite(numericProductMrp) ? undefined : numericProductMrp} step="0.01" value={draft.cardPrice ?? ""} onChange={(event) => updateDraft("cardPrice", event.target.value)} placeholder="Enter card price" aria-invalid={Boolean(productCardPriceError)} aria-describedby={productCardPriceError ? "inventory-card-price-error" : undefined} /></div></label>
-                </>}
-              </div>
-              {productWholesalePriceError && <p className="inventory-product-price-error" id="inventory-wholesale-price-error" role="alert">{productWholesalePriceError}</p>}
-              {productEcommercePriceError && <p className="inventory-product-price-error" id="inventory-ecommerce-price-error" role="alert">{productEcommercePriceError}</p>}
-              {productCardPriceError && <p className="inventory-product-price-error" id="inventory-card-price-error" role="alert">{productCardPriceError}</p>}
-              {isProductSellable(draft) && productSellingPriceAboveMrp && <p className="inventory-product-price-error" id="inventory-selling-price-error" role="alert">Selling price cannot be greater than MRP.</p>}
-              <div className="inventory-product-pricing-summary">
-                <label className="inventory-product-reorder"><span>Reorder level ({draft.unit}, optional)</span><input type="number" min="0" step="0.001" value={draft.reorder} onChange={(event) => updateDraft("reorder", event.target.value)} /></label>
-                <label className="inventory-product-unit"><span>Stock unit *</span><InventoryCombobox ariaLabel="Stock unit" value={draft.unit} options={unitOptions} placeholder="Select or type a unit" onChange={updateProductStockUnit} disabled={editingProductLinked} required /><small>{editingProductLinked ? `Production already tracks this product in ${items.find((item) => item.id === editingId)?.unit || draft.unit}. Keep this stock unit. Once stock history exists, use a separate product for a different pack size.` : "Inventory is counted in this unit. If you buy packs, enter each pack's contents below."}</small></label>
-                {isProductSellable(draft) && <div className={`inventory-product-margin${productMargin.amount !== null && productMargin.amount < 0 ? " is-negative" : ""}`}>
-                  <div className="inventory-product-margin-caption"><Percent size={17} aria-hidden="true" /><div><strong>Profit margin</strong><small>Calculated from cost &amp; selling price</small></div></div>
-                  <label><span>Margin amount</span><div><span>₹</span><input type="text" value={productMargin.amount === null ? "" : productMargin.amount.toFixed(2)} placeholder="—" readOnly aria-label="Calculated margin amount" /></div></label>
-                  <label><span>Margin %</span><div><input type="text" value={productMargin.percentage === null ? "" : productMargin.percentage.toFixed(2)} placeholder="—" readOnly aria-label="Calculated margin percentage" /><span>%</span></div></label>
-                </div>}
-              </div>
-              {isProductPurchasable(draft) && <label className="inventory-production-toggle"><input type="checkbox" checked={Boolean(draft.productionConsumption)} disabled={!stockConversionEnabled && !draft.productionConsumption} onChange={(event) => updateDraft("productionConsumption", event.target.checked)} /><span><strong>Enable Production Consumption</strong><small>Optional. Sell this product normally and use its contents in kitchen recipes. Leave off for retail-only products. Enable this control in Settings → Purchase controls if unavailable.</small></span></label>}
-              {isProductPurchasable(draft) && draft.productionConsumption && <div className="inventory-product-contents">
-                <div><strong>Stock conversion &amp; pack size</strong><small>Purchases add unopened packs. Production uses loose contents first and opens packs automatically when needed.</small></div>
-                {productionUnitDefaults(draft.unit).baseUnit ? <p>{productionUnitDefaults(draft.unit).label}</p> : <div className="inventory-product-contents-fields">
-                  <label><span>Net quantity per pack *</span><input aria-label={`Quantity in one ${draft.unit || "purchase unit"}`} type="number" min="0.000000001" step="any" value={draft.productionContentQuantity ?? ""} onChange={(event) => updateProductionContentQuantity(event.target.value)} placeholder="e.g. 100" required /></label>
-                  <label><span>Quantity unit *</span><select aria-label="Contents unit" value={draft.productionContentUnit || ""} onChange={(event) => updateProductionContentUnit(event.target.value)} required><option value="">Choose unit</option>{productionContentUnits.map((measure) => <option key={measure.unit} value={measure.unit}>{measure.label}</option>)}</select></label>
-                </div>}
-                {standardPurchaseMeasure(draft.unit) && <div className="inventory-product-contents-fields">
-                  <label><span>1 pack contains (optional)</span><input aria-label="Quantity in one pack" type="number" min="0.000001" step="0.000001" value={productPackSize?.quantity ?? ""} onChange={(event) => updateProductPackSize({ quantity: event.target.value })} placeholder="e.g. 500" /></label>
-                  <label><span>Pack measure</span><select aria-label="Pack contents unit" value={productPackSize?.unit || (productionUnitDefaults(draft.unit).baseUnit === "g" ? "g" : productionUnitDefaults(draft.unit).baseUnit === "ml" ? "ml" : "piece")} onChange={(event) => updateProductPackSize({ unit: event.target.value })}>{productionUnitDefaults(draft.unit).baseUnit === "g" ? <><option value="g">g</option><option value="kg">kg</option></> : productionUnitDefaults(draft.unit).baseUnit === "ml" ? <><option value="ml">ml</option><option value="ltr">litre</option></> : <option value="piece">pieces</option>}</select></label>
-                </div>}
-                <small>Use a separate product and barcode for each pack size. Existing receipts keep their original size, price and expiry.</small>
-              </div>}
-              {isProductSellable(draft) && <div className="inventory-ean-mrp-options">
-                <div className="inventory-ean-mrp-heading"><div><strong>Additional EAN / MRP batches</strong><span>Use when this product has another EAN and MRP batch.</span></div><button type="button" onClick={() => setDraft((current) => ({ ...current, eanMrpOptions: [...(current.eanMrpOptions || []), { id: crypto.randomUUID(), barcode: "", mrp: "" }] }))}><Plus size={15} /> Add batch</button></div>
-                {(draft.eanMrpOptions || []).map((option, index) => <div className="inventory-ean-mrp-row" key={option.id || index}><label><span>Batch EAN code</span><input value={option.barcode || ""} maxLength="32" onChange={(event) => setDraft((current) => ({ ...current, eanMrpOptions: current.eanMrpOptions.map((entry) => entry.id === option.id ? { ...entry, barcode: event.target.value.replace(/\s/g, "") } : entry) }))} placeholder="Scan or enter EAN code" /></label><label><span>Batch MRP</span><div className="inventory-money-input"><span>₹</span><input type="number" min="0" step="0.01" value={option.mrp ?? ""} onChange={(event) => setDraft((current) => ({ ...current, eanMrpOptions: current.eanMrpOptions.map((entry) => entry.id === option.id ? { ...entry, mrp: event.target.value } : entry) }))} placeholder="Enter MRP" /></div></label><button className="inventory-ean-mrp-remove" type="button" onClick={() => setDraft((current) => ({ ...current, eanMrpOptions: current.eanMrpOptions.filter((entry) => entry.id !== option.id) }))} aria-label={`Remove EAN and MRP batch ${index + 1}`} title="Remove batch"><Trash2 size={16} /></button></div>)}
-                {!(draft.eanMrpOptions || []).length && <p className="inventory-ean-mrp-empty">The main EAN and MRP above are your first batch. Add another batch only when needed.</p>}
-              </div>}
-            </section>
-            <section className="inventory-product-form-section">
-              <div className="inventory-product-section-head"><div><span className="inventory-section-number">03</span><strong>Classification &amp; sourcing</strong></div><span>Group product categories &amp; supplier</span></div>
-              <div className="inventory-form-grid">
-                <div className="inventory-category-field">
-                  <div className="inventory-category-head"><span>Department</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("department")} aria-expanded={inventorySetupCreator === "department"}><Plus size={14} /> Add</button></div>
-                  <InventoryCombobox ariaLabel="Department" value={draft.department || ""} options={departmentOptions} placeholder="Select or type department" onChange={updateProductDepartment} />
-                </div>
-                <div className="inventory-category-field">
-                  <div className="inventory-category-head"><span>Main category</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("category")} aria-expanded={inventorySetupCreator === "category"}><Plus size={14} /> Add</button></div>
-                  <InventoryCombobox ariaLabel="Main category" value={draft.category} options={categories} placeholder="Select or type category" onChange={updateProductCategory} />
-                </div>
-                <div className="inventory-category-field">
-                  <div className="inventory-category-head"><span>Sub-category</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("subcategory")} aria-expanded={inventorySetupCreator === "subcategory"}><Plus size={14} /> Add</button></div>
-                  <InventoryCombobox ariaLabel="Sub-category" value={draftSubcategorySelection} options={subcategoryComboOptions} placeholder="Select or type sub-category" onChange={(value) => value.startsWith("profile:") || value.startsWith("legacy:") ? selectCategoryProfile(value) : updateDraft("subcategory", value)} />
-                </div>
-                <div className="inventory-category-field">
-                  <div className="inventory-category-head"><span>Brand</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("brand")} aria-expanded={inventorySetupCreator === "brand"}><Plus size={14} /> Add</button></div>
-                  <InventoryCombobox ariaLabel="Brand" value={draft.brand || ""} options={linkedBrandOptions} placeholder="Select or enter brand" onChange={updateProductBrand} />
-                  <small className="inventory-product-tax-help">Selecting a linked setup brand auto-fills its manufacturer.</small>
-                </div>
-                <div className="inventory-category-field">
-                  <div className="inventory-category-head"><span>Manufacturer</span><button className="inventory-add-category" type="button" onClick={() => openInventorySetupCreator("manufacturer")} aria-expanded={inventorySetupCreator === "manufacturer"}><Plus size={14} /> Add</button></div>
-                  <InventoryCombobox ariaLabel="Manufacturer" value={draft.manufacturer || ""} options={linkedManufacturerOptions} placeholder="Select or enter manufacturer" onChange={updateProductManufacturer} />
-                  <small className="inventory-product-tax-help">Auto-filled setup values remain editable.</small>
-                </div>
-                <label><span>Preferred vendor</span><InventoryCombobox ariaLabel="Preferred vendor" value={draft.preferredVendor || ""} options={vendors.map((vendor) => ({ value: vendor.name, label: vendor.name }))} allowCustom={false} placeholder="Search vendors" onChange={(value) => updateDraft("preferredVendor", value)} />{!vendors.length && <small>Create vendors under Purchase → Vendor management.</small>}</label>
-                {isProductSellable(draft) && <div className="inventory-plu-field">
-                  <div className="inventory-plu-head"><span>PLU</span><label className="product-toggle" title={draft.pluEnabled ? "Disable PLU" : "Enable PLU"}><input type="checkbox" aria-label="Enable automatic PLU" checked={Boolean(draft.pluEnabled)} onChange={(event) => setDraft((current) => ({ ...current, pluEnabled: event.target.checked, plu: event.target.checked ? (current.plu || current.sku) : "" }))} /><span /></label></div>
-                  {draft.pluEnabled ? <input value={draft.plu || draft.sku || ""} readOnly aria-label="PLU code" /> : <div className="inventory-plu-disabled">PLU disabled</div>}
-                  <small className="inventory-product-tax-help">Enable to generate a PLU automatically.</small>
-                </div>}
-                {isProductSellable(draft) && <div className="inventory-more-units-field">
-                  {(draft.alternateUnits || []).length > 0 && <label className="inventory-more-units-base"><span>Main product / stock unit</span><InventoryCombobox ariaLabel="More units main stock unit" value={draft.unit} options={unitOptions} allowCustom={false} disabled={editingProductLinked} placeholder="Select main unit" onChange={updateProductStockUnit} /><small>For a box of pens, choose Box here and Pieces below.</small></label>}
-                  <div className="inventory-more-units-head"><div><span>More units</span><small>Sell this product by box, piece, carton, or pack with a separate MRP and selling price.</small></div><button type="button" onClick={addAlternateSellingUnit}><Plus size={14} /> Add unit</button></div>
-                  {(draft.alternateUnits || []).length ? <div className="inventory-more-units-list">{draft.alternateUnits.map((option, index) => {
-                    const conversionMode = option.conversionMode === "base_contains_unit" ? "base_contains_unit" : "unit_contains_base";
-                    const stockReduction = productUnitStockConversion(option);
-                    return <div className="inventory-more-unit-row" key={option.id || index}>
-                      <label className="inventory-more-unit-field"><span>Selling unit</span><InventoryCombobox ariaLabel={`Additional unit ${index + 1}`} value={option.name || ""} options={unitOptions.filter((unit) => String(unit).toLowerCase() !== String(draft.unit).toLowerCase())} placeholder="Select unit" onChange={(value) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, name: value, conversionMode: suggestedUnitRelationship(current.unit, value, entry.conversionMode) } : entry) }))} /></label>
-                      <label className="inventory-more-unit-field inventory-more-unit-relationship"><span>Conversion direction</span><select aria-label={`${option.name || "Additional unit"} conversion direction`} value={conversionMode} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, conversionMode: event.target.value } : entry) }))}><option value="unit_contains_base">1 {option.name || "selling unit"} contains {draft.unit || "stock units"}</option><option value="base_contains_unit">1 {draft.unit || "stock unit"} contains {option.name || "selling units"}</option></select></label>
-                      <label className="inventory-more-unit-field"><span>{conversionMode === "base_contains_unit" ? `${option.name || "Units"} in 1 ${draft.unit || "stock unit"}` : `${draft.unit || "Stock units"} in 1 ${option.name || "selling unit"}`}</span><input aria-label={`${option.name || "Additional unit"} conversion`} type="number" min="0.001" step="0.001" value={option.conversion ?? ""} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, conversion: event.target.value } : entry) }))} /></label>
-                      <label className="inventory-more-unit-field inventory-more-unit-price"><span>{option.name || "Unit"} MRP</span><div className="inventory-money-input"><span>₹</span><input aria-label={`${option.name || "Additional unit"} MRP`} type="number" min="0" step="0.01" value={option.mrp ?? ""} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, mrp: event.target.value } : entry) }))} /></div></label>
-                      <label className="inventory-more-unit-field inventory-more-unit-price"><span>{option.name || "Unit"} selling price</span><div className="inventory-money-input"><span>₹</span><input aria-label={`${option.name || "Additional unit"} selling price`} type="number" min="0" step="0.01" value={option.sellingPrice ?? ""} onChange={(event) => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.map((entry) => entry.id === option.id ? { ...entry, sellingPrice: event.target.value } : entry) }))} /></div></label>
-                      <button className="inventory-more-unit-remove" type="button" onClick={() => setDraft((current) => ({ ...current, alternateUnits: current.alternateUnits.filter((entry) => entry.id !== option.id) }))} aria-label={`Remove ${option.name || "additional unit"}`} title="Remove unit"><Trash2 size={15} /></button>
-                      <small className="inventory-more-unit-preview">{conversionMode === "base_contains_unit" ? `1 ${draft.unit || "stock unit"} = ${option.conversion || "0"} ${option.name || "selling units"}.` : `1 ${option.name || "selling unit"} = ${option.conversion || "0"} ${draft.unit || "stock units"}.`} Selling 1 {option.name || "unit"} for {formatPreciseMoney(option.sellingPrice || 0)} reduces {Number(stockReduction || 0).toLocaleString("en-IN", { maximumFractionDigits: 4 })} {draft.unit || "stock units"}.</small>
-                    </div>;
-                  })}</div> : <div className="inventory-more-units-empty"><Boxes size={17} aria-hidden="true" /><span><strong>Add another selling unit</strong><small>Example: make Box the main unit, then set 1 box = 12 pieces with a separate piece MRP and selling price.</small></span></div>}
-                </div>}
-              </div>
-            </section>
-            <section className="inventory-product-form-section inventory-product-availability-section">
-              <div className="inventory-product-section-head"><div><span className="inventory-section-number">04</span><strong>Product availability</strong></div><span>Choose where this product can be used</span></div>
-              <div className="inventory-product-usage" aria-label="Product availability">
-                <div className="inventory-product-use-option">
-                  <span className="inventory-product-use-icon"><ShoppingCart size={17} /></span>
-                  <span className="inventory-product-use-copy"><strong>Purchasable</strong><small>Allow this item in purchase orders and stock receipts.</small></span>
-                  <span className={`inventory-product-use-state${isProductPurchasable(draft) ? " is-on" : ""}`}>{isProductPurchasable(draft) ? "On" : "Off"}</span>
-                  <label className="product-toggle" title={isProductPurchasable(draft) ? "Disable purchasing" : "Enable purchasing"}><input type="checkbox" role="switch" aria-label="Purchasable" checked={isProductPurchasable(draft)} onChange={(event) => setDraft((current) => ({ ...current, purchasable: event.target.checked }))} /><span /></label>
-                </div>
-                <div className="inventory-product-use-option">
-                  <span className="inventory-product-use-icon"><ReceiptText size={17} /></span>
-                  <span className="inventory-product-use-copy"><strong>Sellable</strong><small>Allow this item in POS bills and sales.</small></span>
-                  <span className={`inventory-product-use-state${isProductSellable(draft) ? " is-on" : ""}`}>{isProductSellable(draft) ? "On" : "Off"}</span>
-                  <label className="product-toggle" title={isProductSellable(draft) ? "Disable selling" : "Enable selling"}><input type="checkbox" role="switch" aria-label="Sellable" checked={isProductSellable(draft)} onChange={(event) => setDraft((current) => ({ ...current, sellable: event.target.checked, ...(!event.target.checked ? { pluEnabled: false, plu: "" } : {}) }))} /><span /></label>
-                </div>
-              </div>
-              {isProductPurchasable(draft) && !isProductSellable(draft) && <div className="inventory-product-asset-note" role="status"><Boxes size={17} /><span><strong>Purchase-only asset</strong><small>This product can be bought and tracked in stock, but it won’t appear in POS or sales.</small></span></div>}
-            </section>
-            </div>
-            <div className="inventory-product-footer">
-              <p><Boxes size={16} aria-hidden="true" /> Add stock later through batches or purchases.</p>
-              <div className="inventory-editor-actions">{editingId && <ProductBarcodeButton product={{ id: editingId, name: draft.name }} />}<button type="button" disabled={savingProduct} onClick={() => { closeEditor(); if (activeView !== "create") onViewChange?.("stock"); }}>Cancel</button><button className="primary" type="submit" disabled={savingProduct}><Save size={17} /> {savingProduct ? "Saving…" : !inventoryWritesReady ? editingId ? "Save on this device" : "Create on this device" : editingId ? "Save changes" : "Create product"}</button></div>
-            </div>
-          </form>
-          {inventorySetupCreator && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeInventorySetupCreator(); }}>
-            <div className="shift-modal inventory-category-dialog" role="dialog" aria-modal="true" aria-label={`Add ${inventorySetupTypes[inventorySetupCreator]?.title || "product option"}`} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeInventorySetupCreator(); } }}>
-              <div className="shift-modal-head">
-                <h3>Create New {inventorySetupTypes[inventorySetupCreator]?.title}</h3>
-              </div>
-              <p className="inventory-category-dialog-copy">Create a {inventorySetupTypes[inventorySetupCreator]?.title.toLowerCase()} and it will be selected for this product.</p>
-              <label className="inventory-category-dialog-field"><span>Name *</span><input value={inventorySetupDraft} onChange={(event) => setInventorySetupDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); createInventorySetupValue(); } }} placeholder={`Enter ${inventorySetupTypes[inventorySetupCreator]?.title.toLowerCase()} name`} autoFocus required /></label>
-              <div className="inventory-editor-actions inventory-category-dialog-actions">
-                <button type="button" onClick={closeInventorySetupCreator}>Cancel</button>
-                <button className="primary" type="button" onClick={createInventorySetupValue} disabled={!inventoryWritesReady}><Save size={16} /> Create</button>
-              </div>
-            </div>
-          </div>}
           </div>
         )}
+        {productEditor}
 
         {activeView === "create" ? <>
           <div className="purchase-history-head">
@@ -11191,15 +11867,18 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
           </div>
           <div className="inventory-toolbar">
             <div className="inventory-search"><Search size={19} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products by name, SKU, PLU, barcode, HSN, or category" /></div>
-            <div className="inventory-filter" role="group" aria-label="Product stock filter">{["All", "Low stock", "Negative stock", "Watch", "Healthy"].map((value) => <button key={value} type="button" className={filter === value ? "active" : ""} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}</div>
             <span className="inventory-result-count">{visibleMasterProducts.length} of {variantParentProducts.length} products</span>
           </div>
+          <ProductViewControls products={variantParentProducts} filterValue={masterFilterValue}
+            filters={masterFilters} onFiltersChange={(value) => { setMasterFilters(value); setInventoryPage(1); }}
+            sort={masterSort} onSortChange={(value) => { setMasterSort(value); setInventoryPage(1); }}
+            columns={availableMasterColumns} hiddenColumns={hiddenMasterColumns} onColumnsChange={setHiddenMasterColumns} />
           <div className="inventory-table-wrap">
-            <table className="inventory-table">
-              <thead><tr><th>Product</th><th>Quantity</th><th>SKU</th><th>PLU</th><th>EAN code</th><th>Internal barcode</th><th>HSN</th><th>GST</th><th>Price</th><th>Cost (incl. GST)</th><th>MRP</th><th>Selling price</th><th>Wholesale price</th><th>E-commerce price</th><th>Card price</th><th>Margin</th><th>Margin %</th><th>Markup %</th><th>Reorder at</th><th>Department</th><th>Category</th><th>Sub-category</th><th>Brand</th><th>Manufacturer</th><th>Unit</th><th>Batches</th>{canManageAll && <th><span className="sr-only">Actions</span></th>}</tr></thead>
+            <table className="inventory-table product-master-table">
+              <thead><tr>{availableMasterColumns.filter(([key]) => masterColumnVisible(key)).map(([key, label]) => <th key={key}>{key === "actions" ? <span className="sr-only">Actions</span> : label}</th>)}</tr></thead>
               <tbody>
-                {visibleMasterPage.map((item) => {
-                  const batchCount = productVariants.filter((batch) => batch.parentProductId === item.id).length + getProductEanMrpCombinations(item).length;
+                {sortedMasterPage.map((item) => {
+                  const batchCount = getAddedProductBatchCount(item);
                   const packs = inventoryPackTotals(item, items);
                   const productFields = getMasterProductFields(item);
                   const sellable = isProductSellable(item);
@@ -11207,33 +11886,33 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                   const margin = sellable ? calculateVariantMargin(productFields.cost, productFields.sellingPrice) : { amount: null, percentage: null };
                   const markup = !sellable ? null : productFields.markupPercent === "" ? calculateMarkupPercentage(productFields.cost, productFields.sellingPrice) : Number(productFields.markupPercent);
                   return <tr key={item.id}>
-                    <td><div className="inventory-item-cell"><span>{String(item.name || "P").slice(0, 1).toUpperCase()}</span><div><button type="button" className="product-details-trigger" onClick={() => setProductDetailsItem(item)} aria-label={`View details for ${item.name}`}>{item.name}</button><span className={isProductEnabled(item) ? "inventory-product-enabled" : "inventory-product-disabled"}>{isProductEnabled(item) ? "Enabled" : "Disabled"}</span><small>{item.subcategory || "Product Master"}{usage.type === "Asset" ? <span className="inventory-asset-badge">Purchase-only asset</span> : !usage.purchasable ? <span className="inventory-asset-badge">Sell only</span> : null}</small></div></div></td>
-                    <td className="inventory-master-quantity"><strong>{formatQuantity(packs ? packs.unopened : inventoryProductStock(item, items, inventoryStockIndex))}</strong> <span>{item.unit || "units"}{packs ? " unopened" : ""}</span>{packs && <small>{formatQuantity(packs.loose)} {item.productionBaseUnit} loose · {formatQuantity(packs.total)} {item.productionBaseUnit} total{packs.unverified ? " · Additional batch stock needs verification" : ""}</small>}</td>
-                    <td>{item.sku}</td>
-                    <td>{item.plu || "-"}</td>
-                    <td>{productFields.barcode || "-"}</td>
-                    <td>{item.internalBarcode || "—"}</td>
-                    <td>{item.hsnCode || "-"}</td>
-                    <td>{item.gstRate === null || item.gstRate === undefined || item.gstRate === "" ? "-" : `${Number(item.gstRate)}%`}</td>
-                    <td>{productFields.price === "" || productFields.price === null || productFields.price === undefined ? "-" : formatUnitRate(productFields.price)}</td>
-                    <td>{formatUnitRate(productFields.cost)}</td>
-                    <td>{!sellable || productFields.mrp === "" || productFields.mrp === null || productFields.mrp === undefined ? "—" : formatPreciseMoney(productFields.mrp)}</td>
-                    <td>{!sellable || productFields.sellingPrice === "" || productFields.sellingPrice === null || productFields.sellingPrice === undefined ? "—" : formatPreciseMoney(productFields.sellingPrice)}</td>
-                    <td>{!sellable || productFields.wholesalePrice === "" ? "—" : formatPreciseMoney(productFields.wholesalePrice)}</td>
-                    <td>{!sellable || productFields.ecommercePrice === "" ? "—" : formatPreciseMoney(productFields.ecommercePrice)}</td>
-                    <td>{!sellable || productFields.cardPrice === "" ? "—" : formatPreciseMoney(productFields.cardPrice)}</td>
-                    <td>{margin.amount === null ? "-" : formatPreciseMoney(margin.amount)}</td>
-                    <td>{margin.percentage === null ? "-" : `${margin.percentage.toFixed(2)}%`}</td>
-                    <td>{markup === null ? "-" : `${markup.toFixed(2)}%`}</td>
-                    <td>{formatQuantity(productFields.reorder)} {item.unit}</td>
-                    <td>{item.department || "-"}</td>
-                    <td>{item.category || "-"}</td>
-                    <td>{item.subcategory || "-"}</td>
-                    <td>{item.brand || "-"}</td>
-                    <td>{item.manufacturer || "-"}</td>
-                    <td>{item.unit || "-"}</td>
-                    <td>{batchCount}</td>
-                    {canManageAll && <td><div className="inventory-row-actions">
+                    {masterColumnVisible("product") && <td><div className="inventory-item-cell"><span>{String(item.name || "P").slice(0, 1).toUpperCase()}</span><div><button type="button" className="product-details-trigger" onClick={() => { setProductDetailsTab("overview"); setProductDetailsItem(item); }} aria-label={`View details for ${item.name}`}>{item.name}</button><span className={isProductEnabled(item) ? "inventory-product-enabled" : "inventory-product-disabled"}>{isProductEnabled(item) ? "Enabled" : "Disabled"}</span>{usage.type === "Asset" ? <small><span className="inventory-asset-badge">Purchase-only asset</span></small> : !usage.purchasable ? <small><span className="inventory-asset-badge">Sell only</span></small> : null}</div></div></td>}
+                    {masterColumnVisible("quantity") && <td className="inventory-master-quantity"><strong>{formatQuantity(packs ? packs.unopened : inventoryProductStock(item, items, inventoryStockIndex))}</strong> <span>{unitLabel(item.unit || "units")}{packs ? " unopened" : ""}</span>{packs && <small>{formatQuantity(packs.loose)} {unitLabel(item.productionBaseUnit)} loose · {formatQuantity(packs.total)} {unitLabel(item.productionBaseUnit)} total{packs.unverified ? " · Additional batch stock needs verification" : ""}</small>}</td>}
+                    {masterColumnVisible("sku") && <td>{item.sku}</td>}
+                    {masterColumnVisible("plu") && <td>{item.plu || "-"}</td>}
+                    {masterColumnVisible("ean") && <td>{productFields.barcode || "-"}</td>}
+                    {masterColumnVisible("internalBarcode") && <td>{item.internalBarcode || "—"}</td>}
+                    {masterColumnVisible("hsn") && <td>{item.hsnCode || "-"}</td>}
+                    {masterColumnVisible("gst") && <td>{item.gstRate === null || item.gstRate === undefined || item.gstRate === "" ? "-" : `${Number(item.gstRate)}%`}</td>}
+                    {masterColumnVisible("price") && <td>{productFields.price === "" || productFields.price === null || productFields.price === undefined ? "-" : formatUnitRate(productFields.price)}</td>}
+                    {masterColumnVisible("cost") && <td>{formatUnitRate(productFields.cost)}</td>}
+                    {masterColumnVisible("mrp") && <td>{!sellable || productFields.mrp === "" || productFields.mrp === null || productFields.mrp === undefined ? "—" : formatPreciseMoney(productFields.mrp)}</td>}
+                    {masterColumnVisible("sellingPrice") && <td>{!sellable || productFields.sellingPrice === "" || productFields.sellingPrice === null || productFields.sellingPrice === undefined ? "—" : formatPreciseMoney(productFields.sellingPrice)}</td>}
+                    {masterColumnVisible("wholesalePrice") && <td>{!sellable || productFields.wholesalePrice === "" ? "—" : formatPreciseMoney(productFields.wholesalePrice)}</td>}
+                    {masterColumnVisible("ecommercePrice") && <td>{!sellable || productFields.ecommercePrice === "" ? "—" : formatPreciseMoney(productFields.ecommercePrice)}</td>}
+                    {masterColumnVisible("cardPrice") && <td>{!sellable || productFields.cardPrice === "" ? "—" : formatPreciseMoney(productFields.cardPrice)}</td>}
+                    {masterColumnVisible("margin") && <td>{margin.amount === null ? "-" : formatPreciseMoney(margin.amount)}</td>}
+                    {masterColumnVisible("marginPercent") && <td>{margin.percentage === null ? "-" : `${margin.percentage.toFixed(2)}%`}</td>}
+                    {masterColumnVisible("markupPercent") && <td>{markup === null ? "-" : `${markup.toFixed(2)}%`}</td>}
+                    {masterColumnVisible("reorder") && <td>{formatQuantity(productFields.reorder)} {unitLabel(item.unit)}</td>}
+                    {masterColumnVisible("department") && <td>{item.department || "-"}</td>}
+                    {masterColumnVisible("category") && <td>{item.category || "-"}</td>}
+                    {masterColumnVisible("subcategory") && <td>{item.subcategory || "-"}</td>}
+                    {masterColumnVisible("brand") && <td>{item.brand || "-"}</td>}
+                    {masterColumnVisible("manufacturer") && <td>{item.manufacturer || "-"}</td>}
+                    {masterColumnVisible("unit") && <td>{unitLabel(item.unit || "-")}</td>}
+                    {masterColumnVisible("batches") && <td>{batchCount}</td>}
+                    {canManageAll && masterColumnVisible("actions") && <td><div className="inventory-row-actions">
                       <button type="button" onClick={() => openEdit(item)} title={`Edit ${item.name}`} aria-label={`Edit ${item.name}`}><Pencil size={16} /></button>
                       <ProductBarcodeButton product={item} compact />
                       <button type="button" onClick={() => { onViewChange?.("variants"); openNewVariant(item.id); }} title={`Add a batch for ${item.name}`} aria-label={`Add a batch for ${item.name}`}><Plus size={16} /></button>
@@ -11241,7 +11920,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                     </div></td>}
                   </tr>;
                 })}
-                {!visibleMasterProducts.length && <tr><td className="inventory-empty" colSpan={canManageAll ? 27 : 26}><PackageSearch size={30} /><strong>{variantParentProducts.length ? "No products match your search or stock filter" : "No products created yet"}</strong><span>{variantParentProducts.length ? "Try another search or select All." : "Click New product to add the first Product Master entry."}</span></td></tr>}
+                {!visibleMasterProducts.length && <tr><td className="inventory-empty" colSpan={visibleMasterColumnCount}><PackageSearch size={30} /><strong>{variantParentProducts.length ? "No products match your search or stock filter" : "No products created yet"}</strong><span>{variantParentProducts.length ? "Try another search or select All." : "Click New product to add the first Product Master entry."}</span></td></tr>}
               </tbody>
             </table>
           </div>
@@ -11265,8 +11944,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
                 return <tr key={item.id}>
                   <td><div className="inventory-item-cell"><span>{String(item.name || "I").slice(0, 1).toUpperCase()}</span><div><strong>{item.name}</strong><small>SKU {item.sku}{item.plu ? ` · PLU ${item.plu}` : ""}{item.variantLabel ? ` · Batch ${item.variantLabel}` : ""}{item.barcode ? ` · Barcode ${item.barcode}` : ""}{item.hsnCode ? ` · HSN ${item.hsnCode}` : ""}</small></div></div></td>
                   <td><div className="inventory-classification-cell"><small>{item.department || "Unassigned department"}</small><span className="inventory-category">{item.category}</span>{item.subcategory && <em>{item.subcategory}</em>}</div></td>
-                  <td><div className="inventory-stock-cell"><strong>{formatQuantity(item.packTracking ? item.unopenedPacks : item.stock)} {item.unit}{item.packTracking ? " unopened" : ""}</strong>{item.packTracking && <small>{formatQuantity(item.looseStock)} {item.productionBaseUnit} loose · {formatQuantity(item.totalBaseStock)} {item.productionBaseUnit} total</small>}<span><i style={{ width: `${stockRatio}%` }} className={status === "Low stock" ? "low" : status === "Watch" ? "watch" : ""} /></span></div></td>
-                  <td>{formatQuantity(item.reorder)} {item.unit}</td>
+                  <td><div className="inventory-stock-cell"><strong>{formatQuantity(item.packTracking ? item.unopenedPacks : item.stock)} {unitLabel(item.unit)}{item.packTracking ? " unopened" : ""}</strong>{item.packTracking && <small>{formatQuantity(item.looseStock)} {unitLabel(item.productionBaseUnit)} loose · {formatQuantity(item.totalBaseStock)} {unitLabel(item.productionBaseUnit)} total</small>}<span><i style={{ width: `${stockRatio}%` }} className={status === "Low stock" ? "low" : status === "Watch" ? "watch" : ""} /></span></div></td>
+                  <td>{formatQuantity(item.reorder)} {unitLabel(item.unit)}</td>
                   <td>{formatMoney(item.cost)}</td>
                   <td><strong>{item.gstRate === null || item.gstRate === undefined || item.gstRate === "" ? "-" : `${Number(item.gstRate)}%`}</strong></td>
                   <td><span className={`inventory-status ${status.toLowerCase().replace(" ", "-")}`}>{status === "Healthy" && <CircleCheck size={14} />}{status !== "Healthy" && <AlertTriangle size={14} />}{status}</span></td>
@@ -11280,47 +11959,153 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
         {inventoryPager(visibleItems.length)}
         </>}
       </div>}
-      {activeView === "create" && productDetailsItem && <div className="shift-modal-backdrop inventory-category-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setProductDetailsItem(null); }}>
+      {activeView === "create" && productDetailsItem && <div className="shift-modal-backdrop inventory-category-dialog-backdrop product-details-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setProductDetailsItem(null); }}>
         <section className="shift-modal product-details-dialog" role="dialog" aria-modal="true" aria-label={`${productDetailsItem.name} product details`} onKeyDown={(event) => { if (event.key === "Escape") setProductDetailsItem(null); }}>
-          <div className="shift-modal-head"><div><span>Product Master</span><h3>{productDetailsItem.name}</h3></div><button className="icon-button" type="button" onClick={() => setProductDetailsItem(null)} aria-label="Close product details"><X size={17} /></button></div>
-          <div className="product-details-grid">
-            {productDetailsItem.packTracking && <>
-              <div><span>Unopened packs</span><strong>{formatQuantity(productDetailsItem.unopenedPacks)} {productDetailsItem.unit}</strong></div>
-              <div><span>Contents per pack</span><strong>{formatQuantity(productDetailsItem.productionUnitFactor)} {productDetailsItem.productionBaseUnit}</strong></div>
-              <div><span>Loose stock</span><strong>{formatQuantity(productDetailsItem.looseStock)} {productDetailsItem.productionBaseUnit}</strong></div>
-              <div><span>Total contents</span><strong>{formatQuantity(productDetailsItem.totalBaseStock)} {productDetailsItem.productionBaseUnit}</strong></div>
-            </>}
-            <div><span>Product type</span><strong>{productUsage(productDetailsItem).label}</strong></div>
-            <div><span>Purchasable / Sellable</span><strong>{productUsage(productDetailsItem).purchasable ? "Yes" : "No"} / {productUsage(productDetailsItem).sellable ? "Yes" : "No"}</strong></div>
-            <div><span>SKU</span><strong>{productDetailsItem.sku || "—"}</strong></div>
-            <div><span>PLU</span><strong>{isProductSellable(productDetailsItem) ? productDetailsItem.plu || "—" : "Not sellable"}</strong></div>
-            <div><span>Selling units</span><strong>{isProductSellable(productDetailsItem) ? [productDetailsItem.unit, ...normalizeProductUnits(productDetailsItem.alternateUnits, productDetailsItem.unit).map((unit) => unit.name)].filter(Boolean).join(", ") || "—" : "Not sellable"}</strong></div>
-            <div><span>EAN code</span><strong>{productDetailsFields.barcode || "—"}</strong></div>
-            <div><span>Internal barcode</span><strong>{productDetailsItem.internalBarcode || "—"}</strong></div>
-            <div><span>HSN</span><strong>{productDetailsItem.hsnCode || "—"}</strong></div>
-            <div><span>GST</span><strong>{productDetailsItem.gstRate === "" || productDetailsItem.gstRate === null || productDetailsItem.gstRate === undefined ? "—" : `${Number(productDetailsItem.gstRate)}%`}</strong></div>
-            <div><span>Price</span><strong>{productDetailsFields.price === "" ? "—" : formatUnitRate(productDetailsFields.price)}</strong></div>
-            <div><span>Cost (incl. GST)</span><strong>{formatUnitRate(productDetailsFields.cost)}</strong></div>
-            <div><span>MRP</span><strong>{!isProductSellable(productDetailsItem) ? "Not sellable" : productDetailsFields.mrp === "" ? "—" : formatPreciseMoney(productDetailsFields.mrp)}</strong></div>
-            <div><span>Selling price</span><strong>{!isProductSellable(productDetailsItem) ? "Not sellable" : productDetailsFields.sellingPrice === "" ? "—" : formatPreciseMoney(productDetailsFields.sellingPrice)}</strong></div>
-            <div><span>Wholesale price</span><strong>{!isProductSellable(productDetailsItem) ? "Not sellable" : productDetailsFields.wholesalePrice === "" ? "Not set — uses retail price" : formatPreciseMoney(productDetailsFields.wholesalePrice)}</strong></div>
-            <div><span>E-commerce price</span><strong>{!isProductSellable(productDetailsItem) ? "Not sellable" : productDetailsFields.ecommercePrice === "" ? "Not set" : formatPreciseMoney(productDetailsFields.ecommercePrice)}</strong></div>
-            <div><span>Card price</span><strong>{!isProductSellable(productDetailsItem) ? "Not sellable" : productDetailsFields.cardPrice === "" ? "Not set" : formatPreciseMoney(productDetailsFields.cardPrice)}</strong></div>
-            <div><span>Margin</span><strong>{!isProductSellable(productDetailsItem) || productDetailsMargin.amount === null ? "—" : formatPreciseMoney(productDetailsMargin.amount)}</strong></div>
-            <div><span>Margin %</span><strong>{!isProductSellable(productDetailsItem) || productDetailsMargin.percentage === null ? "—" : `${productDetailsMargin.percentage.toFixed(2)}%`}</strong></div>
-            <div><span>Markup %</span><strong>{!isProductSellable(productDetailsItem) || productDetailsMarkup === null || !Number.isFinite(productDetailsMarkup) ? "—" : `${productDetailsMarkup.toFixed(2)}%`}</strong></div>
-            <div><span>Stock / reorder</span><strong>{formatQuantity(productDetailsItem.stock)} {productDetailsItem.unit || ""} / {formatQuantity(productDetailsFields.reorder)} {productDetailsItem.unit || ""}</strong></div>
-            <div><span>Department</span><strong>{productDetailsItem.department || "—"}</strong></div>
-            <div><span>Main category</span><strong>{productDetailsItem.category || "—"}</strong></div>
-            <div><span>Sub-category</span><strong>{productDetailsItem.subcategory || "—"}</strong></div>
-            <div><span>Brand</span><strong>{productDetailsItem.brand || "—"}</strong></div>
-            <div><span>Manufacturer</span><strong>{productDetailsItem.manufacturer || "—"}</strong></div>
-            <div><span>Preferred vendor</span><strong>{productDetailsItem.preferredVendor || "—"}</strong></div>
-            <div className="product-details-batches"><span>EAN / MRP batches</span>{getProductEanMrpCombinations(productDetailsItem).length
-              ? getProductEanMrpCombinations(productDetailsItem).map((combination, index) => <strong key={combination.id || `${combination.barcode}-${combination.mrp}-${index}`}>Batch {index + 1}: {combination.barcode || "EAN not set"} · {combination.mrp === "" || combination.mrp === null || combination.mrp === undefined ? "MRP not set" : `MRP ${formatPreciseMoney(combination.mrp)}`}</strong>)
-              : <strong>—</strong>}</div>
+          <div className="product-details-header"><div className="product-details-heading"><span className="product-details-avatar">{String(productDetailsItem.name || "P").slice(0, 1).toUpperCase()}</span><div><small>Inventory / Product Master</small><h3>{productDetailsItem.name}</h3><p>SKU {productDetailsItem.sku || "—"} · {productDetailsItem.category || "Uncategorised"}</p></div></div><button className="icon-button" type="button" onClick={() => setProductDetailsItem(null)} aria-label="Close product details"><X size={20} /></button></div>
+          <div className="product-details-summary">
+            <div className="product-details-stock-card"><span>Available stock</span>{canEditStock && <button type="button" className="product-edit-stock" onClick={() => setProductDetailsTab("edit-stock")} aria-controls="product-details-panel"><Pencil size={13} aria-hidden="true" /> Edit stock</button>}<strong>{formatQuantity(productDetailsPacks ? productDetailsPacks.unopened : productDetailsStock)} {unitLabel(productDetailsItem.unit || "units")}</strong></div>
+            <div><span>MRP</span><strong>{isProductSellable(productDetailsItem) ? productDetailMoney(productDetailsFields.mrp) : "—"}</strong></div>
+            <div><span>Selling price</span><strong>{isProductSellable(productDetailsItem) ? productDetailMoney(productDetailsFields.sellingPrice) : "—"}</strong></div>
+            <div><span>Status</span><strong className={isProductEnabled(productDetailsItem) ? "product-details-active" : "product-details-inactive"}>{isProductEnabled(productDetailsItem) ? "Enabled" : "Disabled"}</strong></div>
           </div>
-          {canManageAll && <div className="inventory-editor-actions product-details-actions"><ProductBarcodeButton product={productDetailsItem} /><button type="button" onClick={() => setProductDetailsItem(null)}>Close</button><button className="primary" type="button" onClick={() => { const item = productDetailsItem; setProductDetailsItem(null); openEdit(item); }}><Pencil size={16} /> Edit product</button></div>}
+          <div className="product-details-tabs" role="tablist" aria-label="Product details sections">{[["overview", "Overview"], ["stock", "Stock & units"], ["pricing", "Pricing & tax"], ["batches", "Batches & EAN"], ["orders", "Purchase orders"], ["purchases", "Purchases"], ["returns", "Purchase returns"], ["sales", "Sales"], ["wastage", "Wastage"], ["activity", "Activity"]].map(([key, label]) => <button key={key} id={`product-details-tab-${key}`} type="button" role="tab" aria-selected={(productDetailsTab === "edit-stock" ? "stock" : productDetailsTab) === key} aria-controls="product-details-panel" onClick={() => setProductDetailsTab(key)}>{label}{({ batches: productDetailsBatches.length, orders: productDetailsOrders.length, purchases: productDetailsPurchases.length, returns: productDetailsReturns.length, sales: productDetailsSales.length, wastage: productDetailsWastage.length })[key] > 0 && <span>{({ batches: productDetailsBatches.length, orders: productDetailsOrders.length, purchases: productDetailsPurchases.length, returns: productDetailsReturns.length, sales: productDetailsSales.length, wastage: productDetailsWastage.length })[key]}</span>}</button>)}</div>
+          <div key={productDetailsTab} data-section={productDetailsTab} className="product-details-content" id="product-details-panel" role="tabpanel" aria-labelledby={`product-details-tab-${productDetailsTab === "edit-stock" ? "stock" : productDetailsTab}`}>
+            {productDetailsTab === "overview" && <>
+              <ProductChangeHistory key={productDetailsItem.id} storeId={storeId} productId={productDetailsItem.id}
+                formatDate={formatDateTime} onOpen={() => setProductDetailsTab("activity")} />
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Identification</h4><p>Codes and usage recorded for this product.</p></div>{productDetailFields([["Product type", productUsage(productDetailsItem).label], ["Purchasable", productUsage(productDetailsItem).purchasable ? "Yes" : "No"], ["Sellable", productUsage(productDetailsItem).sellable ? "Yes" : "No"], ["SKU", productDetailsItem.sku], ["PLU", isProductSellable(productDetailsItem) ? productDetailsItem.plu : "Not sellable"], ["Internal barcode", productDetailsItem.internalBarcode], ["Primary EAN", productDetailsFields.barcode]])}</section>
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Classification</h4><p>The saved category values for this product.</p></div>{productDetailFields([["Department", productDetailsItem.department], ["Main category", productDetailsItem.category], ["Sub-category", productDetailsItem.subcategory]])}</section>
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Brand & sourcing</h4><p>Product identity and preferred supplier.</p></div>{productDetailFields([["Brand", productDetailsItem.brand], ["Manufacturer", productDetailsItem.manufacturer], ["Preferred vendor", productDetailsItem.preferredVendor]])}</section>
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Record details</h4><p>Dates stored with this product.</p></div>{productDetailFields([["Created", productDetailsItem.createdAt ? formatDateTime(productDetailsItem.createdAt) : "Not recorded"], ["Last updated", productDetailsItem.updatedAt ? formatDateTime(productDetailsItem.updatedAt) : "Not recorded"]])}</section>
+            </>}
+            {productDetailsTab === "edit-stock" && (productionWorkspace ?
+              <ProductStockEditor key={productDetailsItem.id} storeId={storeId} data={productionWorkspace} productIds={[...productDetailsIds]}
+                formId={stockUpdateFormId} onReadyChange={setStockUpdateReady}
+                onPosted={() => { setProductDetailsTab("stock"); notify("Stock adjustment saved"); }} /> :
+              <div role="status">{stockWorkspaceError || "Loading stock…"}{stockWorkspaceError && <button type="button" onClick={() => reloadStockWorkspace().catch(() => {})}>Retry</button>}</div>)}
+            {productDetailsTab === "stock" && <>
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Stock position</h4><p>Current quantity and replenishment settings.</p></div>{productDetailFields([["Available quantity", `${formatQuantity(productDetailsPacks ? productDetailsPacks.unopened : productDetailsStock)} ${unitLabel(productDetailsItem.unit || "units")}`], ["Stock unit", unitLabel(productDetailsItem.unit)], ["Reorder level", `${formatQuantity(productDetailsFields.reorder)} ${unitLabel(productDetailsItem.unit || "units")}`], ["Additional batches", productDetailsBatches.length]])}</section>
+              {productDetailsPacks && <section className="product-detail-section"><div className="product-detail-section-title"><h4>Pack contents</h4><p>Unopened packs and loose contents tracked for this product.</p></div>{productDetailFields([["Unopened packs", `${formatQuantity(productDetailsPacks.unopened)} ${unitLabel(productDetailsItem.unit || "")}`], ["Contents per pack", `${formatQuantity(productDetailsItem.productionUnitFactor)} ${unitLabel(productDetailsItem.productionBaseUnit || "")}`], ["Loose stock", `${formatQuantity(productDetailsPacks.loose)} ${unitLabel(productDetailsItem.productionBaseUnit || "")}`], ["Total contents", `${formatQuantity(productDetailsPacks.total)} ${unitLabel(productDetailsItem.productionBaseUnit || "")}`]])}</section>}
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Units & production</h4><p>Selling units and production consumption setup.</p></div>{productDetailFields([["Selling units", isProductSellable(productDetailsItem) ? distinctUnitOptions([productDetailsItem.unit, ...normalizeProductUnits(productDetailsItem.alternateUnits, productDetailsItem.unit).map((unit) => unit.name)]).map(unitLabel).join(", ") : "Not sellable"], ["Production consumption", productDetailsItem.productionConsumption ? "Enabled" : "Disabled"], ["Production base unit", unitLabel(productDetailsItem.productionBaseUnit)], ["Purchase units", distinctUnitOptions((productDetailsItem.purchaseUnits || []).map((unit) => unit.name || unit.unit)).map(unitLabel).join(", ")]])}</section>
+              <ProductStockAdjustments key={JSON.stringify([storeId, productDetailsItem.id])} storeId={storeId} productId={productDetailsItem.id} />
+            </>}
+            {productDetailsTab === "pricing" && <>
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Prices</h4><p>Purchase, retail and channel prices saved in Product Master.</p></div>{productDetailFields([["Price before GST", productDetailsFields.price === "" ? "—" : formatUnitRate(productDetailsFields.price)], ["Cost including GST", formatUnitRate(productDetailsFields.cost)], ["MRP", isProductSellable(productDetailsItem) ? productDetailMoney(productDetailsFields.mrp) : "Not sellable"], ["Selling price", isProductSellable(productDetailsItem) ? productDetailMoney(productDetailsFields.sellingPrice) : "Not sellable"], ["Wholesale price", isProductSellable(productDetailsItem) ? productDetailsFields.wholesalePrice === "" ? "Not set — uses retail price" : productDetailMoney(productDetailsFields.wholesalePrice) : "Not sellable"], ["E-commerce price", isProductSellable(productDetailsItem) ? productDetailMoney(productDetailsFields.ecommercePrice) : "Not sellable"], ["Card price", isProductSellable(productDetailsItem) ? productDetailMoney(productDetailsFields.cardPrice) : "Not sellable"]])}</section>
+              <section className="product-detail-section"><div className="product-detail-section-title"><h4>Tax & margin</h4><p>Tax classification and calculated margin.</p></div>{productDetailFields([["HSN code", productDetailsItem.hsnCode], ["GST rate", productDetailsItem.gstRate === "" || productDetailsItem.gstRate == null ? "—" : `${Number(productDetailsItem.gstRate)}%`], ["Margin", isProductSellable(productDetailsItem) && productDetailsMargin.amount !== null ? productDetailMoney(productDetailsMargin.amount) : "—"], ["Margin %", isProductSellable(productDetailsItem) && productDetailsMargin.percentage !== null ? `${productDetailsMargin.percentage.toFixed(2)}%` : "—"], ["Markup %", isProductSellable(productDetailsItem) && Number.isFinite(productDetailsMarkup) ? `${productDetailsMarkup.toFixed(2)}%` : "—"]])}</section>
+            </>}
+            {productDetailsTab === "batches" && <>
+              <ProductDetailTable
+                title="EAN / MRP combinations" description="Codes and prices configured for this product."
+                headers={["Entry","EAN barcode","MRP"]} emptyMessage="No EAN / MRP combinations recorded.">
+                {productDetailsEans.map((entry, index) => (
+                  <tr key={entry.id || `${entry.barcode}-${index}`}>
+                    <td>Combination {index + 1}</td>
+                    <td>{entry.barcode || "Not set"}</td>
+                    <td>{productDetailMoney(entry.mrp)}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable>
+              <ProductDetailTable
+                title="Product batches" description="Created batches linked to this Product Master item."
+                headers={["Batch","SKU","EAN barcode","Available stock"]} emptyMessage="No additional batches created.">
+                {productDetailsBatches.map((batch) => (
+                  <tr key={batch.id}>
+                    <td>{batch.variantLabel || batch.name || "Batch"}</td>
+                    <td>{batch.sku || "—"}</td>
+                    <td>{batch.barcode || "—"}</td>
+                    <td>{formatQuantity(batch.stock || 0)} {unitLabel(batch.unit || productDetailsItem.unit || "units")}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable>
+            </>}
+            {productDetailsTab === "purchases" && <ProductDetailTable
+                title="Purchase history" description="Approved purchase lines recorded for this product and its batches."
+                headers={["Date","Invoice","Vendor","Quantity received","Unit cost"]} emptyMessage="No approved purchases recorded for this product.">
+                {productDetailsPurchases.map((entry, index) => (
+                  <tr key={entry.id || `${entry.purchaseId}-${index}`}>
+                    <td>{entry.date || "Date not set"}</td>
+                    <td>{entry.invoice || entry.reference || entry.purchaseId || "Purchase"}</td>
+                    <td>{entry.supplier || "Vendor not set"}</td>
+                    <td>{formatQuantity(entry.quantity || 0)} {unitLabel(entry.unit || productDetailsItem.unit || "units")}</td>
+                    <td>{productDetailMoney(entry.unitCost)}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable>}
+            {productDetailsTab === "orders" && <ProductDetailTable
+                title="Purchase orders" description="Order lines linked to this product."
+                headers={["Order date","Order number","Vendor","Quantity ordered","Status"]} emptyMessage="No purchase orders recorded for this product.">
+                {productDetailsOrders.map((line, index) => (
+                  <tr key={`${line.order.id}-${line.id || index}`}>
+                    <td>{line.order.orderDate || "Date not set"}</td>
+                    <td>{line.order.poNumber || line.order.id || "Purchase order"}</td>
+                    <td>{line.order.vendor || "Vendor not set"}</td>
+                    <td>{formatQuantity(line.quantity || 0)} {unitLabel(line.unit || productDetailsItem.unit || "units")}</td>
+                    <td>{line.order.status || "Draft"}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable>}
+            {productDetailsTab === "returns" && <ProductDetailTable
+                title="Purchase returns" description="Stock returned to suppliers for this product."
+                headers={["Return date","Reference","Vendor","Quantity returned","Return value"]} emptyMessage="No purchase returns recorded for this product.">
+                {productDetailsReturns.map((entry, index) => (
+                  <tr key={entry.id || `${entry.returnId}-${index}`}>
+                    <td>{entry.date || "Date not set"}</td>
+                    <td>{entry.reference || entry.returnId || "Purchase return"}</td>
+                    <td>{entry.supplier || "Vendor not set"}</td>
+                    <td>{formatQuantity(entry.quantity || 0)} {unitLabel(entry.unit || productDetailsItem.unit || "units")}</td>
+                    <td>{productDetailMoney(entry.total)}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable>}
+            {productDetailsTab === "sales" && <ProductDetailTable
+                title="Sales history" description="Completed POS bill lines for this product."
+                headers={["Sale date","Bill number","Sales channel","Quantity sold","Line value"]} emptyMessage="No sales recorded for this product.">
+                {productDetailsSales.map((line, index) => (
+                  <tr key={`${line.bill.id}-${line.id || line.lineId || index}`}>
+                    <td>{line.bill.completedAt || line.bill.createdAt ? formatDateTime(line.bill.completedAt || line.bill.createdAt) : "Date not set"}</td>
+                    <td>{line.bill.orderNumber || line.bill.id || "Sale"}</td>
+                    <td>{line.bill.salesChannel || line.bill.orderType || "POS"}</td>
+                    <td>{formatQuantity(line.qty ?? line.quantity ?? 0)} {unitLabel(line.unit || productDetailsItem.unit || "units")}</td>
+                    <td>{productDetailMoney(Number(line.price || 0) * Number(line.qty ?? line.quantity ?? 0))}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable>}
+            {productDetailsTab === "wastage" && <ProductDetailTable
+                title="Wastage history" description="Approved inventory wastage recorded for this product."
+                headers={["Date","Reason","Quantity wasted","Cost","Recorded by"]} emptyMessage="No approved wastage recorded for this product.">
+                {productDetailsWastage.map((entry, index) => (
+                  <tr key={entry.id || index}>
+                    <td>{entry.date || "Date not set"}</td>
+                    <td>{entry.reason || "Wastage"}</td>
+                    <td>{formatQuantity(parseFloat(entry.qty) || 0)} {unitLabel(entry.unit || productDetailsItem.unit || "units")}</td>
+                    <td>{productDetailMoney(entry.cost)}</td>
+                    <td>{entry.person || "—"}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable>}
+            {productDetailsTab === "activity" && <>
+              <ProductChangeHistory key={productDetailsItem.id} storeId={storeId} productId={productDetailsItem.id} formatDate={formatDateTime} />
+              <ProductDetailTable
+                title="Recorded activity" description="Purchase, return, sale and wastage records linked to this product. Positive quantities were received; negative quantities left stock."
+                headers={["Date","Movement","Reference","Quantity change","Source"]} emptyMessage="No stock activity recorded for this product.">
+                {productDetailsActivity.map((entry, index) => (
+                  <tr key={entry.id || index}>
+                    <td>{entry.date ? formatDateTime(entry.date) : "Date not set"}</td>
+                    <td>{entry.type}</td>
+                    <td>{entry.reference || "—"}</td>
+                    <td className={Number(entry.quantity) < 0 ? "product-detail-negative" : "product-detail-positive"}>{Number(entry.quantity) > 0 ? "+" : ""}{formatQuantity(entry.quantity || 0)} {unitLabel(entry.unit || productDetailsItem.unit || "units")}</td>
+                    <td>{entry.type === "Sale" ? "POS" : "Inventory"}</td>
+                  </tr>
+                ))}
+              </ProductDetailTable></>}
+          </div>
+          <div className="inventory-editor-actions product-details-actions">
+            <button type="button" onClick={() => setProductDetailsItem(null)}>Close</button>
+            {canManageAll && <ProductBarcodeButton product={productDetailsItem} />}
+            {productDetailsTab === "edit-stock" ? (
+              <button className="primary" type="submit" form={stockUpdateFormId} disabled={!canEditStock || !stockUpdateReady}><Save size={16} /> Update stock</button>
+            ) : canManageAll && <button className="primary" type="button" onClick={() => { const item = productDetailsItem; setProductDetailsItem(null); openEdit(item); }}><Pencil size={16} /> Edit product</button>}
+          </div>
         </section>
       </div>}
       {activeView === "purchase" && <>
@@ -11336,7 +12121,7 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
       {viewingPurchaseRow && <div className="purchase-entry-modal-backdrop" role="presentation"><section className="inventory-editor purchase-editor purchase-entry-modal purchase-bill-view" role="dialog" aria-modal="true" aria-label="Purchase bill details">
         <div className="inventory-editor-head"><div><span>{viewingPurchaseRow.status === "PendingApproval" ? "Submitted for approval" : viewingPurchaseRow.status}</span><h3>{viewingPurchaseRow.invoice || viewingPurchaseRow.id}</h3><p>{viewingPurchaseRow.purchase?.id || "Purchase number assigned after approval"}</p></div><button type="button" className="icon-button" onClick={() => setViewingPurchaseRow(null)} aria-label="Close purchase bill"><X size={18} /></button></div>
         <div className="purchase-bill-summary"><div><span>Vendor</span><strong>{viewingPurchaseRow.supplier || "—"}</strong></div><div><span>Date</span><strong>{viewingPurchaseRow.date || "—"}</strong></div><div><span>Bill type</span><strong>{viewedPurchaseInvoiceSummary?.billType === "urd" ? "URD" : viewedPurchaseInvoiceSummary?.billType === "revenue" ? "Revenue" : "—"}</strong></div><div><span>Invoice total</span><strong>{formatPreciseMoney(viewingPurchaseRow.total)}</strong></div><div><span>Paid</span><strong>{formatPreciseMoney(viewingPurchaseRow.paid)}</strong></div></div>
-        <div className="inventory-table-wrap"><table className="inventory-table purchase-history-table"><thead><tr><th>Item</th><th>Batch / EAN</th><th>Quantity</th><th>Rate</th><th>Discount</th><th>GST</th><th>Total</th></tr></thead><tbody>{viewedPurchaseLines.map((line, index) => <tr key={line.id || index}><td>{line.item || line.name || items.find((item) => item.id === line.itemId)?.name || "—"}</td><td>{line.batchLabel || line.batchBarcode || "—"}</td><td>{purchaseQuantityLabel(line)}</td><td>{formatPreciseMoney(line.unitCost)}</td><td>{Number(line.discountPercent || 0)}%{Number(viewedPurchaseAmounts[index]?.billDiscount || 0) > 0 && <small>Bill discount −{formatPreciseMoney(viewedPurchaseAmounts[index].billDiscount)}</small>}</td><td>{Number(viewedPurchaseAmounts[index]?.taxRate ?? line.taxRate ?? 0)}%</td><td>{formatPreciseMoney(viewedPurchaseAmounts[index]?.total ?? line.total ?? purchaseLineAmounts(line).total)}</td></tr>)}</tbody>{viewedPurchaseInvoiceSummary && <tfoot>{viewedPurchaseInvoiceSummary.billDiscount > 0 && viewedPurchaseInvoiceSummary.billDiscountSplit === false && <tr><th colSpan="6">Bill discount (invoice-level)</th><td>−{formatPreciseMoney(viewedPurchaseInvoiceSummary.billDiscount)}</td></tr>}<tr><th colSpan="6">Invoice total</th><th>{formatPreciseMoney(viewedPurchaseInvoiceSummary.total)}</th></tr></tfoot>}</table></div>
+        <div className="inventory-table-wrap"><table className="inventory-table purchase-history-table"><thead><tr><th>Item</th><th>Batch / EAN</th><th>Quantity</th><th>Rate</th><th>Discount</th><th>GST</th><th>Total</th></tr></thead><tbody>{viewedPurchaseLines.map((line, index) => <tr key={line.id || index}><td>{line.item || line.name || items.find((item) => item.id === line.itemId)?.name || "—"}</td><td>{line.batchLabel || line.batchBarcode || "—"}</td><td>{purchaseQuantityLabel(line)}</td><td>{formatPreciseMoney(line.unitCost)}</td><td>{Number(line.discountPercent || 0)}%{Number(viewedPurchaseAmounts[index]?.billDiscount || 0) > 0 && <small>Bill discount −{formatPreciseMoney(viewedPurchaseAmounts[index].billDiscount)}</small>}</td><td>{Number(viewedPurchaseAmounts[index]?.taxRate ?? line.taxRate ?? 0)}%</td><td>{formatPreciseMoney(viewedPurchaseAmounts[index]?.total ?? line.total ?? purchaseLineAmounts(line).total)}</td></tr>)}</tbody>{viewedPurchaseInvoiceSummary && <tfoot>{viewedPurchaseInvoiceSummary.billDiscount > 0 && (viewedPurchaseInvoiceSummary.billDiscountSplit === false || viewedPurchaseInvoiceSummary.billDiscountAllocated < viewedPurchaseInvoiceSummary.billDiscount) && <tr><th colSpan="6">Bill discount (invoice-level)</th><td>−{formatPreciseMoney(viewedPurchaseInvoiceSummary.billDiscount - (viewedPurchaseInvoiceSummary.billDiscountAllocated ?? 0))}</td></tr>}{viewedPurchaseInvoiceSummary.freight > 0 && viewedPurchaseInvoiceSummary.freightSplit === false && <tr><th colSpan="6">Freight and GST (invoice-level)</th><td>{formatPreciseMoney(viewedPurchaseInvoiceSummary.freight + viewedPurchaseInvoiceSummary.freightTax)}</td></tr>}{viewedPurchaseInvoiceSummary.otherCharges > 0 && viewedPurchaseInvoiceSummary.otherChargesSplit === false && <tr><th colSpan="6">Other charges and GST (invoice-level)</th><td>{formatPreciseMoney(viewedPurchaseInvoiceSummary.otherCharges + viewedPurchaseInvoiceSummary.otherChargesTax)}</td></tr>}<tr><th colSpan="6">Invoice total</th><th>{formatPreciseMoney(viewedPurchaseInvoiceSummary.total)}</th></tr></tfoot>}</table></div>
         <div className="inventory-editor-actions">{viewingPurchaseRow.status === "Approved" && <PurchaseBarcodeButton reference={viewingPurchaseRow.purchase?.id} />}<button type="button" onClick={() => setViewingPurchaseRow(null)}>Close</button></div>
       </section></div>}
         {settlementPurchase && <div className="panel purchase-history-panel"><form className="inventory-editor purchase-editor settlement-editor" onSubmit={postVendorSettlement}>
@@ -11370,9 +12155,8 @@ function Inventory({ notify, canManageAll, storeId, store = null, cloudStateRead
 }
 
 function InventoryWastage(props) {
-  const { data } = useKitchen(props.storeId);
-  if (!data) return <section className="screen"><p>Loading branch stock workflow…</p></section>;
-  return data.enabled ? <ProductionWorkspace storeId={props.storeId} notify={props.notify} activeView="Usage" /> : <Production {...props} />;
+  if (props.cloudStateReady === false) return <section className="screen"><p role="status">Loading store stock…</p></section>;
+  return <ProductionWorkspace storeId={props.storeId} notify={props.notify} activeView="Usage" wastageOnly />;
 }
 
 function ItemStock({ foodStock = [], onFoodStockChange, canManage = false, notify, onOpenProduction }) {
@@ -11481,11 +12265,11 @@ function ItemStock({ foodStock = [], onFoodStockChange, canManage = false, notif
             </div>
             <div className="inventory-form-grid">
               <label><span>Item name</span><input autoFocus value={editDraft.item} onChange={(event) => setEditDraft((current) => ({ ...current, item: event.target.value }))} /></label>
-              <label><span>Unit</span><select value={editDraft.unit} onChange={(event) => setEditDraft((current) => ({ ...current, unit: event.target.value }))}>{Array.from(new Set([...productionOutputUnits, editDraft.unit].filter(Boolean))).map((unit) => <option key={unit}>{unit}</option>)}</select></label>
+              <label><span>Unit</span><select value={editDraft.unit} onChange={(event) => setEditDraft((current) => ({ ...current, unit: event.target.value }))}>{distinctUnitOptions([...productionOutputUnits, editDraft.unit], editDraft.unit).map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></label>
               <label><span>Total produced</span><input type="number" min="0" step="0.01" value={editDraft.produced} onChange={(event) => setEditDraft((current) => ({ ...current, produced: event.target.value }))} /></label>
               <label><span>Alert when remaining at or below</span><input type="number" min="0" step="1" value={editDraft.threshold} onChange={(event) => setEditDraft((current) => ({ ...current, threshold: event.target.value }))} /></label>
             </div>
-            <p className="food-stock-table-note">POS ordered: {Number(editingItem.sold || 0)} {editingItem.unit || "portion"}. Available quantity updates automatically.</p>
+            <p className="food-stock-table-note">POS ordered: {Number(editingItem.sold || 0)} {unitLabel(editingItem.unit || "portion")}. Available quantity updates automatically.</p>
             <div className="inventory-editor-actions"><button type="button" onClick={closeEditor}>Cancel</button><button className="primary-action" type="submit"><Save size={18} /> Save item stock</button></div>
           </form>
         )}
@@ -11495,7 +12279,7 @@ function ItemStock({ foodStock = [], onFoodStockChange, canManage = false, notif
             <tbody>{items.length ? items.map((item) => {
               const available = Number(item.available || 0);
               const low = available <= foodStockThreshold(item);
-              return <tr key={item.id}><td><strong>{item.item}</strong><br /><small>{item.unit || "portion"}</small></td><td>{Number(item.produced || 0)} {item.unit || "portion"}</td><td>{Number(item.sold || 0)} {item.unit || "portion"}</td><td className={low ? "food-stock-remaining low" : "food-stock-remaining"}>{available} {item.unit || "portion"}</td><td>{foodStockThreshold(item)}</td><td><span className={available <= 0 ? "danger-chip" : low ? "food-stock-low-chip" : "active-chip"}>{available <= 0 ? "Out of stock" : low ? "Low stock" : "Healthy"}</span></td>{canManage && <td><div className="row-actions"><button type="button" onClick={() => startEdit(item)}><Pencil size={15} /> Edit</button></div></td>}</tr>;
+              return <tr key={item.id}><td><strong>{item.item}</strong><br /><small>{unitLabel(item.unit || "portion")}</small></td><td>{Number(item.produced || 0)} {unitLabel(item.unit || "portion")}</td><td>{Number(item.sold || 0)} {unitLabel(item.unit || "portion")}</td><td className={low ? "food-stock-remaining low" : "food-stock-remaining"}>{available} {unitLabel(item.unit || "portion")}</td><td>{foodStockThreshold(item)}</td><td><span className={available <= 0 ? "danger-chip" : low ? "food-stock-low-chip" : "active-chip"}>{available <= 0 ? "Out of stock" : low ? "Low stock" : "Healthy"}</span></td>{canManage && <td><div className="row-actions"><button type="button" onClick={() => startEdit(item)}><Pencil size={15} /> Edit</button></div></td>}</tr>;
             }) : <tr><td colSpan={canManage ? "7" : "6"}>No finished production has been added yet. Use Add finished production to enter the quantity.</td></tr>}</tbody>
           </table>
         </div>
@@ -11648,7 +12432,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
         `${margin.toFixed(1)}%`,
       ];
     }),
-    "Wastage Report": wastageEntries.map((entry) => [entry.date, entry.item, entry.reason, `${entry.qty} ${entry.unit}`, formatMoney(entry.cost || 0), entry.approval]),
+    "Wastage Report": wastageEntries.map((entry) => [entry.date, entry.item, entry.reason, `${entry.qty} ${unitLabel(entry.unit)}`, formatMoney(entry.cost || 0), entry.approval]),
     "Finished Goods Stock": finishedGoods.map((entry) => [entry.item, entry.qty, entry.unit, entry.batchNo, formatMoney(entry.cost || 0)]),
   };
   const reportColumns = {
@@ -11911,9 +12695,9 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
       return [{ id: `FOOD-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, item, unit, produced: quantity, sold: 0, available: quantity, threshold, updatedAt: now }, ...current];
     });
     setFinishedGoods((current) => [{ id: `FG-MANUAL-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, item, qty: quantity, unit, batchNo: "Manual food stock", cost: 0, date: today }, ...current]);
-    setTransactions((current) => [{ id: `TRN-FOOD-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, type: "Receipt", batchNo: "Manual food stock", item, qty: `${quantity} ${unit}`, cost: 0, date: today }, ...current]);
+    setTransactions((current) => [{ id: `TRN-FOOD-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, type: "Receipt", batchNo: "Manual food stock", item, qty: `${quantity} ${unitLabel(unit)}`, cost: 0, date: today }, ...current]);
     setFoodStockDraft((current) => ({ ...current, qty: "" }));
-    notify(`${quantity} ${unit} of ${item} added to food stock${existing ? "" : " · POS tracking enabled"}`);
+    notify(`${quantity} ${unitLabel(unit)} of ${item} added to food stock${existing ? "" : " · POS tracking enabled"}`);
   }
 
   function startProduction() {
@@ -12009,7 +12793,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
       return [{ id: `FOOD-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, item: batch.recipeName, unit: recipe?.outputUnit || "plate", produced: quantity, sold: 0, available: quantity, threshold: 5, updatedAt: new Date().toISOString() }, ...current];
     });
     setTransactions((current) => [
-      { id: `TRN-FG-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, type: "Receipt", batchNo: batch.batchNo, item: batch.recipeName, qty: `${batch.qty} ${recipe?.outputUnit || "plate"}`, cost: finishedBatch.cost, date: today },
+      { id: `TRN-FG-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, type: "Receipt", batchNo: batch.batchNo, item: batch.recipeName, qty: `${batch.qty} ${unitLabel(recipe?.outputUnit || "plate")}`, cost: finishedBatch.cost, date: today },
       ...(shouldIssueMaterials ? requirements.map((row, index) => ({ id: `TRN-${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${index}`, type: "Issue", batchNo: batch.batchNo, recipeName: batch.recipeName, item: row.name, qty: formatProductionQty(row.requiredBase, row.unit), qtyBase: row.requiredBase, unit: row.unit, cost: row.cost, date: today })) : []),
       ...current,
     ]);
@@ -12150,7 +12934,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
           return { ...item, stock: Number(fromBaseQuantity(remainingBase, item.unit).toFixed(3)) };
         }));
       }
-      setTransactions((current) => [{ id: `TRN-WST-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, type: "Wastage", batchNo: "-", item: entry.item, itemSource: entry.itemSource || "inventory", qty: `${entry.qty} ${entry.unit}`, qtyBase: wastageBase, unit: entry.unit, cost: entry.cost, date: entry.date }, ...current]);
+      setTransactions((current) => [{ id: `TRN-WST-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`, type: "Wastage", batchNo: "-", item: entry.item, itemSource: entry.itemSource || "inventory", qty: `${entry.qty} ${unitLabel(entry.unit)}`, qtyBase: wastageBase, unit: entry.unit, cost: entry.cost, date: entry.date }, ...current]);
     }
     setWastageEntries((current) => current.map((item) => item.id === entry.id ? { ...item, approval, reviewedAt: new Date().toISOString() } : item));
     notify(`${entry.item} wastage ${approval.toLowerCase()}`);
@@ -12190,7 +12974,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
         <Metric icon={Trash2} label="Wastage value" value={formatMoney(wastageValue)} trend="Needs approval" danger={wastageValue > 500} />
       </div>}
       <div className="panel production-panel">
-        <PanelHead title={wastageOnly ? "Wastage entries" : "Production & Recipe Management"} icon={wastageOnly ? Trash2 : DatabaseZap} actions={wastageOnly ? [] : ["New recipe", "Plan", "Reports", "Export"]} onAction={wastageOnly ? undefined : productionAction} />
+        <PanelHead title={wastageOnly ? "Wastage & Damage" : "Production & Recipe Management"} icon={wastageOnly ? Trash2 : DatabaseZap} actions={wastageOnly ? [] : ["New recipe", "Plan", "Reports", "Export"]} onAction={wastageOnly ? undefined : productionAction} />
         {!wastageOnly && <div className="production-alerts">
           <Insight title="Ingredient shortage" text={shortageRows.length ? `${shortageRows[0].name} is short for current plan.` : "Current plan has enough stock."} />
           <Insight title="Food cost" text={plannedRecipe ? `${plannedRecipe.name} plan cost is ${formatMoney(planCost)}.` : "Select a recipe to calculate cost."} />
@@ -12211,7 +12995,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
                   <div className="production-table recipe-version-table">
                     <table>
                       <thead><tr><th>Version</th><th>Changed</th><th>Changed by</th><th>Ingredients</th><th>Output</th><th>Actions</th></tr></thead>
-                      <tbody>{recipeVersions.map((snapshot, index) => <tr key={`${versionedRecipe.id}-v${snapshot.version}`} className={Number(recipeDraft.version) === snapshot.version ? "selected-row" : ""}><td><strong>v{snapshot.version}</strong>{index === 0 && <span className="active-chip recipe-current-chip">Current</span>}</td><td>{snapshot.changedAt || "-"}</td><td>{snapshot.changedBy || "-"}</td><td>{snapshot.ingredients?.length || 0}</td><td>{snapshot.outputQty || 0} {snapshot.outputUnit || "portion"}</td><td><div className="row-actions recipe-version-actions"><button type="button" onClick={() => openRecipeVersion(versionedRecipe, snapshot, "view")}><Eye size={15} /> View</button>{canManageAll && <button type="button" onClick={() => openRecipeVersion(versionedRecipe, snapshot, "edit")}><Pencil size={15} /> Edit</button>}{canManageAll && <button type="button" className="delete" onClick={() => deleteVersion(snapshot.version)}><Trash2 size={15} /> Delete</button>}</div></td></tr>)}</tbody>
+                      <tbody>{recipeVersions.map((snapshot, index) => <tr key={`${versionedRecipe.id}-v${snapshot.version}`} className={Number(recipeDraft.version) === snapshot.version ? "selected-row" : ""}><td><strong>v{snapshot.version}</strong>{index === 0 && <span className="active-chip recipe-current-chip">Current</span>}</td><td>{snapshot.changedAt || "-"}</td><td>{snapshot.changedBy || "-"}</td><td>{snapshot.ingredients?.length || 0}</td><td>{snapshot.outputQty || 0} {unitLabel(snapshot.outputUnit || "portion")}</td><td><div className="row-actions recipe-version-actions"><button type="button" onClick={() => openRecipeVersion(versionedRecipe, snapshot, "view")}><Eye size={15} /> View</button>{canManageAll && <button type="button" onClick={() => openRecipeVersion(versionedRecipe, snapshot, "edit")}><Pencil size={15} /> Edit</button>}{canManageAll && <button type="button" className="delete" onClick={() => deleteVersion(snapshot.version)}><Trash2 size={15} /> Delete</button>}</div></td></tr>)}</tbody>
                     </table>
                   </div>
                 </section>
@@ -12237,7 +13021,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
                 </div>
                 <label>Portion<select value={recipeDraft.portion} onChange={(event) => updateRecipe("portion", event.target.value)} disabled={recipeLocked}>{Array.from(new Set([...productionPortionOptions, recipeDraft.portion].filter(Boolean))).map((portion) => <option key={portion}>{portion}</option>)}</select></label>
                 <label>Output<input type="number" min="1" value={recipeDraft.outputQty} onChange={(event) => updateRecipe("outputQty", event.target.value)} disabled={recipeLocked} /></label>
-                <label>Output unit<select value={recipeDraft.outputUnit} onChange={(event) => updateRecipe("outputUnit", event.target.value)} disabled={recipeLocked}>{Array.from(new Set([...productionOutputUnits, recipeDraft.outputUnit].filter(Boolean))).map((unit) => <option key={unit}>{unit}</option>)}</select></label>
+                <label>Output unit<select value={recipeDraft.outputUnit} onChange={(event) => updateRecipe("outputUnit", event.target.value)} disabled={recipeLocked}>{distinctUnitOptions([...productionOutputUnits, recipeDraft.outputUnit], recipeDraft.outputUnit).map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></label>
                 <label>Selling price<input type="number" min="0" value={recipeDraft.sellingPrice} onChange={(event) => updateRecipe("sellingPrice", event.target.value)} disabled={recipeLocked} /></label>
               </div>
               <div className="production-cost-strip">
@@ -12256,10 +13040,10 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
                     const lineCost = unitsMatch ? toBaseQuantity(item.qty, item.unit) * ingredientCostPerBase(stockItem) : 0;
                     return (
                       <tr key={`${item.name}-${index}`}>
-                        <td><select value={item.name} onChange={(event) => selectRecipeIngredient(index, event.target.value)} disabled={recipeLocked}><option value="">Select item</option>{inventory.map((ingredient) => <option key={ingredient.id} value={ingredient.name}>{ingredient.name} ({ingredient.stock} {ingredient.unit})</option>)}</select></td>
+                        <td><select value={item.name} onChange={(event) => selectRecipeIngredient(index, event.target.value)} disabled={recipeLocked}><option value="">Select item</option>{inventory.map((ingredient) => <option key={ingredient.id} value={ingredient.name}>{ingredient.name} ({ingredient.stock} {unitLabel(ingredient.unit)})</option>)}</select></td>
                         <td><input type="number" min="0" value={item.qty} onChange={(event) => updateIngredient(index, "qty", event.target.value)} disabled={recipeLocked} /></td>
-                        <td><select value={item.unit} onChange={(event) => updateIngredient(index, "unit", event.target.value)} disabled={recipeLocked}>{compatibleUnits.map((unit) => <option key={unit}>{unit}</option>)}</select></td>
-                        <td>{unitsMatch ? `${Number(availableQty.toFixed(3))} ${item.unit}` : stockItem ? "Choose a matching unit" : "-"}</td>
+                        <td><select value={item.unit} onChange={(event) => updateIngredient(index, "unit", event.target.value)} disabled={recipeLocked}>{distinctUnitOptions(compatibleUnits, item.unit).map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></td>
+                        <td>{unitsMatch ? `${Number(availableQty.toFixed(3))} ${unitLabel(item.unit)}` : stockItem ? "Choose a matching unit" : "-"}</td>
                         <td>{formatMoney(lineCost)}</td>
                         <td><button disabled={recipeLocked} onClick={() => setRecipeDraft((current) => ({ ...current, ingredients: current.ingredients.filter((_, itemIndex) => itemIndex !== index) }))}>Remove</button></td>
                       </tr>
@@ -12280,7 +13064,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
           <div className="production-layout production-planning-layout">
             <form className="production-form production-plan-form" onSubmit={(event) => { event.preventDefault(); startProduction(); }}>
               <label>Recipe<select value={recipes.some((recipe) => recipe.id === plan.recipeId) ? plan.recipeId : ""} onChange={(event) => { const recipe = recipes.find((item) => item.id === event.target.value); setPlan((current) => ({ ...current, recipeId: event.target.value, qty: Math.max(1, Number(recipe?.outputQty || 1)) })); }}><option value="">Select recipe</option>{recipes.map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.name}</option>)}</select></label>
-              <label>Quantity ({plannedRecipe?.outputUnit || "units"})<input type="number" min="1" value={plan.qty} onChange={(event) => setPlan((current) => ({ ...current, qty: event.target.value }))} /></label>
+              <label>Quantity ({unitLabel(plannedRecipe?.outputUnit || "units")})<input type="number" min="1" value={plan.qty} onChange={(event) => setPlan((current) => ({ ...current, qty: event.target.value }))} /></label>
               <label>Batch name<select value={plan.batchName} onChange={(event) => setPlan((current) => ({ ...current, batchName: event.target.value }))}><option>Lunch Batch</option><option>Dinner Batch</option><option>Morning Batch</option><option>Weekend Batch</option><option>Festival Batch</option></select></label>
               <label>Batch number<input value={plan.batchNo} onChange={(event) => setPlan((current) => ({ ...current, batchNo: event.target.value }))} /></label>
               <label>Date<input type="date" value={plan.date} onChange={(event) => setPlan((current) => ({ ...current, date: event.target.value }))} /></label>
@@ -12325,7 +13109,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
               <div className="food-stock-form-heading"><div><span>COMPLETED FOOD</span><h3>Add finished food to POS stock</h3></div><p>Every paid POS order reduces the remaining quantity automatically.</p></div>
               <label>Food item<input list="food-stock-item-options" value={foodStockDraft.item} onChange={(event) => { const recipe = recipes.find((entry) => normalizeFoodItemName(entry.name) === normalizeFoodItemName(event.target.value)); setFoodStockDraft((current) => ({ ...current, item: event.target.value, unit: recipe?.outputUnit || current.unit })); }} placeholder="Chicken Biryani" /><datalist id="food-stock-item-options">{Array.from(new Set([...recipes.map((recipe) => recipe.name), ...foodStock.map((record) => record.item)].filter(Boolean))).map((item) => <option key={item} value={item} />)}</datalist></label>
               <label>Completed quantity<input type="number" min="0.01" step="0.01" value={foodStockDraft.qty} onChange={(event) => setFoodStockDraft((current) => ({ ...current, qty: event.target.value }))} /></label>
-              <label>Unit<select value={foodStockDraft.unit} onChange={(event) => setFoodStockDraft((current) => ({ ...current, unit: event.target.value }))}>{productionOutputUnits.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
+              <label>Unit<select value={foodStockDraft.unit} onChange={(event) => setFoodStockDraft((current) => ({ ...current, unit: event.target.value }))}>{distinctUnitOptions(productionOutputUnits, foodStockDraft.unit).map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></label>
               <label>Alert when remaining at or below<input type="number" min="0" step="1" value={foodStockDraft.threshold} onChange={(event) => setFoodStockDraft((current) => ({ ...current, threshold: event.target.value }))} /></label>
               <div className="production-actions"><button type="submit" disabled={!canManageAll}><Plus size={15} /> Add completed production</button></div>
             </form>
@@ -12336,7 +13120,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
                 <tbody>{foodStock.length ? foodStock.map((record) => {
                   const available = Number(record.available || 0);
                   const low = available <= foodStockThreshold(record);
-                  return <tr key={record.id}><td><strong>{record.item}</strong></td><td>{record.produced || 0} {record.unit || "portion"}</td><td>{record.sold || 0} {record.unit || "portion"}</td><td className={low ? "food-stock-remaining low" : "food-stock-remaining"}>{available} {record.unit || "portion"}</td><td>{foodStockThreshold(record)}</td><td><span className={available <= 0 ? "danger-chip" : low ? "food-stock-low-chip" : "active-chip"}>{available <= 0 ? "Out of stock" : low ? "Low stock" : "Healthy"}</span></td></tr>;
+                  return <tr key={record.id}><td><strong>{record.item}</strong></td><td>{record.produced || 0} {unitLabel(record.unit || "portion")}</td><td>{record.sold || 0} {unitLabel(record.unit || "portion")}</td><td className={low ? "food-stock-remaining low" : "food-stock-remaining"}>{available} {unitLabel(record.unit || "portion")}</td><td>{foodStockThreshold(record)}</td><td><span className={available <= 0 ? "danger-chip" : low ? "food-stock-low-chip" : "active-chip"}>{available <= 0 ? "Out of stock" : low ? "Low stock" : "Healthy"}</span></td></tr>;
                 }) : <tr><td colSpan="6">No completed food has been added yet. Finish a batch or add completed production above.</td></tr>}</tbody>
               </table>
             </div>
@@ -12348,11 +13132,11 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
             <form className="production-form wastage-form" onSubmit={(event) => { event.preventDefault(); saveWastage(); }}>
               <div className="wastage-form-heading"><div><span>NEW WASTAGE ENTRY</span><h3>Record kitchen wastage</h3></div><p>Choose a menu item or inventory item to calculate the estimated waste amount.</p></div>
               <div className="wastage-form-fields">
-                <label>Item<select value={wastageDraft.itemSource === "menu" && wastageMenuItem ? `menu:${wastageMenuItem.id || wastageMenuItem.name}` : wastageDraft.itemSource === "inventory" && wastageStockItem ? `inventory:${wastageStockItem.id || wastageStockItem.name}` : ""} onChange={(event) => selectWastageItem(event.target.value)}><option value="">Select menu or inventory item</option>{availableWastageMenuItems.length > 0 && <optgroup label="Menu items · selling price">{availableWastageMenuItems.map((item) => { const stock = foodStockRecordFor(foodStock, item.name); return <option key={`menu-${item.id || item.name}`} value={`menu:${item.id || item.name}`}>{item.name} · {formatMoney(item.price)} each{stock ? ` · ${stock.available} ${stock.unit} available` : ""}</option>; })}</optgroup>}<optgroup label="Inventory items · stock cost">{inventory.map((item) => <option key={`inventory-${item.id || item.name}`} value={`inventory:${item.id || item.name}`}>{item.name} ({item.stock} {item.unit})</option>)}</optgroup></select></label>
+                <label>Item<select value={wastageDraft.itemSource === "menu" && wastageMenuItem ? `menu:${wastageMenuItem.id || wastageMenuItem.name}` : wastageDraft.itemSource === "inventory" && wastageStockItem ? `inventory:${wastageStockItem.id || wastageStockItem.name}` : ""} onChange={(event) => selectWastageItem(event.target.value)}><option value="">Select menu or inventory item</option>{availableWastageMenuItems.length > 0 && <optgroup label="Menu items · selling price">{availableWastageMenuItems.map((item) => { const stock = foodStockRecordFor(foodStock, item.name); return <option key={`menu-${item.id || item.name}`} value={`menu:${item.id || item.name}`}>{item.name} · {formatMoney(item.price)} each{stock ? ` · ${stock.available} ${unitLabel(stock.unit)} available` : ""}</option>; })}</optgroup>}<optgroup label="Inventory items · stock cost">{inventory.map((item) => <option key={`inventory-${item.id || item.name}`} value={`inventory:${item.id || item.name}`}>{item.name} ({item.stock} {unitLabel(item.unit)})</option>)}</optgroup></select></label>
                 <label>Reason<select value={wastageDraft.reason} onChange={(event) => setWastageDraft((current) => ({ ...current, reason: event.target.value }))}>{["Cooking Loss", "Burnt Items", "Spoilage", "Expired", "Staff Consumption", "Free Sample", "Kitchen Waste"].map((reason) => <option key={reason}>{reason}</option>)}</select></label>
                 <label>Weight / qty<input type="number" min="0" value={wastageDraft.qty} onChange={(event) => setWastageDraft((current) => ({ ...current, qty: event.target.value }))} /></label>
-                <label>Unit<select value={wastageDraft.unit} onChange={(event) => setWastageDraft((current) => ({ ...current, unit: event.target.value }))}>{wastageUnits.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
-                <div className="wastage-cost-field"><span>Estimated waste amount</span><strong>{formatMoney(wastageCost)}</strong><small>{wastageDraft.itemSource === "menu" ? `${formatMoney(wastageMenuItem?.price || 0)} menu price × ${Number(wastageDraft.qty || 0)} ${wastageDraft.unit}` : "Calculated from inventory unit cost and quantity"}</small></div>
+                <label>Unit<select value={wastageDraft.unit} onChange={(event) => setWastageDraft((current) => ({ ...current, unit: event.target.value }))}>{distinctUnitOptions(wastageUnits, wastageDraft.unit).map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></label>
+                <div className="wastage-cost-field"><span>Estimated waste amount</span><strong>{formatMoney(wastageCost)}</strong><small>{wastageDraft.itemSource === "menu" ? `${formatMoney(wastageMenuItem?.price || 0)} menu price × ${Number(wastageDraft.qty || 0)} ${unitLabel(wastageDraft.unit)}` : "Calculated from inventory unit cost and quantity"}</small></div>
                 <label>Person responsible<input value={wastageDraft.person} onChange={(event) => setWastageDraft((current) => ({ ...current, person: event.target.value }))} /></label>
                 <label>Date<input type="date" value={wastageDraft.date} onChange={(event) => setWastageDraft((current) => ({ ...current, date: event.target.value }))} /></label>
                 <div className="production-actions"><button type="submit" disabled={!canManageAll}>Save wastage</button></div>
@@ -12361,7 +13145,7 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
             <div className="production-table">
               <table>
                 <thead><tr><th>Date</th><th>Item</th><th>Reason</th><th>Qty</th><th>Waste amount</th><th>Approval</th></tr></thead>
-                <tbody>{wastageEntries.map((entry) => <tr key={entry.id}><td>{entry.date}</td><td>{entry.item}<small className="wastage-source-label">{entry.itemSource === "menu" ? "Menu item" : "Inventory item"}</small></td><td>{entry.reason}</td><td>{entry.qty} {entry.unit}</td><td>{formatMoney(entry.cost || 0)}</td><td><div className="wastage-approval-cell"><span className={entry.approval === "Rejected" ? "danger-chip" : "active-chip"}>{entry.approval}</span>{canManageAll && entry.approval === "Pending" && <div className="wastage-review-actions"><button type="button" className="approve" onClick={() => reviewWastage(entry, "Approved")}><CircleCheck size={14} /> Approve</button><button type="button" className="reject" onClick={() => reviewWastage(entry, "Rejected")}><X size={14} /> Reject</button></div>}</div></td></tr>)}</tbody>
+                <tbody>{wastageEntries.map((entry) => <tr key={entry.id}><td>{entry.date}</td><td>{entry.item}<small className="wastage-source-label">{entry.itemSource === "menu" ? "Menu item" : "Inventory item"}</small></td><td>{entry.reason}</td><td>{entry.qty} {unitLabel(entry.unit)}</td><td>{formatMoney(entry.cost || 0)}</td><td><div className="wastage-approval-cell"><span className={entry.approval === "Rejected" ? "danger-chip" : "active-chip"}>{entry.approval}</span>{canManageAll && entry.approval === "Pending" && <div className="wastage-review-actions"><button type="button" className="approve" onClick={() => reviewWastage(entry, "Approved")}><CircleCheck size={14} /> Approve</button><button type="button" className="reject" onClick={() => reviewWastage(entry, "Rejected")}><X size={14} /> Reject</button></div>}</div></td></tr>)}</tbody>
               </table>
             </div>
           </div>
@@ -12394,7 +13178,73 @@ function Production({ notify, storeId, canManageAll, activeView = "Recipes", act
   );
 }
 
-function CRM({ notify, canManageAll, storeId, salesLedger = [], refundLedger = [], activeView = "customers" }) {
+function CustomerPurchasesDialog({ customer, salesLedger, onClose }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  const bills = salesLedger
+    .filter(bill => customerRecordKey({ name: bill.customerName, mobile: bill.customerMobile }) === customer.recordId)
+    .sort((a, b) => String(b.completedAt || b.date || "").localeCompare(String(a.completedAt || a.date || "")));
+  const totalPurchased = bills.reduce((sum, bill) => sum + (Number(bill.total) || 0), 0);
+  return <dialog ref={dialog} className="loyalty-purchases-dialog" aria-labelledby="purchase-history-heading" onCancel={onClose}>
+    <header className="loyalty-purchases-header">
+      <div className="loyalty-purchases-title"><span className="loyalty-purchases-icon"><ReceiptText size={24} /></span><div><span className="loyalty-purchases-eyebrow">CUSTOMER PURCHASES</span><h2 id="purchase-history-heading">{customer.name}</h2><small>{customer.mobile ? <><Phone size={13} /> +91 {customer.mobile}</> : "Purchase history"}</small></div></div>
+      <button className="loyalty-purchases-close" type="button" onClick={onClose} aria-label="Close purchase history" autoFocus><X size={20} /></button>
+    </header>
+    <div className="loyalty-purchases-summary">
+      <div><span>Total bills</span><strong>{bills.length}</strong></div>
+      <div><span>Total bill value</span><strong>{formatPreciseMoney(totalPurchased)}</strong></div>
+      <div><span>Average bill</span><strong>{formatPreciseMoney(bills.length ? totalPurchased / bills.length : 0)}</strong></div>
+    </div>
+    <div className="loyalty-purchases-list-title"><h3>Purchase history</h3><span>Newest first</span></div>
+    {bills.length ? <div className="crm-credit-table-wrap loyalty-purchases-scroll"><table className="crm-credit-table">
+      <thead><tr><th>Bill number</th><th>Date &amp; time</th><th>Items purchased</th><th>Bill total</th></tr></thead>
+      <tbody>{bills.map((bill, index) => <tr key={bill.id || bill.orderNumber || index}>
+        <td><span className="loyalty-purchases-bill">{bill.orderNumber || bill.id || "—"}</span></td><td><time>{String(bill.completedAt || bill.date || "—").replace("T", " ").slice(0, 16)}</time></td>
+        <td>{bill.items?.length ? <div className="loyalty-purchases-items">{bill.items.map((item, i) => <div key={i}><span>{item.name}</span>{item.qty != null && <span className="loyalty-purchases-qty">× {item.qty}</span>}</div>)}</div> : "Items unavailable"}</td>
+        <td><strong>{formatPreciseMoney(bill.total)}</strong></td>
+      </tr>)}</tbody>
+    </table></div> : <div className="loyalty-purchases-empty"><ReceiptText size={32} /><h3>No purchases yet</h3><span>Saved bills for this customer will appear here.</span></div>}
+    <footer className="loyalty-purchases-footer"><span>{bills.length} {bills.length === 1 ? "bill" : "bills"} in purchase history</span><button type="button" onClick={onClose}>Done</button></footer>
+  </dialog>;
+}
+
+function CustomerCreditLimit({ value, onSave, disabled, customerName, balance = 0 }) {
+  const [draft, setDraft] = useState(value ?? "");
+  const dialogRef = useRef(null);
+  const hasLimit = value != null;
+  function openLimit() {
+    setDraft(value ?? "");
+    dialogRef.current?.showModal();
+  }
+  function saveLimit(event) {
+    event.preventDefault();
+    if (disabled) return;
+    const next = draft === "" ? null : Number(draft);
+    if (next !== null && (!Number.isFinite(next) || next < 0)) return;
+    if (onSave(next) !== false) dialogRef.current?.close();
+  }
+  return <>
+    <div className="crm-credit-limit-cell"><strong>{hasLimit ? formatPreciseMoney(Number(value)) : "Unlimited"}</strong><button type="button" disabled={disabled} onClick={openLimit}>{hasLimit ? "Edit limit" : "Add limit"}</button></div>
+    <dialog ref={dialogRef} className="crm-credit-limit-dialog" aria-label="Customer credit limit">
+      <form onSubmit={saveLimit}>
+        <header><div><h2>{hasLimit ? "Edit credit limit" : "Set credit limit"}</h2><p>{customerName}</p></div><button type="button" aria-label="Close credit limit" onClick={() => dialogRef.current?.close()}>×</button></header>
+        <div className="crm-credit-limit-body">
+          <div className="crm-credit-limit-due"><span>Current credit due</span><strong>{formatPreciseMoney(balance)}</strong></div>
+          <label>Credit limit (₹)<input autoFocus aria-label="Customer credit limit in rupees" type="number" min="0" step="0.01" inputMode="decimal" placeholder="Unlimited" value={draft} onChange={event => setDraft(event.target.value)} disabled={disabled} /></label>
+          <p>Leave blank for unlimited credit. Enter 0 to block new credit sales.</p>
+          <div className="crm-credit-limit-due"><span>Available credit</span><strong>{draft === "" ? "Unlimited" : formatPreciseMoney(Math.max(0, Number(draft || 0) - balance))}</strong></div>
+        </div>
+        <footer><button type="button" onClick={() => dialogRef.current?.close()}>Cancel</button><button type="submit" className="crm-credit-limit-save" disabled={disabled}>Save limit</button></footer>
+      </form>
+    </dialog>
+  </>;
+}
+
+function CRM({ catalog, notify, canManageAll, storeId, salesLedger = [], refundLedger = [], activeView = "customers" }) {
   const customerDetailsKey = `vestora-customer-details-${storeId}`;
   const [customerStore, setCustomerStore] = useBusinessState(customerDetailsKey, () => loadStoredArray(customerDetailsKey));
   const normalizedCustomerStore = normalizeCustomerStore(
@@ -12405,16 +13255,12 @@ function CRM({ notify, canManageAll, storeId, salesLedger = [], refundLedger = [
   const overrides = normalizedCustomerStore.overrides;
   const customerMaster = normalizedCustomerStore.customers;
   const [customerType, setCustomerType] = useState("All");
+  const [creditFilters, setCreditFilters] = useState({});
+  const [creditSort, setCreditSort] = useState("balance:desc");
+  useEffect(() => { setCreditFilters({}); setCreditSort("balance:desc"); setCreditSearch(""); }, [storeId]);
+  const [purchaseSelection, setPurchaseSelection] = useState(null);
   const [creditSearch, setCreditSearch] = useState("");
-  const [loyaltyDraft, setLoyaltyDraft] = useState({ purchaseAmount: "", points: "", pointValue: "" });
-  const [loyaltyError, setLoyaltyError] = useState("");
   const loyaltyRule = normalizeLoyaltySettings(normalizedCustomerStore.loyaltySettings);
-  const loyaltyRuleKey = JSON.stringify(loyaltyRule);
-  useEffect(() => {
-    const rule = loyaltyRuleKey ? JSON.parse(loyaltyRuleKey) : null;
-    setLoyaltyDraft({ purchaseAmount: rule?.purchaseAmount ?? "", points: rule?.points ?? "", pointValue: rule?.pointValue ?? "" });
-    setLoyaltyError("");
-  }, [storeId, loyaltyRuleKey]);
   const allRows = buildCustomerRows(salesLedger, overrides, customerMaster);
   const rows = customerType === "All" ? allRows : allRows.filter(row => row.customerTypes.includes(customerType));
   const customerTableRows = rows.map((row) => Object.assign(
@@ -12449,12 +13295,22 @@ function CRM({ notify, canManageAll, storeId, salesLedger = [], refundLedger = [
     const account = customerAccountBalanceFor(accounts, key);
     const redeemed = Number(redeemedByCustomer.get(key) || 0);
     const points = Math.max(0, Number(row[2] || 0) - redeemed);
-    return { key, name, mobile, location: String(row.location || "").trim(), points, redeemed, creditSales: account?.creditSales || 0, settled: account?.settled || 0, balance: account?.balance || 0, walletBalance: account?.walletBalance || 0 };
+    return { key, recordId: row.recordId, name, mobile, location: String(row.location || "").trim(), points, redeemed, creditSales: account?.creditSales || 0, settled: account?.settled || 0, balance: account?.balance || 0, walletBalance: account?.walletBalance || 0 };
   }).sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
+  const purchaseCustomer = purchaseSelection?.storeId === storeId ? creditCustomers.find(customer => customer.recordId === purchaseSelection.recordId) : null;
   const normalizedCreditSearch = creditSearch.trim().toLowerCase();
   const visibleCreditCustomers = creditCustomers.filter((customer) => {
     return !normalizedCreditSearch || `${customer.name} ${customer.mobile} ${customer.location}`.toLowerCase().includes(normalizedCreditSearch);
   });
+  function saveCreditLimit(key, limit) {
+    if (!canManageAll || (limit !== null && (!Number.isFinite(limit) || limit < 0))) return;
+    setCustomerStore(current => {
+      const saved = normalizeCustomerStore(current, customerMaster, normalizedCustomerStore.settlements);
+      return { ...saved, creditLimits: { ...saved.creditLimits, [key]: limit } };
+    });
+    notify("Customer credit limit saved");
+  }
+  const filteredAccounts = filterCreditCustomers(visibleCreditCustomers, creditFilters, creditSort);
   const visibleRedemptions = redemptionHistory.filter((redemption) => !normalizedCreditSearch || `${redemption.customerName} ${redemption.customerMobile} ${redemption.orderNumber}`.toLowerCase().includes(normalizedCreditSearch));
 
   function setOverrides(update) {
@@ -12473,38 +13329,22 @@ function CRM({ notify, canManageAll, storeId, salesLedger = [], refundLedger = [
     setOverrides(current => mergeCustomerEdits(current, rows, normalizedRows));
   }
 
-  function saveLoyaltySettings(event) {
-    event.preventDefault();
-    if (!canManageAll) return;
-    const rule = normalizeLoyaltySettings(loyaltyDraft);
-    if (!rule) { setLoyaltyError("Enter a positive purchase amount and point value, and a whole number of points greater than zero."); return; }
-    setCustomerStore((current) => {
-      const saved = normalizeCustomerStore(current, loadStoredArray(`vestora-customer-master-${storeId}`), loadStoredArray(`vestora-customer-credit-settlements-${storeId}`));
-      const earnedRows = new Map(buildCustomerRows(salesLedger, [], saved.customers).map((row) => [row.recordId, Number(row.pointsEarned || 0)]));
-      const overrides = saved.overrides.map((entry) => {
-        if (!entry.values || Number.isFinite(entry.pointsAdjustment) || !earnedRows.has(entry.id)) return entry;
-        const points = Number(entry.values[2]);
-        return Number.isFinite(points) ? { ...entry, pointsAdjustment: points - earnedRows.get(entry.id) } : entry;
-      });
-      return { ...saved, overrides, loyaltySettings: rule };
-    });
-    setLoyaltyError("");
-    notify("Loyalty settings saved for future sales");
-  }
-
   return <div className={`crm-workspace ${activeView === "credit-customers" ? "crm-credit-workspace" : "crm-customers-workspace"}`}>
-    {activeView === "analysis" && <CustomerAnalysis salesLedger={salesLedger} />}
+    {activeView === "analysis" && <CustomerAnalysis key={storeId} salesLedger={salesLedger} customerRows={allRows} catalog={catalog} />}
     {activeView === "credit-customers" && <section className="crm-credit-panel">
       <div className="crm-credit-head">
         <div><span className="crm-credit-icon"><BadgeIndianRupee size={21} /></span><div><small>CUSTOMER ACCOUNTS</small><h2>Credit &amp; wallet</h2><p>Credit due is owed to the shop. Wallet balance belongs to the customer and can be used on future bills.</p></div></div>
         <label><Search size={17} /><input type="search" placeholder="Search name or mobile number" value={creditSearch} onChange={(event) => setCreditSearch(event.target.value)} /></label>
       </div>
+      <div className="crm-directory-view-controls"><ProductViewControls products={creditCustomers} filterValue={creditFilterValue} filters={creditFilters} onFiltersChange={setCreditFilters} sort={creditSort} onSortChange={setCreditSort} filterFields={creditFilterFields} sortGroups={creditSortGroups} includeStockFilters={false} showColumns={false} columns={[]} hiddenColumns={[]} title="Credit & wallet" viewLabel="CUSTOMER VIEW" filterGroupLabel="Customer accounts" sortSubject="customers" />
+        <p>{filteredAccounts.length} of {creditCustomers.length} customers shown</p>
+      </div>
       <div className="crm-credit-table-wrap">
         <table className="crm-credit-table">
-          <thead><tr><th>Customer</th><th>Mobile</th><th>Location</th><th>Credit sales</th><th>Settled</th><th>Credit due</th><th>Wallet balance</th><th>Points available</th></tr></thead>
+          <thead><tr><th>Customer</th><th>Mobile</th><th>Location</th><th>Credit sales</th><th>Settled</th><th>Credit due</th><th>Wallet balance</th><th>Points available</th><th>Credit limit (₹)</th></tr></thead>
           <tbody>
-            {!visibleCreditCustomers.length && <tr><td colSpan="8" className="crm-credit-empty">{normalizedCreditSearch ? "No customer matches this name or mobile number." : "No customers yet. Add a customer in POS or CRM to record credit or wallet activity."}</td></tr>}
-            {visibleCreditCustomers.map((customer) => <tr key={customer.key}>
+            {!filteredAccounts.length && <tr><td colSpan="9" className="crm-credit-empty">{(normalizedCreditSearch || Object.values(creditFilters).some(Boolean)) ? "No customers match these filters." : "No customers yet. Add a customer in POS or CRM to record credit or wallet activity."}</td></tr>}
+            {filteredAccounts.map((customer) => <tr key={customer.key}>
               <td><strong>{customer.name || "Customer"}</strong></td>
               <td>{customer.mobile ? `+91 ${customer.mobile}` : "Not provided"}</td>
               <td>{customer.location || "—"}</td>
@@ -12512,42 +13352,33 @@ function CRM({ notify, canManageAll, storeId, salesLedger = [], refundLedger = [
               <td>{formatMoney(customer.settled)}</td>
               <td><strong className={customer.balance > 0 ? "crm-credit-due" : "crm-credit-clear"}>{formatMoney(customer.balance)}</strong></td>
               <td><strong className="crm-wallet-balance">{formatPreciseMoney(customer.walletBalance)}</strong></td>
-              <td>{customer.points.toLocaleString("en-IN")} pts</td>
+              <td>{customer.points.toLocaleString("en-IN")} pts</td><td><CustomerCreditLimit customerName={customer.name} balance={customer.balance} value={normalizedCustomerStore.creditLimits[customer.key]} onSave={limit => saveCreditLimit(customer.key, limit)} disabled={!canManageAll} /></td>
             </tr>)}
           </tbody>
         </table>
       </div>
       {visibleRedemptions.length > 0 && <div className="crm-settlement-history crm-redemption-history"><strong>Loyalty redemption history</strong><div>{visibleRedemptions.map((redemption) => <span key={redemption.id}><b>{redemption.customerName}</b><small>{redemption.orderNumber} · {redemption.date || "Date not recorded"}</small><em>{formatMoney(redemption.amount)}</em></span>)}</div></div>}
-      <p className="crm-credit-note">Credit collections and customer wallet deposits are entered and reported under Finance → Customer accounts. Wallet balances remain available in POS at checkout.</p>
+      <p className="crm-credit-note">Leave the credit limit blank for unlimited credit. A limit of zero blocks new credit sales. Credit collections and customer wallet deposits are entered and reported under Finance → Customer accounts. Wallet balances remain available in POS at checkout.</p>
     </section>}
     {activeView === "loyalty-points" && <section className="crm-credit-panel crm-loyalty-panel">
       <div className="crm-credit-head">
-        <div><span className="crm-credit-icon"><Sparkles size={21} /></span><div><small>CUSTOMER REWARDS</small><h2>Loyalty points</h2><p>Review customer point balances and recorded redemptions. Wallet funds are tracked separately.</p></div></div>
+        <div><span className="crm-credit-icon"><Sparkles size={21} /></span><div><h2>Loyalty points</h2><p>Customer balances and redemption history</p></div></div>
         <label><Search size={17} /><input type="search" aria-label="Search loyalty customers" placeholder="Search name or mobile number" value={creditSearch} onChange={(event) => setCreditSearch(event.target.value)} /></label>
       </div>
-      <form className="crm-loyalty-settings" onSubmit={saveLoyaltySettings}>
-        <div><strong>Points settings</strong><p>For each complete purchase amount on a bill, the customer earns the points entered below. New rules apply to future bills.</p></div>
-        <div className="crm-loyalty-settings-fields">
-          <label>Purchase amount (₹)<input type="number" min="0.01" step="0.01" required value={loyaltyDraft.purchaseAmount} onChange={(event) => setLoyaltyDraft((draft) => ({ ...draft, purchaseAmount: event.target.value }))} disabled={!canManageAll} /></label>
-          <label>Points earned<input type="number" min="1" step="1" required value={loyaltyDraft.points} onChange={(event) => setLoyaltyDraft((draft) => ({ ...draft, points: event.target.value }))} disabled={!canManageAll} /></label>
-          <label>Value per point (₹)<input type="number" min="0.01" step="0.01" required value={loyaltyDraft.pointValue} onChange={(event) => setLoyaltyDraft((draft) => ({ ...draft, pointValue: event.target.value }))} disabled={!canManageAll} /></label>
-          <button type="submit" disabled={!canManageAll}>Save settings</button>
-        </div>
-        {loyaltyError && <p role="alert" className="crm-loyalty-error">{loyaltyError}</p>}
-        {!canManageAll && <p>Only an administrator can change these settings.</p>}
-      </form>
       <div className="crm-loyalty-summary">
         <div><span>Customers</span><strong>{creditCustomers.length.toLocaleString("en-IN")}</strong></div>
         <div><span>Points available</span><strong>{creditCustomers.reduce((sum, customer) => sum + customer.points, 0).toLocaleString("en-IN")} pts</strong></div>
         <div><span>Recorded redemptions</span><strong>{redemptionHistory.length.toLocaleString("en-IN")}</strong></div>
       </div>
-      <div className="crm-credit-table-wrap"><table className="crm-credit-table">
-        <thead><tr><th>Customer</th><th>Mobile</th><th>Location</th><th>Points available</th><th>Current value</th><th>Points redeemed</th></tr></thead>
-        <tbody>{visibleCreditCustomers.length ? visibleCreditCustomers.map((customer) => <tr key={customer.key}>
+      <div className="loyalty-balances"><h3>Customer balances</h3><div className="crm-credit-table-wrap"><table className="crm-credit-table">
+        <thead><tr><th>Customer</th><th>Mobile</th><th>Location</th><th>Points available</th><th>Current value</th><th>Points redeemed</th><th>Purchases</th></tr></thead>
+        <tbody>{visibleCreditCustomers.length ? visibleCreditCustomers.map((customer) => <tr key={customer.recordId}>
           <td><strong>{customer.name || "Customer"}</strong></td><td>{customer.mobile ? `+91 ${customer.mobile}` : "Not provided"}</td><td>{customer.location || "—"}</td>
           <td><strong className="crm-wallet-balance">{customer.points.toLocaleString("en-IN")} pts</strong></td><td>{loyaltyRule ? formatPreciseMoney(loyaltyPointValue(customer.points, loyaltyRule)) : "Set point value"}</td><td>{customer.redeemed.toLocaleString("en-IN")} pts</td>
-        </tr>) : <tr><td colSpan="6" className="crm-credit-empty">{normalizedCreditSearch ? "No customer matches this search." : "No customers yet. Add a customer in POS or CRM."}</td></tr>}</tbody>
-      </table></div>
+          <td><button className="loyalty-view-purchases" type="button" aria-haspopup="dialog" onClick={() => setPurchaseSelection({ storeId, recordId: customer.recordId })}>View purchases</button></td>
+        </tr>) : <tr><td colSpan="7" className="crm-credit-empty">{normalizedCreditSearch ? "No customer matches this search." : "No customers yet. Add a customer in POS or CRM."}</td></tr>}</tbody>
+      </table></div></div>
+      {purchaseCustomer && <CustomerPurchasesDialog customer={purchaseCustomer} salesLedger={salesLedger} onClose={() => setPurchaseSelection(null)} />}
       <div className="crm-settlement-history crm-redemption-history"><strong>Redemption history</strong>
         {visibleRedemptions.length ? <div>{visibleRedemptions.map((redemption) => <span key={redemption.id}><b>{redemption.customerName}</b><small>{redemption.orderNumber} · {redemption.date || "Date not recorded"}</small><em>{redemption.amount.toLocaleString("en-IN")} pts</em></span>)}</div> : <p className="crm-loyalty-empty-history">No recorded redemptions{normalizedCreditSearch ? " for this search" : " yet"}.</p>}
       </div>
@@ -12558,7 +13389,7 @@ function CRM({ notify, canManageAll, storeId, salesLedger = [], refundLedger = [
       </button>)}
     </div>
     <p className="crm-filter-help">Types follow saved bills: Wholesale pricing, Online / E-commerce orders, or Retail. Customers can appear in more than one type; loyalty and favourites cover all their purchases.</p>
-    <DataTable key={`${storeId}-${customerType}`} title="Customer CRM" icon={Users} columns={["Customer", "Mobile", "Location", "Loyalty", "Favourite", "Customer type"]} rows={customerTableRows} onRowsChange={updateCustomerRows} notify={notify} canManageAll={canManageAll} showFilter={false} readOnlyColumns={[2, 5]} emptyMessage={customerType === "All" ? "No customer details yet. Add a customer in ERP POS or complete a customer bill." : `No ${customerType.toLowerCase()} customers yet.`} /></>}
+    <CrmCustomerList key={`${storeId}-${customerType}`} rows={customerTableRows} onRowsChange={updateCustomerRows} notify={notify} canManageAll={canManageAll} Table={DataTable} /></>}
   </div>;
 }
 
@@ -12807,6 +13638,7 @@ function CustomerAccountsFinanceView({ notify, canManageAll, storeId, salesLedge
 }
 
 function ProductItemsManager({ items, setItems, notify, canManageAll, menuCategories = [], menuSubcategories = [], onCreateCategory, onCreateSubcategory, mode = "items", editingItemId = "", onNavigate }) {
+  const [photoBusy, setPhotoBusy] = useState(false);
   const blankDraft = { name: "", category: "Mains", subcategory: "", barcode: "", pluEnabled: false, pluNumber: "", price: "", tax: 5, fav: false, status: "Active", image: "" };
   const [selectedId, setSelectedId] = useState("");
   const [draft, setDraft] = useState(() => ({ ...blankDraft, id: "" }));
@@ -12833,6 +13665,13 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
       pluNumber: normalizePluNumber(itemToEdit.pluNumber),
     } : { ...blankDraft, id: "" });
   }, [mode, editingItemId]);
+
+  useEffect(() => {
+    if (mode !== "create") return;
+    const closeOnEscape = (event) => { if (event.key === "Escape") onNavigate("items"); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mode, onNavigate]);
 
   function selectItem(item) {
     onNavigate("create", item.id);
@@ -12894,26 +13733,52 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
     setShowSubcategoryCreator(false);
   }
 
-  function uploadItemPhoto(event) {
-    const file = event.target.files?.[0];
+  async function uploadItemPhoto(event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      notify("Choose a valid image file");
-      event.target.value = "";
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 20 * 1024 * 1024) {
+      notify("Choose a JPG, PNG or WebP photo up to 20 MB");
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      notify("Item photo must be smaller than 2 MB");
-      event.target.value = "";
-      return;
+    setPhotoBusy(true);
+    const url = URL.createObjectURL(file);
+    try {
+      const photo = new Image();
+      photo.src = url;
+      await photo.decode();
+      const canvas = document.createElement("canvas");
+      let compressed;
+      for (const edge of [512, 384, 256, 160]) {
+        const scale = Math.min(1, edge / Math.max(photo.naturalWidth, photo.naturalHeight));
+        canvas.width = Math.max(1, Math.round(photo.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(photo.naturalHeight * scale));
+        const context = canvas.getContext("2d");
+        context.drawImage(photo, 0, 0, canvas.width, canvas.height);
+        compressed = canvas.toDataURL("image/webp", 0.48);
+        if (compressed.length <= 24 * 1024) break;
+      }
+      if (compressed.length < 10 || compressed.length > 24 * 1024) throw new Error("Encoding failed");
+      if (Math.ceil(file.size / 3) * 4 + file.type.length + 13 < compressed.length) {
+        compressed = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+      if (input.isConnected) update("image", compressed);
+    } catch {
+      if (input.isConnected) notify("Could not compress this photo. Try another image.");
+    } finally {
+      URL.revokeObjectURL(url);
+      setPhotoBusy(false);
     }
-    const reader = new FileReader();
-    reader.onload = () => update("image", String(reader.result || ""));
-    reader.readAsDataURL(file);
-    event.target.value = "";
   }
 
   function saveItem() {
+    if (photoBusy) return;
     if (!canManageAll) {
       notify("Admin permission required to save product rate");
       return;
@@ -12955,6 +13820,7 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
     setShowSubcategoryCreator(false);
     setNewSubcategoryName("");
     notify(`${savedItem.name} rate saved at ${formatMoney(savedItem.price)}`);
+    onNavigate("items");
   }
 
   function deleteItem() {
@@ -12971,10 +13837,15 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
     onNavigate("items");
   }
 
-  if (mode === "items") {
-    return (
+  return (
+    <>
       <div className="panel product-master-panel product-list-panel">
-        <PanelHead title="Menu items" icon={PackageSearch} actions={canManageAll ? ["Create item"] : []} onAction={() => onNavigate("create")} />
+        <header className="menu-catalog-heading">
+          <div className="menu-catalog-title"><PackageSearch size={26} aria-hidden="true" /><div><h2>Menu items</h2><small>{items.length} {items.length === 1 ? "item" : "items"} in this branch</small></div></div>
+          <div className="menu-catalog-actions">
+            {canManageAll && <button type="button" className="menu-catalog-add" onClick={() => onNavigate("create")}><Plus size={18} aria-hidden="true" />Add menu item</button>}
+          </div>
+        </header>
         <div className="product-master-table">
           <table>
             <thead><tr><th>Image</th><th>Item</th><th>PLU</th><th>Category</th><th>Subcategory</th><th>Barcode</th><th>Rate</th><th>GST</th><th>Status</th><th aria-label="Actions" /></tr></thead>
@@ -12997,17 +13868,15 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
           {!canManageAll && <p className="permission-note">View only. Admin permission is required to add items or edit product rates.</p>}
         </div>
       </div>
-    );
-  }
-
-  return (
-    <div className="panel product-master-panel product-create-panel">
+      {mode === "create" && <div className="menu-item-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onNavigate("items"); }}>
+        <div className="panel product-master-panel product-create-panel menu-item-modal" role="dialog" aria-modal="true" aria-label={selectedItem ? "Edit menu item" : "Add menu item"}>
+      <button className="menu-item-modal-close" type="button" onClick={() => onNavigate("items")} aria-label="Close menu item form"><X size={20} /></button>
       <PanelHead title={selectedItem ? "Edit menu item" : "Create menu item"} icon={ReceiptText} />
       <div className="product-master-layout product-create-layout">
         <form className="product-master-form" onSubmit={(event) => { event.preventDefault(); saveItem(); }}>
-          <aside className="product-photo-panel">
+          <div className="menu-item-fields"><aside className="product-photo-panel">
             <div className="product-photo-preview">
-              <img src={getMenuItemPhoto(draft)} alt="" />
+              {draft.image ? <img src={draft.image} alt="Item preview" /> : <div className="menu-photo-placeholder"><ReceiptText size={28} /><span>Item photo</span></div>}
               <span className={draft.status === "Inactive" ? "product-preview-status inactive" : "product-preview-status"}>{draft.status || "Active"}</span>
             </div>
             <div className="product-preview-copy">
@@ -13020,18 +13889,18 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
             <label className="product-photo-upload">
               <Upload size={17} />
               {draft.image ? "Change photo" : "Upload photo"}
-              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadItemPhoto} disabled={!canManageAll} />
+              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadItemPhoto} disabled={!canManageAll || photoBusy} />
             </label>
-            {draft.image && <button className="product-photo-remove" type="button" onClick={() => update("image", "")} disabled={!canManageAll}><Trash2 size={15} /> Remove photo</button>}
-            <small>PNG, JPG or WebP. Maximum 2 MB.</small>
+            {draft.image && <button className="product-photo-remove" aria-busy={photoBusy} type="button" onClick={() => update("image", "")} disabled={!canManageAll || photoBusy}><Trash2 size={15} /> Remove photo</button>}
+            <small>{photoBusy ? "Compressing photo…" : "JPG, PNG or WebP up to 20 MB. Compressed automatically."}</small>
           </aside>
 
           <div className="product-form-content">
             <section className="product-form-section">
-              <div className="product-form-section-head"><div><span>Item details</span><small>Name and menu grouping</small></div></div>
+              <div className="product-form-section-head"><div><span>Item details</span></div></div>
               <div className="product-form-grid">
                 <label className="product-field-wide">Item name<input value={draft.name} onChange={(event) => update("name", event.target.value)} disabled={!canManageAll} placeholder="Chicken Biryani" autoFocus /></label>
-                <label>Barcode <small>Optional</small><input value={draft.barcode || ""} onChange={(event) => update("barcode", event.target.value)} disabled={!canManageAll} placeholder="Scan or type barcode" /></label>
+                <label>Barcode (optional)<input value={draft.barcode || ""} onChange={(event) => update("barcode", event.target.value)} disabled={!canManageAll} placeholder="Scan or type barcode" /></label>
                 <div className="product-category-field">
                   <div className="product-category-head">
                     <span>Category</span>
@@ -13071,7 +13940,7 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
             </section>
 
             <section className="product-form-section">
-              <div className="product-form-section-head"><div><span>Pricing & tax</span><small>Customer price and GST rate</small></div></div>
+              <div className="product-form-section-head"><div><span>Pricing & tax</span></div></div>
               <div className="product-form-grid">
                 <label>Product rate<div className="product-input-prefix"><span>₹</span><input type="number" min="0" step="0.01" value={draft.price} onChange={(event) => update("price", event.target.value)} disabled={!canManageAll} /></div></label>
                 <label>GST rate<div className="product-input-suffix"><input type="number" min="0" max="100" step="0.01" value={draft.tax} onChange={(event) => update("tax", event.target.value)} disabled={!canManageAll} /><span>%</span></div></label>
@@ -13099,7 +13968,7 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
             </section>
           </div>
 
-          <div className="product-master-actions">
+          </div><div className="product-master-actions">
             <button className="product-back-action" type="button" onClick={() => onNavigate("items")}>
               <ArrowLeft size={17} />
               Back to items
@@ -13110,14 +13979,16 @@ function ProductItemsManager({ items, setItems, notify, canManageAll, menuCatego
                 Delete item
               </button>
             )}
-            <button className="product-save-action" type="submit" disabled={!canManageAll}>
+            <button className="product-save-action" type="submit" disabled={!canManageAll || photoBusy}>
               <Save size={17} />
               {selectedItem ? "Save changes" : "Save item"}
             </button>
           </div>
         </form>
       </div>
-    </div>
+        </div>
+      </div>}
+    </>
   );
 }
 
@@ -13304,11 +14175,12 @@ function MenuManagement({ notify, canManageAll, storeId, productItems, setProduc
       {activeView === "setup" && <div className="menu-setup-page">
         <input ref={importInputRef} className="menu-import-input" type="file" accept="application/json,.json" onChange={importSection} />
         <header className="menu-setup-header">
-          <div><p>Menu configuration</p><h2>Build how items are sold and prepared</h2><span>Manage categories, choices, combos, KOT routing, and nutrition for this branch.</span></div>
+          <div><h2>Menu setup</h2><span>Organize menu groups, item choices, and kitchen printing for this branch.</span></div>
           <div className="menu-setup-header-actions">
+            <button type="button" onClick={() => onNavigate("items")}><ArrowLeft size={17} /> Menu items</button>
             <button type="button" onClick={() => importInputRef.current?.click()} disabled={!canManageAll}><Upload size={17} /> Import</button>
             <button type="button" onClick={exportSection}><Download size={17} /> Export</button>
-            <button className="primary-table-action" type="button" onClick={startNew} disabled={!canManageAll}><Plus size={17} /> New record</button>
+            <button className="primary-table-action" type="button" onClick={startNew} disabled={!canManageAll}><Plus size={17} /> Add {({"Categories": "category", "Subcategories": "subcategory", "Variants": "variant", "Modifiers": "modifier", "Combos": "combo", "Printer mapping": "printer mapping", "Nutritional info": "nutrition details"})[activeSection] || "record"}</button>
           </div>
         </header>
         <div className="menu-admin-grid">
@@ -13349,7 +14221,7 @@ function MenuManagement({ notify, canManageAll, storeId, productItems, setProduc
             </div>}
             <section className="menu-records-section">
               <div className="menu-records-head">
-                <div><strong>{activeSection} records</strong><span>{rows.length} configured</span></div>
+                <div><strong>{activeSection}</strong><span>{rows.length} configured</span></div>
                 <label className="menu-record-search"><Search size={16} /><input value={recordSearch} onChange={(event) => setRecordSearch(event.target.value)} placeholder={`Search ${activeSection.toLowerCase()}`} /></label>
               </div>
               <div className="menu-record-table">
@@ -13489,7 +14361,7 @@ function financeLedgerHierarchy(ledgers, balances = {}) {
   });
 }
 
-function Finance({ notify, canManageAll, salesLedger, refundLedger = [], storeId, view = "Expenses", reportRequest = null }) {
+function Finance({ notify, canManageAll, salesLedger, refundLedger = [], storeId, view = "Expenses", reportRequest = null, onBackToReports }) {
   const expenseStorageKey = `vestora-finance-expenses-${storeId}`;
   const bankAccountStorageKey = `vestora-finance-bank-accounts-${storeId}`;
   const emptyExpense = () => ({ category: "", debitAccount: "", creditAccount: "Cash", amount: "", paidFrom: "Cash", status: "Posted", date: localDateKey(), reference: "", note: "" });
@@ -13629,7 +14501,7 @@ function Finance({ notify, canManageAll, salesLedger, refundLedger = [], storeId
     return <CustomerAccountsFinanceView notify={notify} canManageAll={canManageAll} storeId={storeId} salesLedger={salesLedger} refundLedger={refundLedger} />;
   }
   if (view !== "Expenses") {
-    return <FinanceExtendedView view={view} notify={notify} canManageAll={canManageAll} storeId={storeId} expenses={expenses} salesLedger={salesLedger} refundLedger={refundLedger} netSales={netSales} netGst={netGst} cashCollected={cashReceipts - cashRefunds} reportRequest={reportRequest} />;
+    return <FinanceExtendedView view={view} notify={notify} canManageAll={canManageAll} storeId={storeId} expenses={expenses} salesLedger={salesLedger} refundLedger={refundLedger} netSales={netSales} netGst={netGst} cashCollected={cashReceipts - cashRefunds} reportRequest={reportRequest} onBackToReports={onBackToReports} />;
   }
   return (
     <section className="screen finance-design-screen">
@@ -13689,7 +14561,7 @@ function Finance({ notify, canManageAll, salesLedger, refundLedger = [], storeId
   );
 }
 
-function FinanceExtendedView({ view, notify, canManageAll, storeId, expenses, salesLedger = [], refundLedger = [], netSales, netGst, cashCollected, reportRequest = null }) {
+function FinanceExtendedView({ view, notify, canManageAll, storeId, expenses, salesLedger = [], refundLedger = [], netSales, netGst, cashCollected, reportRequest = null, onBackToReports }) {
   const keyByView = {
     Receipts: `vestora-finance-receipts-${storeId}`,
     "Bank Accounts": `vestora-finance-bank-accounts-${storeId}`,
@@ -14139,7 +15011,7 @@ function FinanceExtendedView({ view, notify, canManageAll, storeId, expenses, sa
     <div className="finance-filter-row ledger-filter-panel ledger-vendor-filters"><label>Vendor<select aria-label="Ledger vendor" value={selectedLedgerVendor} onChange={(event) => setSelectedLedgerVendor(event.target.value)}><option value="">All vendors / all activity</option>{vendorLedgerOptions.map((vendor) => <option key={vendor.value} value={vendor.value}>{vendor.label}</option>)}</select></label>{filtersOpen && <label className="finance-search"><Search size={18} /><input placeholder="Search account, reference, or details" value={filters.query} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} /></label>}{rangeOpen && <><label>Start date<input type="date" value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label><label>End date<input type="date" value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label></>}<button className="text-action" onClick={() => { setSelectedLedgerVendor(""); setFilters({ query: "", method: "All", status: "All", from: "", to: "" }); }}>Clear filters</button></div>
   <div className="ledger-report-shell"><div className="ledger-report-hero"><div><span>General ledger</span><h3>Chart of accounts and activity</h3><p>Review custom ledger groups, account balances, and posted debit or credit movements in one easy report view.</p></div><div className="ledger-report-total"><small>Net movement</small><strong>{formatMoney(ledgerRows.reduce((sum, item) => sum + item.debit - item.credit, 0))}</strong><em>{ledgerRows.length} posted lines</em></div></div><div className="finance-summary chart-account-summary"><span>Chart of accounts</span><div className="chart-account-tools"><span><strong>{customLedgerMasters.length}</strong> custom ledgers</span><button type="button" onClick={expandAllLedgerNodes} disabled={!ledgerTreeNodeKeys.length || !allLedgerNodesCollapsed}><ChevronDown size={16} />Expand all</button><button type="button" onClick={collapseAllLedgerNodes} disabled={!ledgerTreeNodeKeys.length || allLedgerNodesCollapsed}><ChevronRight size={16} />Collapse all</button></div></div><div className="chart-account-table"><div className="chart-account-head"><span>Account group</span><span>Balance</span></div>{ledgerHierarchy.length ? ledgerHierarchy.map((section) => { const typeKey = `type:${section.type}`; const typeClosed = collapsedLedgerNodes.has(typeKey); return <div className="chart-account-section" key={section.type}><button type="button" className="chart-account-row type-row" onClick={() => toggleLedgerNode(typeKey)} aria-expanded={!typeClosed}><span>{typeClosed ? <ChevronRight size={15} /> : <ChevronDown size={15} />} {typeClosed ? <Folder size={17} /> : <FolderOpen size={17} />} <strong>{section.type}</strong> <em>{section.groups.length} groups</em></span><b>{formatMoney(section.balance)}</b></button>{!typeClosed && section.groups.map((group) => { const groupKey = `group:${section.type}:${group.name}`; const groupClosed = collapsedLedgerNodes.has(groupKey); return <div className="chart-account-group" key={groupKey}><button type="button" className="chart-account-row group-row" onClick={() => toggleLedgerNode(groupKey)} aria-expanded={!groupClosed}><span>{groupClosed ? <ChevronRight size={15} /> : <ChevronDown size={15} />} {groupClosed ? <Folder size={17} /> : <FolderOpen size={17} />} <strong>{group.name}</strong> <em>{group.ledgers.length} ledgers</em></span><b>{formatMoney(group.balance)}</b></button>{!groupClosed && group.ledgers.map((ledger) => <div className="chart-account-row ledger-row" key={ledger.id || ledger.code}><span><BookOpen size={15} /> <strong>{ledger.code}</strong> - {ledger.name}</span><b>{formatMoney(runningBalances[ledger.name] || 0)}</b></div>)}</div>; })}</div>; }) : <div className="finance-empty">No custom ledgers created. Use Create ledger to add bank charges, capital, loan, asset, income, or expense ledgers.</div>}</div><div className="ledger-section-heading"><div><span>Posted activity</span><strong>Transaction movement</strong></div><small>Debit and credit lines are shown with running balance per ledger.</small></div><div className="finance-table-wrap ledger-activity-table"><table className="finance-table"><thead><tr><th>Date</th><th>Account</th><th>Source</th><th>Reference</th><th>Details</th><th>Debit</th><th>Credit</th><th>Running balance</th></tr></thead><tbody>{ledgerRows.length ? ledgerRows.map((item, index) => <tr key={`${item.account}-${item.reference}-${index}`}><td>{item.date || "-"}</td><td><strong>{item.account}</strong></td><td><span className="ledger-source-pill">{item.source}</span></td><td>{item.reference}</td><td>{item.details || "-"}</td><td>{item.debit ? formatMoney(item.debit) : "-"}</td><td>{item.credit ? formatMoney(item.credit) : "-"}</td><td><strong>{formatMoney(item.balance)}</strong></td></tr>) : <tr><td colSpan="8" className="finance-empty">No ledger entries match this period. Create a ledger entry or record receipts, expenses, vendor payments, or journals.</td></tr>}</tbody></table></div>{ledgerAccounts.length > 0 && <div className="finance-summary ledger-account-summary">{ledgerAccounts.map(([account, balance]) => <span key={account}>{account} <strong>{formatMoney(balance)}</strong></span>)}</div>}</div></section></section>;
 
-  if (isReports) return <FinanceReportsHub storeId={storeId} notify={notify} reportRequest={reportRequest} data={{
+  if (isReports) return <FinanceReportsHub storeId={storeId} notify={notify} reportRequest={reportRequest} onBackToReports={onBackToReports} data={{
     salesLedger,
     refundLedger,
     receipts: reportRecords.receipts,
@@ -14151,6 +15023,7 @@ function FinanceExtendedView({ view, notify, canManageAll, storeId, expenses, sa
     ledgerRows: rawLedgerRows,
     ledgerMasters: customerLedgerActivity.masters,
     customerLedgerRows: customerLedgerActivity.customerRows,
+    customerAccounts: financeCustomerAccounts,
     purchaseTransactions: paymentPurchaseTransactions,
     payables: buildPurchasePayables(paymentPurchaseTransactions, reportRecords.vendors),
     netSales,
@@ -14389,6 +15262,7 @@ function escapePrintHtml(value) {
 
 let qzSecurityConfigured = false;
 let qzSignedConnection = false;
+let qzConnectionPromise;
 
 function resetQzSecurity() {
   qzSecurityConfigured = false;
@@ -14399,7 +15273,7 @@ async function configureQzSecurity() {
   if (qzSecurityConfigured) return qzSignedConnection;
   try {
     qz.security.setSignatureAlgorithm("SHA512");
-    const localSigner = await getOfflineQzSigner().catch(() => null);
+    const localSigner = await getOfflineQzSigner();
     if (localSigner) {
       qz.security.setCertificatePromise((resolve) => resolve(localSigner.certificate));
       qz.security.setSignaturePromise((toSign) => (resolve, reject) => {
@@ -14453,8 +15327,16 @@ async function configureQzSecurity() {
 
 async function connectQzTray() {
   await configureQzSecurity();
-  if (!qz.websocket.isActive()) await qz.websocket.connect();
+  if (!qz.websocket.isActive()) {
+    qzConnectionPromise ||= qz.websocket.connect().finally(() => { qzConnectionPromise = null; });
+    await qzConnectionPromise;
+  }
   return qz.printers.find();
+}
+
+async function printBarcodesWithQz(job, artwork, printerName) {
+  const pdf = await createLabelPDF(job, artwork);
+  return printBarcodePdf({ qz, connect: connectQzTray, printerName, settings: job.settings, pdf });
 }
 
 async function preferredQzPrinter(printers, configuredName) {
@@ -14477,6 +15359,10 @@ async function printReceiptWithQz({ printerName, paper, copies = 1, selector, be
   if (!receipt) throw new Error("The bill is not ready to print");
   await configureQzSecurity();
   if (!qz.websocket.isActive()) await qz.websocket.connect();
+  const installedPrinters = await qz.printers.find();
+  if (!installedPrinters.some((name) => name.toLocaleLowerCase() === printerName.trim().toLocaleLowerCase())) {
+    throw new Error(`Billing printer “${printerName}” is not installed on this computer. Select it in Billing printer connection.`);
+  }
 
   if (typeof autoCut === "boolean") {
     // Table receipts use one ESC/POS job, with feed/cut after each complete
@@ -14882,6 +15768,8 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
   const [range, setRange] = useState(initialRange || (activeView === "Open counter shifts" ? "All" : "Today"));
   const [reportSearch, setReportSearch] = useState("");
   const [reportDate, setReportDate] = useState("");
+  const [vestyPeriod, setVestyPeriod] = useState(null);
+  const matchesReportPeriod = value => vestyPeriod ? (!vestyPeriod.from || localDateKey(value) >= vestyPeriod.from) && (!vestyPeriod.to || localDateKey(value) <= vestyPeriod.to) : reportDate ? isOnReportDate(value, reportDate) : isInReportRange(value, range);
   const [reportFilter, setReportFilter] = useState("All");
   const [reportCategory, setReportCategory] = useState("");
   const [closingShift, setClosingShift] = useState(null);
@@ -14937,7 +15825,7 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     const isDaily = selectedReport === "Daily sales";
     if (isDaily && !isCompletedOperationalSale(bill)) return false;
     const posted = isDaily ? bill.completedAt || bill.createdAt : bill.createdAt;
-    return reportDate ? isOnReportDate(posted, reportDate) : isInReportRange(posted, range);
+    return matchesReportPeriod(posted);
   });
   const todayLedger = salesLedger.filter((bill) => isTodayDate(bill.createdAt));
   const ledgerSales = rangeLedger.reduce((sum, bill) => sum + Number(bill.total || 0), 0);
@@ -15056,13 +15944,13 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     row.category,
   ]);
   const latestRows = rangeLedger.slice(0, 10).map((bill) => [bill.id, reportDateLabel(localDateKey(bill.createdAt)), bill.orderType, bill.payment, formatMoney(bill.total || 0)]);
-  const rangeVoids = voidLedger.filter((entry) => reportDate ? isOnReportDate(entry.createdAt, reportDate) : isInReportRange(entry.createdAt, range));
-  const rangeRefunds = refundLedger.filter((entry) => reportDate ? isOnReportDate(entry.createdAt, reportDate) : isInReportRange(entry.createdAt, range));
+  const rangeVoids = voidLedger.filter((entry) => matchesReportPeriod(entry.createdAt));
+  const rangeRefunds = refundLedger.filter((entry) => matchesReportPeriod(entry.createdAt));
   const categoryMoneyColumns = [3, 4, 5, 6, 7];
   const categoryRows = selectedReport === "Category-wise sales" ? categorySalesRows(rangeLedger, rangeRefunds, salesLedger, categoryOf)
     .map((row) => [row.category, row.bills.size, row.lines, ...[row.gross, row.discount, row.refunds, row.tax, row.sales]
       .map((value) => value / 100), [...row.quantities].sort(([a], [b]) => a.localeCompare(b))
-        .map(([unit, quantity]) => `${quantity.toLocaleString("en-IN", { maximumFractionDigits: 6 })} ${unit}`).join(" · ") || "—"]) : [];
+        .map(([unit, quantity]) => `${quantity.toLocaleString("en-IN", { maximumFractionDigits: 6 })} ${unitLabel(unit)}`).join(" · ") || "—"]) : [];
   const refundTotal = rangeRefunds.reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
   const refundTax = rangeRefunds.reduce((sum, entry) => {
     if (Number.isFinite(Number(entry.taxAmount))) return sum + Number(entry.taxAmount);
@@ -15096,7 +15984,7 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     formatMoney(summary.tax - summary.refundTax),
     formatMoney(summary.sales - summary.refunds),
   ]);
-  const comparisonRangeLedger = comparisonSalesLedger.filter((bill) => reportDate ? isOnReportDate(bill.createdAt, reportDate) : isInReportRange(bill.createdAt, range));
+  const comparisonRangeLedger = comparisonSalesLedger.filter((bill) => matchesReportPeriod(bill.createdAt));
   const branchComparisonRows = comparisonStores.map((store) => {
     const branchBills = comparisonRangeLedger.filter((bill) => normalizeStoreId(bill.storeId) === store.id);
     const branchSales = branchBills.reduce((sum, bill) => sum + Number(bill.total || 0), 0);
@@ -15124,11 +16012,11 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
   ]);
   const voidRefundRows = [...refundRows, ...voidRows];
   const openShiftRows = openCounterShifts(reportShifts, storeId)
-    .filter((shift) => reportDate ? isOnReportDate(shift.openedAt, reportDate) : isInReportRange(shift.openedAt, range))
+    .filter((shift) => matchesReportPeriod(shift.openedAt))
     .map((shift) => [shift.id || "Not recorded", shift.cashierName || "Not recorded",
       formatDateTime(shift.openedAt), Number(shift.openingBalance || 0), isPosShiftOvertime(shift) ? "Open · overtime (24h+)" : "Open"]);
   const shiftCloseRows = closedCounterShifts(reportShifts, storeId, lastShiftClose)
-    .filter((shift) => reportDate ? isOnReportDate(shift.closedAt, reportDate) : isInReportRange(shift.closedAt, range))
+    .filter((shift) => matchesReportPeriod(shift.closedAt))
     .map((shift) => {
       const variance = Number(shift.variance || 0);
       return [formatDateTime(shift.closedAt),
@@ -15153,7 +16041,7 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     "Cashier closing": { columns: ["Closed at", "Opening", "Cash sales", "Expected cash", "Counted cash", "UPI sales", "Entered UPI", "Card sales", "Entered card", "Meal Pass", "Coupon", "Sodexo", "Gift voucher", "Cash/UPI/card variance", "Note", "Closing status", "Shift ID", "Closed by", "Closed by ID"], rows: shiftCloseRows },
     "Void and refund": { columns: ["Type", "ID", "Time", "Bill / item", "Qty", "Payment / billing", "Amount", "Reason"], rows: voidRefundRows.length ? voidRefundRows : [["No void or refund entries", "", "", "", "", "", "", ""]] },
     "Branch comparison": { columns: ["Branch", "Bills", "Sales"], rows: branchComparisonRows.length ? branchComparisonRows : [["No active branches", 0, formatMoney(0)]] },
-    "Supplier outstanding": { columns: ["Supplier", "Invoices", "Outstanding"], rows: [["Fresh Farm Supplies", 2, formatMoney(18400)], ["Daily Dairy Co.", 1, formatMoney(6200)]] },
+    "Supplier outstanding": { columns: ["Supplier", "Invoices", "Outstanding"], rows: [] },
   };
   const activeTable = reportTables[selectedReport] || reportTables["Daily sales"];
   const reportFilterConfig = {
@@ -15224,6 +16112,7 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
   }
 
   if (selectedReport === "Sales reports" || !availableReports.includes(selectedReport)) return <SalesReportsHub availableReports={availableReports} availableFinanceReports={availableFinanceReports} availableProductionReports={availableProductionReports} onSelect={selectReport} onSelectFinance={onOpenFinanceReport} onSelectProduction={onOpenProductionReport} />;
+  if (purchasingReportNames.includes(selectedReport) || selectedReport === "Supplier outstanding") return <PurchasingReportsWorkspace key={storeId} storeId={storeId} selectedReport={selectedReport} reports={availableReports} onSelectReport={selectReport} onBack={() => selectReport("Sales reports", false)} download={downloadReportTable} notify={notify} />;
   return <>{closingShift?.store === storeId && canCloseShift && <AdminShiftClosing shift={closingShift}
     onConfirm={closeReportedShift} onClose={() => setClosingShift(null)} />}
     <ReportsWorkspace rowAction={selectedReport === "Open counter shifts" && canCloseShift
@@ -15231,7 +16120,13 @@ function Reports({ canCloseShift, notify, storeId, salesLedger, voidLedger, refu
     selectedReport={selectedReport} reports={availableReports} onSelectReport={selectReport}
     onBack={onBackToDashboard || (() => selectReport("Sales reports", false))} backLabel={onBackToDashboard ? "Back to operational reports" : "Back to sales reports"}
     summaryColumns={selectedReport === "Daily sales" ? ["Total", "GST", "Discount"] : undefined}
-    range={range} onRangeChange={setRange} reportDate={reportDate} onDateChange={setReportDate}
+    fromDate={vestyPeriod?.from || ""} toDate={vestyPeriod?.to || ""}
+    onVestyPeriodChange={setVestyPeriod}
+    onFromDateChange={vestyPeriod ? value => setVestyPeriod(current => ({ from: value, to: current?.to || "" })) : undefined}
+    onToDateChange={vestyPeriod ? value => setVestyPeriod(current => ({ from: current?.from || "", to: value })) : undefined}
+    onDatePreset={preset => setVestyPeriod(preset === "All time" ? { from: "", to: "" } : ledgerReportDatePreset(preset))}
+    dateRangeValid={!vestyPeriod?.from || !vestyPeriod?.to || vestyPeriod.from <= vestyPeriod.to}
+    range={range} onRangeChange={value => { setVestyPeriod(null); setRange(value); }} reportDate={reportDate} onDateChange={setReportDate}
     search={reportSearch} onSearchChange={setReportSearch} filter={reportFilter} onFilterChange={setReportFilter}
     category={reportCategory} categoryOptions={categoryOptions} onCategoryChange={(value) => { setReportCategory(value); setReportFilter("All"); }}
     defaultHiddenColumns={activeTable.defaultHidden} autoUpdate={selectedReport === "Open counter shifts"}
@@ -15424,7 +16319,8 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
       notify("Admin permission required to create or edit users");
       return;
     }
-    if (!draft.name || !draft.email || (!editingId && !draft.password)) {
+    const name = draft.name.trim().replace(/\s+/g, " ");
+    if (!name || !draft.email || (!editingId && !draft.password)) {
       notify("Enter user name, email, and a password for a new login");
       return;
     }
@@ -15454,10 +16350,15 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
       notify("This email already has an active UVPRO login. Delete that user first to create a new ID.");
       return;
     }
+    if (users.some((user) => user.id !== editingId && user !== replaceableDeletedLogin &&
+        String(user.name || "").trim().replace(/\s+/g, " ").toLowerCase() === name.toLowerCase())) {
+      notify("This user name is already in use. Choose another name.");
+      return;
+    }
     const allowedRole = roleChoices.includes(draft.role) ? draft.role : "Cashier";
     const scopedDraft = {
       ...draft,
-      name: draft.name.trim(),
+      name,
       email: draft.email.trim().toLowerCase(),
       role: allowedRole,
       posAssignment: allowedRole === "Cashier" ? draft.posAssignment : "",
@@ -15676,7 +16577,14 @@ function Admin({ notify, users, setUsers, currentUser, canManageAll, canManageSt
                   <td>{user.role}</td>
                   <td>{user.storeId === "GLOBAL" ? "Global" : stores.find((store) => store.id === normalizeStoreId(user.storeId))?.branch || activeStore.branch}</td>
                   <td>{user.status}</td>
-                  {canManageUsers && <td><div className="row-actions"><button onClick={() => setViewingUser(user)}>View</button><button disabled={!canEditUser(user)} onClick={() => editUser(user)}>Edit</button><button disabled={!canEditUser(user)} onClick={() => deleteUser(user.id)}>Delete</button></div></td>}
+                  {canManageUsers && <td><div className="row-actions"><button onClick={() => setViewingUser(user)}>View</button><button disabled={!canEditUser(user)} onClick={() => editUser(user)}>Edit</button><button type="button" disabled={!canEditUser(user)} onClick={() => {
+                    editUser(user);
+                    requestAnimationFrame(() => {
+                      const input = document.querySelector('input[name="uvpro-new-staff-password"]');
+                      input?.focus();
+                      input?.scrollIntoView({ block: "center", behavior: "smooth" });
+                    });
+                  }}>Change password</button><button disabled={!canEditUser(user)} onClick={() => deleteUser(user.id)}>Delete</button></div></td>}
                 </tr>
               ))}
             </tbody>
@@ -15757,8 +16665,10 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
       const printers = await connectQzTray();
       setQzPrinters(printers);
       if (!printers.length) throw new Error("QZ Tray is running, but no printers were found on this computer");
-      const selectedPrinter = await preferredQzPrinter(printers, printer.name);
-      setPrinter((current) => ({ ...current, type: "QZ Tray", name: selectedPrinter, enabled: false, status: "Printer found" }));
+      const selectedPrinter = isBilling
+        ? printers.find((name) => name.toLocaleLowerCase() === printer.name?.trim().toLocaleLowerCase()) || (printers.length === 1 ? printers[0] : "")
+        : await preferredQzPrinter(printers, printer.name);
+      setPrinter((current) => ({ ...current, type: "QZ Tray", name: selectedPrinter, enabled: false, status: selectedPrinter ? "Printer found" : "Choose printer" }));
       return printers;
     } finally {
       setQzBusy(false);
@@ -15783,8 +16693,10 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
       try {
         const printers = await connectQzTray();
         setQzPrinters(printers);
-        const selectedPrinter = await preferredQzPrinter(printers, printer.name);
-        if (!selectedPrinter) throw new Error("No printers found. Install the printer in Windows and try again.");
+        const selectedPrinter = isBilling
+          ? printers.find((name) => name.toLocaleLowerCase() === printer.name?.trim().toLocaleLowerCase()) || (printers.length === 1 ? printers[0] : "")
+          : await preferredQzPrinter(printers, printer.name);
+        if (!selectedPrinter) throw new Error(printers.length ? "Choose the billing receipt printer from Installed printer. Barcode labels use a separate printer." : "No printers found. Install the printer in Windows and try again.");
         setPrinter((current) => ({ ...current, name: selectedPrinter, enabled: true, status: "Connected" }));
         notify(`${printerLabel} printer connected to ${selectedPrinter}`, 10000);
       } catch (error) {
@@ -15835,7 +16747,7 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
     try {
       setQzBusy(true);
       if (isBilling) {
-        await printReceiptWithQz({ ...billingPrintOptions(printer), selector: ".billing-test-receipt" });
+        await printReceiptWithQz({ ...billingPrintOptions(printer), selector: ".billing-test-receipt", autoCut: printer.autoCut !== false });
       } else {
         await printKotWithQz({ printerName: printer.name, paper: printer.paper, copies: printer.copies, isTest: true });
       }
@@ -15857,7 +16769,7 @@ function PrinterConnectionSetup({ printer, setPrinter, notify, canManage, purpos
       <div className="printer-connection-layout">
         <div className="printer-main-column">
           <section className="printer-settings-card" aria-label="Printer details">
-            <header className="printer-section-heading"><span className="printer-section-number">01</span><div><h3>Printer details</h3><p>Choose the device and your receipt preferences.</p></div></header>
+            <header className="printer-section-heading"><span className="printer-section-number">01</span><div><h3>Printer details</h3><p>{isBilling ? "Choose the bill receipt printer. Barcode labels have their own printer selection." : "Choose the device and your receipt preferences."}</p></div></header>
       <div className="kot-printer-fields printer-device-fields">
         <label className="printer-field-wide">Printer name<input list={`uvpro-${purpose}-printer-choices`} value={printer.name} onChange={(event) => update("name", event.target.value)} disabled={!canManage} placeholder="Select or enter printer name" /><datalist id={`uvpro-${purpose}-printer-choices`}>{printerChoices.map((printer) => <option key={printer} value={printer} />)}</datalist></label>
         <label>Connection type<select value={printer.type} onChange={(event) => update("type", event.target.value)} disabled={!canManage}><option>Thermal LAN printer</option><option>USB thermal printer</option><option>Bluetooth printer</option><option>Windows default printer</option><option>QZ Tray</option>{isBilling && <option>Android / RawBT</option>}</select></label>
@@ -16197,7 +17109,7 @@ function SettingsManagement({ notify, canManage, activeStore, setStores, billTem
     if (activeSection === "Purchase controls") {
       const maximumDraftDays = normalizePurchaseDraftDays(draft.maximumDraftDays);
       setSettings((current) => ({ ...current, [activeSection]: { ...draft, maximumDraftDays: String(maximumDraftDays), stockConversionEnabled: draft.stockConversionEnabled !== false } }));
-      notify(`Purchase controls saved. Stock conversion & pack size is ${draft.stockConversionEnabled === false ? "off" : "on"}.`);
+      notify(`Purchase controls saved. Production Consumption is ${draft.stockConversionEnabled === false ? "off" : "on"} for this store.`);
       return;
     }
     applySettingsToStore(activeSection, draft);
@@ -16551,7 +17463,7 @@ function SettingsManagement({ notify, canManage, activeStore, setStores, billTem
                       ) : <input type={activeSection === "Purchase controls" && field === "maximumDraftDays" ? "number" : "text"} min={activeSection === "Purchase controls" && field === "maximumDraftDays" ? "1" : undefined} max={activeSection === "Purchase controls" && field === "maximumDraftDays" ? "365" : undefined} step={activeSection === "Purchase controls" && field === "maximumDraftDays" ? "1" : undefined} value={draft[field] || ""} onChange={(event) => update(field, event.target.value)} disabled={!canManage} />}
                     </label>
                   ))}
-                  {activeSection === "Purchase controls" && <><p className="settings-field-help">Drafts older than this limit are marked overdue in Purchase Entry. They are never automatically deleted.</p><label className="purchase-conversion-setting"><span><strong>Stock conversion &amp; pack size</strong><small>Show the pack contents fields in Product Master. When off, existing conversions remain saved. Enable this setting to allow production consumption on new products. Normal retail products do not need pack contents.</small></span><input type="checkbox" role="switch" aria-label="Enable Stock conversion and pack size" checked={draft.stockConversionEnabled !== false} onChange={(event) => update("stockConversionEnabled", event.target.checked)} disabled={!canManage} /></label></>}
+                  {activeSection === "Purchase controls" && <><p className="settings-field-help">Drafts older than this limit are marked overdue in Purchase Entry. They are never automatically deleted.</p><label className="purchase-conversion-setting"><span><strong>Enable Production Consumption</strong><small>Show the Production Consumption option when creating products for this store. Turn it off if this store does not use products in kitchen recipes. Products already configured for production keep their saved setup.</small></span><input type="checkbox" role="switch" aria-label="Enable Production Consumption for this store" checked={draft.stockConversionEnabled !== false} onChange={(event) => update("stockConversionEnabled", event.target.checked)} disabled={!canManage} /></label></>}
                 </div>
               )}
               {activeSection === "Printer setup" && <div className="printer-option-manager">
@@ -16576,7 +17488,7 @@ function SettingsManagement({ notify, canManage, activeStore, setStores, billTem
 }
 
 const attendanceTabs = ["Add Face ID", "Face Check In/Out", "Manual Check In/Out", "Attendance Report", "Attendance Records", "Leave Requests", "Leave Approvals", "Payroll Summary", "Settings"];
-const defaultAttendanceTab = attendanceTabs[0];
+const defaultAttendanceTab = "Face Check In/Out";
 
 const defaultAttendanceSettings = {
   confidenceThreshold: 85,
@@ -16703,13 +17615,6 @@ function formatWorkedSeconds(totalSeconds, includeSeconds = false) {
   return `${hours}h ${String(minutes).padStart(2, "0")}m ${String(seconds).padStart(2, "0")}s`;
 }
 
-function calculateAttendanceStatus(log, settings) {
-  if (!log.checkIn) return "Absent";
-  const total = hoursBetween(log.checkIn, log.checkOut || new Date().toISOString());
-  if (total < Number(settings.halfDayHours || 4)) return "Half day";
-  const inTime = new Date(log.checkIn).toTimeString().slice(0, 5);
-  return inTime > settings.shiftStart ? "Late" : "Present";
-}
 
 function euclideanDistance(a, b) {
   if (!a?.length || !b?.length || a.length !== b.length) return Infinity;
@@ -16764,12 +17669,13 @@ function downloadCsv(filename, columns, rows) {
   URL.revokeObjectURL(url);
 }
 
-function AttendanceModule({ notify, activeStore, stores = [], users, canManage, canManageAll, canManualAttendance = false, activeView = defaultAttendanceTab, onViewChange, onOpenAdmin }) {
+function AttendanceModule({ notify, activeStore, stores = [], users, canManage, canManageAll, canManualAttendance = false, sections, activeView = defaultAttendanceTab, onViewChange, onOpenAdmin }) {
   const employeesKey = `vestora-attendance-employees-${activeStore.id}`;
   const logsKey = `vestora-attendance-logs-${activeStore.id}`;
   const settingsKey = `vestora-attendance-settings-${activeStore.id}`;
   const leaveRequestsKey = `vestora-leave-requests-${activeStore.id}`;
-  const activeTab = activeView === "Attendance Logs" ? "Attendance Records" : (attendanceTabs.includes(activeView) ? activeView : defaultAttendanceTab);
+  const requestedTab = activeView === "Attendance Logs" ? "Attendance Records" : activeView;
+  const activeTab = sections.includes(requestedTab) ? requestedTab : sections[0];
   const [savedEmployees, setSavedEmployees] = useBusinessState(employeesKey, () => loadStoredArray(employeesKey));
   const employees = useMemo(
     () => buildAttendanceEmployees(users || [], activeStore, savedEmployees || [], canManageAll, stores),
@@ -16801,6 +17707,7 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
   const [samples, setSamples] = useState([]);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const cameraSession = useRef(0);
   const faceApiRef = useRef(null);
   const scanTimerRef = useRef(null);
   const scanInProgressRef = useRef(false);
@@ -16852,12 +17759,8 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
   }, [settings, settingsKey]);
 
   useEffect(() => {
-    if (!streamRef.current || !videoRef.current) return;
-    videoRef.current.srcObject = streamRef.current;
-    videoRef.current.play().then(startScanning).catch(() => setScanStatus("Camera preview waiting"));
+    return () => stopCamera();
   }, [activeTab]);
-
-  useEffect(() => () => stopCamera(), []);
 
   useEffect(() => {
     if (activeTab !== "Face Check In/Out") return undefined;
@@ -16900,31 +17803,41 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
   }
 
   async function startCamera() {
+    stopCamera();
+    const session = cameraSession.current;
     setCameraError("");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 960, height: 540 }, audio: false });
+      if (session !== cameraSession.current) { stream.getTracks().forEach((track) => track.stop()); return; }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      if (session !== cameraSession.current) return;
       setScanStatus("Camera ready");
     } catch (error) {
-      setCameraError("Camera permission denied or no camera found");
+      if (session !== cameraSession.current) return;
+      stopCamera();
+      setCameraError(window.isSecureContext ? "Allow camera access in your browser and check that a camera is available." : "Open this store over HTTPS to use the phone camera.");
       setScanStatus("Camera unavailable");
       return;
     }
     try {
       await loadFaceApi();
+      if (session !== cameraSession.current) return;
       setCameraError("");
       startScanning();
     } catch (error) {
+      if (session !== cameraSession.current) return;
       setCameraError(error.message);
       setScanStatus("Face model unavailable");
     }
   }
 
   function stopCamera() {
+    cameraSession.current += 1;
+    setCurrentDescriptor([]);
     window.clearInterval(scanTimerRef.current);
     scanTimerRef.current = null;
     scanInProgressRef.current = false;
@@ -16937,6 +17850,7 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
   }
 
   function startScanning() {
+    const session = cameraSession.current;
     window.clearInterval(scanTimerRef.current);
     scanTimerRef.current = window.setInterval(async () => {
       if (!faceApiRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
@@ -16948,6 +17862,7 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
           .detectAllFaces(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
           .withFaceLandmarks()
           .withFaceDescriptors();
+        if (session !== cameraSession.current) return;
         if (detections.length !== 1) {
           candidateMatchRef.current = { employeeId: "", count: 0 };
           setMatchedFace(null);
@@ -16982,12 +17897,13 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
         setMatchedFace(match);
         setScanStatus(`${match.employee.name} verified`);
       } catch {
+        if (session !== cameraSession.current) return;
         candidateMatchRef.current = { employeeId: "", count: 0 };
         setMatchedFace(null);
         setCurrentDescriptor([]);
         setScanStatus("Face scan waiting");
       } finally {
-        scanInProgressRef.current = false;
+        if (session === cameraSession.current) scanInProgressRef.current = false;
       }
     }, 1400);
   }
@@ -17207,44 +18123,13 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
   })();
   const payrollRows = employees.map((employee) => {
     const employeeLogs = logs.filter((log) => log.employeeId === employee.id && log.date.startsWith(reportMonth));
-    const halfDays = employeeLogs.filter((log) => {
-      const hours = hoursBetween(log.checkIn, log.checkOut);
-      return Boolean(log.checkOut) && hours >= Number(settings.halfDayHours || 4) && hours < Number(settings.fullDayHours || 8);
-    }).length;
-    const presentDays = employeeLogs.filter((log) => {
-      const hours = hoursBetween(log.checkIn, log.checkOut);
-      return !log.checkOut || hours >= Number(settings.fullDayHours || 8);
-    }).length;
-    const lateCount = employeeLogs.filter((log) => log.checkIn && new Date(log.checkIn).toTimeString().slice(0, 5) > settings.shiftStart).length;
-    const overtimeHours = employeeLogs.reduce((sum, log) => sum + Math.max(0, hoursBetween(log.checkIn, log.checkOut) - Number(settings.overtimeAfter || 9)), 0);
-    const payableDays = Number((presentDays + halfDays * 0.5).toFixed(1));
-    const monthlySalary = Number(employee.salary || 0);
-    const overtimeRate = Number(employee.overtimeRate || 0);
-    const overtimePay = Number((overtimeHours * overtimeRate).toFixed(2));
-    const payableSalary = Number((((monthlySalary / Math.max(1, payrollDaysInPeriod)) * payableDays) + overtimePay).toFixed(2));
-    return {
-      employeeId: employee.id,
-      employee: employee.name,
-      code: employee.code,
-      presentDays,
-      absentDays: Math.max(0, payrollDaysInPeriod - presentDays - halfDays),
-      halfDays,
-      lateCount,
-      overtimeHours: Number(overtimeHours.toFixed(2)),
-      payableDays,
-      monthlySalary,
-      overtimeRate,
-      overtimePay,
-      payableSalary,
-    };
+    return calculateAttendancePayroll(employee, summarizeAttendance(employeeLogs, settings, attendanceNow), reportMonth, payrollDaysInPeriod);
   });
   const reportLogs = logs.filter((log) => log.date.startsWith(reportMonth));
   const reportFilteredLogs = logs.filter((log) => {
-    const statusText = calculateAttendanceStatus(log, settings);
     return (!attendanceRecordRange.start || log.date >= attendanceRecordRange.start)
       && (!attendanceRecordRange.end || log.date <= attendanceRecordRange.end)
-      && (!logFilters.employee || log.employeeId === logFilters.employee)
-      && (!logFilters.status || statusText === logFilters.status);
+      && (!logFilters.employee || log.employeeId === logFilters.employee);
   });
   const attendanceRecordRows = Object.values(reportFilteredLogs.reduce((groups, log) => {
     const employeeKey = log.employeeId || log.employeeCode || log.employeeName;
@@ -17287,9 +18172,9 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
       workedSeconds,
       punchTimes,
       source,
-      status: hasOpenShift ? "Inside / Working" : calculateAttendanceStatus({ checkIn: row.checkIn, checkOut: row.checkOut }, settings),
+      status: summarizeAttendance(row.logs, settings, attendanceNow).days[0]?.status || "Absent",
     };
-  }).sort((first, second) => new Date(second.checkIn) - new Date(first.checkIn));
+  }).filter((row) => !logFilters.status || row.status === logFilters.status).sort((first, second) => new Date(second.checkIn) - new Date(first.checkIn));
   const recordStats = {
     shifts: attendanceRecordRows.length,
     completed: attendanceRecordRows.filter((row) => !row.hasOpenShift).length,
@@ -17298,18 +18183,17 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
   };
   const reportRows = employees.map((employee) => {
     const employeeLogs = reportLogs.filter((log) => log.employeeId === employee.id);
-    const workedSeconds = employeeLogs.reduce((sum, log) => {
-      const endTime = log.checkOut || attendanceNow;
-      return sum + Math.max(0, Math.floor((new Date(endTime) - new Date(log.checkIn)) / 1000));
-    }, 0);
+    const summary = summarizeAttendance(employeeLogs, settings, attendanceNow);
+    const { workedSeconds, presentDays, halfDays } = summary;
     const workedHours = workedSeconds / 3600;
-    const presentDays = new Set(employeeLogs.map((log) => log.date)).size;
-    const lateDays = employeeLogs.filter((log) => calculateAttendanceStatus(log, settings) === "Late").length;
-    const halfDays = employeeLogs.filter((log) => calculateAttendanceStatus(log, settings) === "Half day").length;
+    const lateDays = summary.lateCount;
     return {
       employee: employee.name,
       code: employee.code,
       designation: employee.designation,
+      attendanceDays: summary.attendanceDays,
+      overtimeHours: Number(summary.overtimeHours.toFixed(2)),
+      payableDays: summary.payableDays,
       presentDays,
       lateDays,
       halfDays,
@@ -17320,7 +18204,7 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
   });
   const reportStats = {
     present: new Set(reportLogs.map((log) => `${log.employeeId}-${log.date}`)).size,
-    late: reportLogs.filter((log) => calculateAttendanceStatus(log, settings) === "Late").length,
+    late: reportRows.reduce((sum, row) => sum + row.lateDays, 0),
     open: reportLogs.filter((log) => !log.checkOut).length,
     workedSeconds: reportRows.reduce((sum, row) => sum + row.workedSeconds, 0),
   };
@@ -17328,29 +18212,17 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
 
   return (
     <section className="screen attendance-screen finance-design-screen attendance-design-screen">
-      <AttendancePageIntro view={activeTab} branch={activeStore.branch} />
+      <AttendancePageIntro view={activeTab} branch={activeStore.branch || activeStore.name} sections={sections} onNavigate={onViewChange} />
+      {!activeTab && <p role="status">No attendance sections are available for this role.</p>}
       {activeTab === "Face Check In/Out" && (
         <div className="attendance-live-grid">
           <div className="attendance-kiosk-header">
             <div>
-              <span className="attendance-kiosk-eyebrow">Attendance kiosk</span>
-              <h2>{activeStore.name} / {activeStore.branch}</h2>
-              <p>Stand in front of the phone camera, then tap the available attendance action.</p>
+              <span className="attendance-kiosk-eyebrow">Today</span>
+              <h2>{kioskNow.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</h2>
+              <p>{kioskNow.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</p>
             </div>
-            <div className="attendance-kiosk-clock" aria-live="polite">
-              <strong>{kioskNow.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</strong>
-              <span>{kioskNow.toLocaleDateString([], { weekday: "long", day: "2-digit", month: "short", year: "numeric" })}</span>
-            </div>
-            <div className="attendance-kiosk-actions">
-              <button className={streamRef.current ? "attendance-camera-toggle active" : "attendance-camera-toggle"} onClick={() => streamRef.current ? stopCamera() : startCamera()}>
-                <Camera size={20} />
-                {streamRef.current ? "Stop scanner" : "Start face scanner"}
-              </button>
-              <button className="attendance-kiosk-exit" onClick={() => { stopCamera(); onViewChange?.("Add Face ID"); }}>
-                <X size={20} />
-                Exit kiosk
-              </button>
-            </div>
+            <div className="attendance-shift-total"><strong>{openLogs}</strong><span>On shift</span></div>
           </div>
           {attendanceResult && (
             <div className={`attendance-punch-result ${attendanceResult.type}`} role="status">
@@ -17366,11 +18238,12 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
             <PanelHead title="Face scanner" icon={Camera} />
             <div className="camera-frame">
               <video ref={videoRef} muted playsInline />
-              {!streamRef.current && <div className="camera-placeholder"><Camera size={34} /><strong>Camera is ready to start</strong><span>Keep the phone fixed at face height with the front camera visible.</span><button onClick={startCamera}>Start face scanner</button></div>}
+              {!streamRef.current && <div className="camera-placeholder"><Camera size={34} /><strong>Face check-in / out</strong><span>Look into the front camera to verify your shift.</span><button onClick={startCamera}><Camera size={18} /> Start scanner</button></div>}
               {streamRef.current && <div className="attendance-face-guide" aria-hidden="true" />}
               <div className={matchedFace ? "scan-badge matched" : "scan-badge"}>{scanStatus}</div>
             </div>
-            {!enrolledCount && <p className="permission-note">First add employee Face ID. After enrollment, this camera recognizes that face for check-in and check-out.</p>}
+            {streamRef.current && <button className="attendance-stop-camera" onClick={stopCamera}>Stop scanner</button>}
+            {!enrolledCount && <p className="permission-note">Enroll an employee under Add Face ID to start taking attendance.</p>}
             {cameraError && <p className="permission-note">{cameraError}</p>}
             <div className="attendance-status-strip">
               <span><Wifi size={15} /> {faceApiStatus}</span>
@@ -17465,7 +18338,12 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
       {activeTab === "Add Face ID" && (
         <div className="attendance-employee-grid">
           <div className="panel">
-            <PanelHead title="Add Face ID" icon={UserPlus} actions={["Capture sample", "Save face"]} onAction={(action) => action === "Capture sample" ? captureEnrollmentSample() : saveEnrollment()} />
+            <PanelHead title="Enroll an employee" icon={UserPlus} />
+            <div className="attendance-enroll-controls">
+              <label>Employee<select value={selectedEmployee?.id || ""} onChange={(event) => { setSelectedEmployeeId(event.target.value); setSamples([]); }}>
+                {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name} - {employee.code}</option>)}
+              </select></label>
+            </div>
             <div className="enrollment-camera-card">
               <div className="camera-frame enrollment-camera-frame">
                 <video ref={videoRef} muted playsInline />
@@ -17489,6 +18367,10 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
               </div>
               <div className="sample-meter">{Array.from({ length: 5 }, (_, index) => <span key={index} className={samples[index] ? "filled" : ""} />)}</div>
             </div>
+            <div className="attendance-enrollment-actions">
+              <button className="ghost" disabled={!canManageAttendance || !selectedEmployee || !currentDescriptor.length || samples.length >= 5} onClick={captureEnrollmentSample}><Camera size={18} /> Capture sample</button>
+              <button className="primary-action" disabled={!canManageAttendance || !selectedEmployee || samples.length !== 5} onClick={saveEnrollment}><UserCheck size={18} /> Save Face ID</button>
+            </div>
             {selectedEmployee?.faceDescriptor?.length ? (
               <div className="selected-face-id-panel">
                 <div>
@@ -17508,11 +18390,6 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
                 </div>
               </div>
             )}
-            <div className="attendance-enroll-controls">
-              <label>Employee<select value={selectedEmployee?.id || ""} onChange={(event) => { setSelectedEmployeeId(event.target.value); setSamples([]); }}>
-                {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name} - {employee.code}</option>)}
-              </select></label>
-            </div>
             <p className="permission-note">Before saving, confirm the person in the camera is {selectedEmployee?.name || "the selected employee"}. Keep other faces out of frame.</p>
           </div>
           <div className="panel">
@@ -17557,7 +18434,7 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
             <div className="attendance-report-actions">
               <label>Report month<input type="month" value={reportMonth} onChange={(event) => { setReportMonth(event.target.value); setLogFilters((current) => ({ ...current, date: "" })); }} /></label>
               <button onClick={() => {
-                downloadCsv(`uvpro-attendance-report-${reportMonth}.csv`, ["employee", "code", "designation", "presentDays", "lateDays", "halfDays", "workedHours", "openShift"], reportRows);
+                downloadCsv(`uvpro-attendance-report-${reportMonth}.csv`, ["employee", "code", "designation", "attendanceDays", "presentDays", "lateDays", "halfDays", "payableDays", "overtimeHours", "workedHours", "openShift"], reportRows);
                 notify("Attendance report exported");
               }}><Download size={17} /> Export report</button>
             </div>
@@ -17570,17 +18447,19 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
           </div>
           <div className="panel table-panel">
             <PanelHead title="Employee attendance summary" icon={FileBarChart} />
-            <table>
-              <thead><tr><th>Employee</th><th>Role</th><th>Present days</th><th>Late</th><th>Half days</th><th>Worked hours</th><th>Shift status</th></tr></thead>
+            <table className="attendance-mobile-table">
+              <thead><tr><th>Employee</th><th>Role</th><th>Full days</th><th>Late</th><th>Half days</th><th>Payable days</th><th>Overtime hours</th><th>Worked hours</th><th>Shift status</th></tr></thead>
               <tbody>{reportRows.map((row) => (
                 <tr key={row.code}>
-                  <td>{row.employee}<br /><small>{row.code}</small></td>
-                  <td>{row.designation}</td>
-                  <td>{row.presentDays}</td>
-                  <td>{row.lateDays}</td>
-                  <td>{row.halfDays}</td>
-                  <td>{formatWorkedSeconds(row.workedSeconds, row.openShift === "Open")}</td>
-                  <td><span className={row.openShift === "Open" ? "attendance-open-chip" : "active-chip"}>{row.openShift}</span></td>
+                  <td data-label="Employee">{row.employee}<br /><small>{row.code}</small></td>
+                  <td data-label="Role">{row.designation}</td>
+                  <td data-label="Full days">{row.presentDays}</td>
+                  <td data-label="Late">{row.lateDays}</td>
+                  <td data-label="Half days">{row.halfDays}</td>
+                  <td data-label="Payable days">{row.payableDays}</td>
+                  <td data-label="Overtime hours">{row.overtimeHours}</td>
+                  <td data-label="Worked hours">{formatWorkedSeconds(row.workedSeconds, row.openShift === "Open")}</td>
+                  <td data-label="Shift status"><span className={row.openShift === "Open" ? "attendance-open-chip" : "active-chip"}>{row.openShift}</span></td>
                 </tr>
               ))}</tbody>
             </table>
@@ -17624,21 +18503,21 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
               <label>Start date<input type="date" value={attendanceRecordRange.start} max={attendanceRecordRange.end || undefined} onChange={(event) => setAttendanceRecordRange((current) => ({ ...current, start: event.target.value }))} /></label>
               <label>End date<input type="date" value={attendanceRecordRange.end} min={attendanceRecordRange.start || undefined} onChange={(event) => setAttendanceRecordRange((current) => ({ ...current, end: event.target.value }))} /></label>
               <label>Employee<select value={logFilters.employee} onChange={(event) => setLogFilters((current) => ({ ...current, employee: event.target.value }))}><option value="">All employees</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select></label>
-              <label>Status<select value={logFilters.status} onChange={(event) => setLogFilters((current) => ({ ...current, status: event.target.value }))}><option value="">All statuses</option><option>Present</option><option>Late</option><option>Half day</option></select></label>
+              <label>Status<select value={logFilters.status} onChange={(event) => setLogFilters((current) => ({ ...current, status: event.target.value }))}><option value="">All statuses</option><option>Present</option><option>Late</option><option>Half day</option><option>Below half day</option><option>Inside / Working</option></select></label>
               <button className="attendance-clear-filter" onClick={() => { setAttendanceRecordRange({ start: "", end: "" }); setLogFilters({ date: "", employee: "", status: "" }); }}>Clear</button>
             </div>
             <p className="attendance-record-note">Face ID punches are combined by employee and date. Status is calculated from the branch working-hours settings after check-out.</p>
-            <table>
+            <table className="attendance-mobile-table">
               <thead><tr><th>Date</th><th>Employee</th><th>First check in</th><th>Last check out</th><th>Worked time</th><th>Status</th><th>Face ID punches</th></tr></thead>
             <tbody>{attendanceRecordRows.map((row) => (
               <tr key={row.id}>
-                <td>{formatAttendanceDate(row.checkIn)}</td>
-                <td>{row.employeeName}<br /><small>{row.employeeCode}</small></td>
-                <td>{formatAttendanceTime(row.checkIn)}</td>
-                <td>{row.hasOpenShift ? "Open" : formatAttendanceTime(row.checkOut)}</td>
-                <td>{formatWorkedSeconds(row.workedSeconds, row.hasOpenShift)}</td>
-                <td><span className={row.status === "Late" ? "attendance-late-chip" : row.hasOpenShift ? "attendance-open-chip" : "active-chip"}>{row.status}</span></td>
-                <td className="attendance-punch-details"><strong>{row.punchTimes.length} punches</strong><small>{row.punchTimes.map((time) => formatAttendanceTime(time)).join(", ")}</small><em>{row.source}</em></td>
+                <td data-label="Date">{formatAttendanceDate(row.checkIn)}</td>
+                <td data-label="Employee">{row.employeeName}<br /><small>{row.employeeCode}</small></td>
+                <td data-label="First check in">{formatAttendanceTime(row.checkIn)}</td>
+                <td data-label="Last check out">{row.hasOpenShift ? "Open" : formatAttendanceTime(row.checkOut)}</td>
+                <td data-label="Worked time">{formatWorkedSeconds(row.workedSeconds, row.hasOpenShift)}</td>
+                <td data-label="Status"><span className={row.status === "Late" ? "attendance-late-chip" : row.hasOpenShift ? "attendance-open-chip" : "active-chip"}>{row.status}</span></td>
+                <td data-label="Face ID punches" className="attendance-punch-details"><strong>{row.punchTimes.length} punches</strong><small>{row.punchTimes.map((time) => formatAttendanceTime(time)).join(", ")}</small><em>{row.source}</em></td>
               </tr>
             ))}</tbody>
             </table>
@@ -17686,7 +18565,7 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
           }} />
           <div className="attendance-filter-row payroll-summary-filter">
             <label>Payroll month<input type="month" value={reportMonth} onChange={(event) => setReportMonth(event.target.value)} /></label>
-            <span className="active-chip">{payrollDaysInPeriod} days in period</span>
+            <span className="active-chip">{payrollDaysInPeriod} elapsed days · Salary prorated over {new Date(...reportMonth.split("-").map(Number), 0).getDate()} calendar days</span>
             {canManageAttendance && <button className="payroll-rate-toggle" onClick={() => setPayrollRatesOpen((current) => !current)}>{payrollRatesOpen ? "Close pay setup" : "Set pay rates"}</button>}
           </div>
           {payrollRatesOpen && canManageAttendance && <div className="payroll-rate-setup">
@@ -17699,10 +18578,10 @@ function AttendanceModule({ notify, activeStore, stores = [], users, canManage, 
               </div>)}
             </div>
           </div>}
-          <table>
+          <table className="attendance-mobile-table">
             <thead><tr><th>Employee</th><th>Present</th><th>Absent</th><th>Half days</th><th>Late</th><th>Overtime</th><th>Payable days</th><th>Monthly salary</th><th>OT rate / hour</th><th>OT pay</th><th>Payable salary</th></tr></thead>
             <tbody>{payrollRows.map((row) => (
-              <tr key={row.code}><td>{row.employee}<br /><small>{row.code}</small></td><td>{row.presentDays}</td><td>{row.absentDays}</td><td>{row.halfDays}</td><td>{row.lateCount}</td><td>{row.overtimeHours} h</td><td>{row.payableDays}</td><td>₹{row.monthlySalary.toLocaleString("en-IN")}</td><td>₹{row.overtimeRate.toLocaleString("en-IN")}</td><td>₹{row.overtimePay.toLocaleString("en-IN")}</td><td><strong>₹{row.payableSalary.toLocaleString("en-IN")}</strong></td></tr>
+              <tr key={row.code}><td data-label="Employee">{row.employee}<br /><small>{row.code}</small></td><td data-label="Present">{row.presentDays}</td><td data-label="Absent">{row.absentDays}</td><td data-label="Half days">{row.halfDays}</td><td data-label="Late">{row.lateCount}</td><td data-label="Overtime">{row.overtimeHours} h</td><td data-label="Payable days">{row.payableDays}</td><td data-label="Monthly salary">₹{row.monthlySalary.toLocaleString("en-IN")}</td><td data-label="OT rate / hour">₹{row.overtimeRate.toLocaleString("en-IN")}</td><td data-label="OT pay">₹{row.overtimePay.toLocaleString("en-IN")}</td><td data-label="Payable salary"><strong>₹{row.payableSalary.toLocaleString("en-IN")}</strong></td></tr>
             ))}</tbody>
           </table>
         </div>
@@ -18102,7 +18981,59 @@ function OnlineOrderingIntegrationSettings({ activeStore, canManage, notify, men
   );
 }
 
-function SettingsView({ notify, billTemplate, setBillTemplate, kotPrinter, setKotPrinter, billingPrinter, setBillingPrinter, canManage, canManageAll, activeStore, setStores, menuItems, themeConfig, setThemeConfig, setDark, displayScale, setDisplayScale, canManageMeta, selectedSetting, setSelectedSetting }) {
+function LoyaltyPointsSettings({ storeId, salesLedger, canManage, notify, onBack }) {
+  const customerDetailsKey = `vestora-customer-details-${storeId}`;
+  const [customerStore, setCustomerStore] = useBusinessState(customerDetailsKey, () => loadStoredArray(customerDetailsKey));
+  const normalizedCustomerStore = normalizeCustomerStore(
+    customerStore,
+    loadStoredArray(`vestora-customer-master-${storeId}`),
+    loadStoredArray(`vestora-customer-credit-settlements-${storeId}`),
+  );
+  const [loyaltyDraft, setLoyaltyDraft] = useState({ purchaseAmount: "", points: "", pointValue: "" });
+  const [loyaltyError, setLoyaltyError] = useState("");
+  const loyaltyRule = normalizeLoyaltySettings(normalizedCustomerStore.loyaltySettings);
+  const loyaltyRuleKey = JSON.stringify(loyaltyRule);
+  useEffect(() => {
+    const rule = loyaltyRuleKey ? JSON.parse(loyaltyRuleKey) : null;
+    setLoyaltyDraft({ purchaseAmount: rule?.purchaseAmount ?? "", points: rule?.points ?? "", pointValue: rule?.pointValue ?? "" });
+    setLoyaltyError("");
+  }, [storeId, loyaltyRuleKey]);
+  function saveLoyaltySettings(event) {
+    event.preventDefault();
+    if (!canManage) return;
+    const rule = normalizeLoyaltySettings(loyaltyDraft);
+    if (!rule) { setLoyaltyError("Enter a positive purchase amount and point value, and a whole number of points greater than zero."); return; }
+    setCustomerStore((current) => {
+      const saved = normalizeCustomerStore(current, loadStoredArray(`vestora-customer-master-${storeId}`), loadStoredArray(`vestora-customer-credit-settlements-${storeId}`));
+      const earnedRows = new Map(buildCustomerRows(salesLedger, [], saved.customers).map((row) => [row.recordId, Number(row.pointsEarned || 0)]));
+      const overrides = saved.overrides.map((entry) => {
+        if (!entry.values || Number.isFinite(entry.pointsAdjustment) || !earnedRows.has(entry.id)) return entry;
+        const points = Number(entry.values[2]);
+        return Number.isFinite(points) ? { ...entry, pointsAdjustment: points - earnedRows.get(entry.id) } : entry;
+      });
+      return { ...saved, overrides, loyaltySettings: rule };
+    });
+    setLoyaltyError("");
+    notify("Loyalty settings saved for future sales");
+  }
+
+  return <section className="screen settings-detail-screen">
+    <button type="button" className="settings-back-button" onClick={onBack}><ArrowLeft size={16} /> Back to settings</button>
+      <form className="crm-loyalty-settings" onSubmit={saveLoyaltySettings}>
+        <div><h2>Loyalty points settings</h2><p>Customers earn points for each full purchase amount. Changes apply to future bills.</p></div>
+        <div className="crm-loyalty-settings-fields">
+          <label>Purchase amount (₹)<input type="number" min="0.01" step="0.01" required value={loyaltyDraft.purchaseAmount} onChange={(event) => setLoyaltyDraft((draft) => ({ ...draft, purchaseAmount: event.target.value }))} disabled={!canManage} /></label>
+          <label>Points earned<input type="number" min="1" step="1" required value={loyaltyDraft.points} onChange={(event) => setLoyaltyDraft((draft) => ({ ...draft, points: event.target.value }))} disabled={!canManage} /></label>
+          <label>Value per point (₹)<input type="number" min="0.01" step="0.01" required value={loyaltyDraft.pointValue} onChange={(event) => setLoyaltyDraft((draft) => ({ ...draft, pointValue: event.target.value }))} disabled={!canManage} /></label>
+          <button type="submit" disabled={!canManage}>Save settings</button>
+        </div>
+        {loyaltyError && <p role="alert" className="crm-loyalty-error">{loyaltyError}</p>}
+        {!canManage && <p>Only an administrator can change these settings.</p>}
+      </form>
+  </section>;
+}
+
+function SettingsView({ salesLedger, notify, billTemplate, setBillTemplate, kotPrinter, setKotPrinter, billingPrinter, setBillingPrinter, canManage, canManageAll, activeStore, setStores, menuItems, themeConfig, setThemeConfig, setDark, displayScale, setDisplayScale, canManageMeta, selectedSetting, setSelectedSetting }) {
   const sectionNames = canManageAll ? Object.keys(settingsSectionConfig) : storeSettingsSections;
   const settingMeta = {
     "Restaurant profile": Building2,
@@ -18117,6 +19048,10 @@ function SettingsView({ notify, billTemplate, setBillTemplate, kotPrinter, setKo
     "Backup policy": DatabaseZap,
     "Theme and language": Sun,
   };
+
+  if (selectedSetting === "Loyalty points") {
+    return <LoyaltyPointsSettings key={activeStore.id} storeId={activeStore.id} salesLedger={salesLedger} canManage={canManage} notify={notify} onBack={() => setSelectedSetting(null)} />;
+  }
 
   if (selectedSetting === "QZ Tray setup") {
     return <QzTraySetupGuide notify={notify} canManage={canManage} billingPrinter={billingPrinter} kotPrinter={kotPrinter} onBack={() => setSelectedSetting(null)} onOpenPrinter={setSelectedSetting} />;
@@ -18193,6 +19128,11 @@ function SettingsView({ notify, billTemplate, setBillTemplate, kotPrinter, setKo
             <strong>OTP &amp; access controls</strong>
             <small>Choose OTP recipients and protect Training Mode and GRN actions.</small>
           </span>
+          <span className="settings-card-open">Open <ChevronRight size={17} /></span>
+        </button>
+        <button className="settings-card" onClick={() => setSelectedSetting("Loyalty points")}>
+          <span className="settings-card-icon"><Sparkles size={21} /></span>
+          <span className="settings-card-copy"><strong>Loyalty points</strong><small>Set how customers earn points and the value of each point.</small></span>
           <span className="settings-card-open">Open <ChevronRight size={17} /></span>
         </button>
         <button className="settings-card settings-card-featured" onClick={() => setSelectedSetting("Kitchen display")}>
@@ -18323,7 +19263,7 @@ function DataModule({ title, icon: Icon, rows, notify, canManageAll }) {
   );
 }
 
-function DataTable({ title, icon, columns, rows, onRowsChange, notify, canManageAll, allowAdd = false, addLabel = "Add item", addRowDefaults = [], emptyMessage = "No records found", showFilter = true, readOnlyColumns = [] }) {
+function DataTable({ title, icon, columns, rows, onRowsChange, notify, canManageAll, allowAdd = false, addLabel = "Add item", addRowDefaults = [], emptyMessage = "No records found", showFilter = true, showExport = true, readOnlyColumns = [] }) {
   const Icon = icon;
   const [filterOn, setFilterOn] = useState(false);
   const [localRows, setLocalRows] = useState(rows);
@@ -18393,7 +19333,7 @@ function DataTable({ title, icon, columns, rows, onRowsChange, notify, canManage
   return (
     <section className="screen">
       <div className="panel table-panel">
-        <PanelHead title={title} icon={Icon} actions={[...(allowAdd ? [addLabel] : []), ...(showFilter ? ["Filter"] : []), "Export"]} activeAction={filterOn ? "Filter" : ""} onAction={(action) => {
+        <PanelHead title={title} icon={Icon} actions={[...(allowAdd ? [addLabel] : []), ...(showFilter ? ["Filter"] : []), ...(showExport ? ["Export"] : [])]} activeAction={filterOn ? "Filter" : ""} onAction={(action) => {
           if (action === addLabel && allowAdd) { openNewRow(); return; }
           if (action === "Filter") { setFilterOn((value) => !value); return; }
           if (action === "Export") exportRows();

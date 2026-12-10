@@ -1,3 +1,4 @@
+import { buildProductionMenuCatalog } from "./pos-catalog.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -219,4 +220,13 @@ test("product unit conversions are searchable as separate POS selling units", ()
   assert.equal(catalog[1].mrp, 175);
   assert.equal(catalog[1].price, 140);
   assert.equal(filterPosCatalog([], catalog, "box")[0].salesUnit, "Box");
+});
+
+test("production menu retains its own identity and prices despite legacy Product Master flags", () => {
+ const menu = buildProductionMenuCatalog([{id:'meal',name:'Meal',price:80,tax:5,productMasterItem:true,productMasterId:'raw'}, {id:'disabled',status:'Inactive'}]);
+ assert.equal(menu.length,1);
+ assert.equal(menu[0].productionMenuKey,'meal');
+ assert.equal(menu[0].productMasterItem,false);
+ assert.equal(menu[0].productMasterId,null);
+ assert.equal(menu[0].price,80);
 });
